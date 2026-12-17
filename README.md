@@ -1,8 +1,8 @@
 # Research Desk · 研读台
 
-**v1.1.0**　批量导入论文，围绕选定文献提问、逐篇精读，在 Atlas 中积累专题和可验证的研究问题。
+**v1.1.1**　批量导入论文，围绕选定文献提问、逐篇精读，在 Atlas 中积累专题和可验证的研究问题。
 
-[使用手册](docs/usage/使用手册.md) · [本版说明](docs/releases/v1.1.0.md) · [验收记录](docs/testing/v1.1.0.md) · [版本记录](CHANGELOG.md) · [分阶段开发指南](docs/development/分阶段开发指南.md)
+[使用手册](docs/usage/使用手册.md) · [本版说明](docs/releases/v1.1.1.md) · [验收记录](docs/testing/v1.1.1.md) · [版本记录](CHANGELOG.md) · [分阶段开发指南](docs/development/分阶段开发指南.md)
 
 在项目根目录执行 `npm ci`、`npm run build`、`npm start`。Windows 已构建项目也可以双击启动脚本。从左栏「AI 助手」选择文献，检索并预览问答材料，或用「论文深度解析」逐篇生成 Markdown。左栏「Atlas」直接使用当前文献库，可建立多个专题。仅迁移原 GUI Atlas 时才需要选择原目录。问答和精读都需要预览确认。
 
