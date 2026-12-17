@@ -118,6 +118,8 @@ try {
     await page.locator(".rag-turn").nth(count).getByText(missing, {exact:true}).waitFor();
   }
   await follow.fill("研究检查了什么？");
+  await button("设计最小实验").click();
+  assert.match(await follow.inputValue(), /可证伪.*何种结果构成反证/);
   await button("云端 API").click();
   const preview = page.getByLabel("云端请求预览");
   await preview.waitFor();

@@ -30,9 +30,12 @@ import type {
 } from "./model";
 import { cleanLabel, labelKey, splitTags, uniqueLabels } from "./organization";
 import { currentId, syncLibraryFiles } from "./storage";
+import { readingChapters, readingLabel } from "./search";
+import { openReaderTab } from "./ReaderWindow";
 import "./collections.css";
 
 interface Props {
+  libraryId: string;
   ws: Workspace;
   change: Change;
   openPaper: (id: string, target?: Jump) => void;
@@ -271,6 +274,7 @@ export function Projects(props: Props) {
 function ProjectDetail(props: Props & { project: Project }) {
   const { ws, project, setProjectId, change, openPaper, notify } = props;
   const [view, setView] = useState<ProjectView>({ tab: "概览" });
+  const [dimension, setDimension] = useState("");
   const matrixDrafts = useRef(new Map<string, Cell>());
   const [adding, setAdding] = useState(false);
   const [chosen, setChosen] = useState<string[]>([]);
@@ -286,11 +290,25 @@ function ProjectDetail(props: Props & { project: Project }) {
   const columns = [
     ...new Set([
       ...standardColumns,
+      ...(project.columns || []),
       ...ws.cells
         .filter((c) => c.projectId === project.id)
         .map((c) => c.column),
     ]),
   ];
+  function addDimension() {
+    const name = cleanLabel(dimension);
+    if (!name || columns.some(c => labelKey(c) === labelKey(name))) {
+      notify("请填写新的比较维度。");
+      return;
+    }
+    void change(draft => {
+      const current = draft.projects.find(p => p.id === project.id);
+      if (!current) throw new Error("研究项目已变更。");
+      current.columns = uniqueLabels([...(current.columns ?? []), name]);
+      current.updated = Date.now();
+    }).then(() => setDimension("")).catch(saveError(notify));
+  }
   function navigate(next: ProjectView) {
     setView(next);
   }
@@ -471,6 +489,10 @@ function ProjectDetail(props: Props & { project: Project }) {
               <span className="coll-dim">
                 {papers.length} 篇论文 · {columns.length} 个维度
               </span>
+              <input className="coll-filter" aria-label="比较维度" placeholder="例如，接管后如何恢复" maxLength={80}
+                value={dimension} onChange={e => setDimension(e.target.value)}
+                onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) addDimension(); }}/>
+              <button className="coll-btn" disabled={!dimension.trim()} onClick={addDimension}><Plus size={14}/>添加维度</button>
             </div>
             {papers.length ? (
               <div className="coll-matrix">
@@ -524,7 +546,7 @@ function ProjectDetail(props: Props & { project: Project }) {
                                 {cell && (
                                   <span className="coll-dim">
                                     {cell.personal ? "个人判断" : "原文依据"} ·{" "}
-                                    {cell.sources.length} 处来源
+                                    {cell.sources.length} 处来源{cell.reading && " · 已关联研读稿"}
                                   </span>
                                 )}
                               </button>
@@ -623,7 +645,7 @@ function isSourceOfPaper(note: Note, paper: Paper) {
   );
 }
 function MatrixEditor({
-  ws,
+  ws, libraryId,
   change,
   project,
   paper,
@@ -659,6 +681,7 @@ function MatrixEditor({
       },
   );
   const [pick, setPick] = useState(false);
+  const parts = [...readingChapters(paper)];
   const choices = ws.notes.filter((n) => isSourceOfPaper(n, paper));
   const sources = entry.sources.map((id) => choices.find((n) => n.id === id));
   function edit(patch: Partial<Cell>) {
@@ -720,6 +743,27 @@ function MatrixEditor({
           placeholder="记录比较结果或个人判断"
         />
       </label>
+      {parts.length > 0 && <label className="coll-field">
+        关联研读章节（分析意见，需另附原文或标为个人判断）
+        <select value="" onChange={e => {
+          const selected = parts[Number(e.target.value)];
+          if (!selected || !e.target.value) return;
+          const snippet = selected.snippet.slice(0, 360);
+          edit({ reading: {...selected, snippet}, body: entry.body || snippet });
+        }}>
+          <option value="">选择章节，可填入空白单元格</option>
+          {parts.map((part,i) => <option key={i} value={i}>
+            {readingLabel(part)} · {part.hash.slice(0,8)}
+          </option>)}
+        </select>
+      </label>}
+      {entry.reading && <div className="coll-tools">
+        <button className="coll-link" onClick={() => {
+          if (entry.reading && !openReaderTab(libraryId, paper.id, undefined, entry.reading))
+            notify("请允许研读台打开新标签页。");
+        }}>{readingLabel(entry.reading)} ↗</button>
+        <button className="coll-btn" onClick={() => edit({reading:undefined})}>解除章节关联</button>
+      </div>}
       <label className="coll-choice">
         <input
           type="checkbox"

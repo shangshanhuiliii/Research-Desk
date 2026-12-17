@@ -28,6 +28,11 @@ type Turn = {
 const choices: [Mode, string][] = [
   ["local", "本机 AI"], ["cloud", "云端 API"], ["copy", "复制给其他 AI"],
 ];
+const prompts = [
+  ["对比技术路线", "对照各篇的技术路线、研究假设和实验条件，注明证据分别来自哪篇。量纲或条件不同的结果不要直接比较。"],
+  ["追问共同局限", "区分作者承认的局限、原文间的矛盾和你的推论。只指出当前材料尚未解释的现象，不能据此宣称领域空白。"],
+  ["设计最小实验", "提出可证伪的研究假设和最小实验，区分给定证据与待验证的设想。列出自变量、对照或简单基线、指标的分母及何种结果构成反证。"],
+] as const;
 const insufficient = "现有原文证据不足，无法回答这个问题。";
 const citationPattern = /(\[\d+(?:\s*[,，、]\s*\d+)*\])/g;
 function numbers(token: string) {
@@ -239,6 +244,18 @@ export default function RagAnswer({ query, papers, openPaper, onClose, useAll }:
         </article>
       ))}
       <div ref={historyEnd} />
+      <div className="rag-mode-switch" role="group" aria-label="专题分析提示">
+        {prompts.map(([label, prompt]) =>
+          <button key={label} disabled={!!busy || question.includes(prompt)} title={prompt}
+            onClick={() => {
+              setQuestion(current => [current.trim() || query, prompt].join("\n"));
+              setFailedCopy("");
+            }}>
+            {label}
+          </button>
+        )}
+      </div>
+      <p className="rag-feedback">专题分析仅使用命中的 PDF 原文。研读稿用于寻找线索，提出的研究假设仍需实验验证。</p>
       <label className="rag-question">
         <span>{turns.length ? "继续追问" : "研究问题"}</span>
         <textarea value={question} disabled={!!busy} maxLength={2000}

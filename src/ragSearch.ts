@@ -33,7 +33,7 @@ export function useIdeaSearch(ws: Workspace, papers: Paper[], query: string, ena
     // reading-state save clones the workspace but doesn't invalidate a search.
     return JSON.stringify(ws.papers.filter((p) => !p.inbox).map((p) => [
       p.id, p.title, p.authors, p.year, p.abstract, p.tags, p.category, p.manualSummary, p.aiSummary?.text,
-      p.files.map((hash) => [hash, ws.files[hash]?.texts.length, ws.files[hash]?.indexing]),
+      p.files.map((hash) => [hash, ws.files[hash]?.texts.length, ws.files[hash]?.indexing, p.readings?.[hash]?.revision]),
     ]));
   }, [ws.files, ws.papers, enabled]);
 
@@ -98,12 +98,12 @@ export function useIdeaSearch(ws: Workspace, papers: Paper[], query: string, ena
     received.report.key === key ? received.report : undefined;
   const rows = useMemo((): IdeaRow[] => {
     if (!enabled) return [];
-    if (!text) return candidates.map((paper) => ({paper, hits:[], score:0}));
+    if (!text) return candidates.map((paper) => ({paper, hits:[], readingHits:[], score:0}));
     const matches = failure ? rankPapers(searchDataset(candidates, ws.files), ids, text, new Map()) : report?.rows ?? [];
     const byId = new Map(candidates.map((p) => [p.id, p]));
     return matches.flatMap((match) => {
       const paper = byId.get(match.id);
-      return paper ? [{paper, hits:match.hits, score:match.score}] : [];
+      return paper ? [{paper, hits:match.hits, readingHits:match.readingHits, score:match.score}] : [];
     });
   }, [report, candidates, ws.files, failure, text, ids, enabled]);
   const fileStates = useMemo(() => {

@@ -40,6 +40,7 @@ export function StudyNav({ mode, selectMode }: {
 
 interface Props {
   mode: StudyMode;
+  fromSearch?: URLSearchParams;
   ws: Workspace;
   paper: Paper;
   libraryId: string;
@@ -110,7 +111,7 @@ function Command({ name, children, run, disabled }: {
 }
 
 export default function StudyPane({
-  mode, ws, paper, libraryId, hash, change, notify,
+  mode, ws, paper, libraryId, hash, change, notify, fromSearch,
   onDirty, onCite, onSaveSource, onRead,
 }: Props) {
   const [docs, setDocs] = useState<ReadingDocs>();
@@ -124,6 +125,7 @@ export default function StudyPane({
   const figure = useRef<HTMLInputElement>(null);
   const text = useRef<HTMLTextAreaElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
+  const searched = useRef(false);
   const [reload, setReload] = useState(0);
   const args = [libraryId, paper.id, hash] as const;
   const sameEdition = hash === paper.files[0];
@@ -164,6 +166,19 @@ export default function StudyPane({
 
   useLayoutEffect(() => {
     if (!docs || !scroll.current || mode === "pdf" || editing) return;
+    if (!searched.current && fromSearch?.get("edition") === hash) {
+      searched.current = true;
+      if (fromSearch.get("revision") !== docs.revision) {
+        notify("磁盘稿件已变化，请重新检索对应章节。");
+        return;
+      }
+      const part = fromSearch.get("section");
+      const panel = scroll.current.querySelector(".study-body");
+      const content = panel?.querySelector(part === "abstract" ? ".study-abstract" : ":scope > .rd-markdown");
+      const headings = content?.querySelectorAll(".rd-markdown :is(h1,h2,h3,h4)");
+      const match = headings?.[Number(fromSearch.get("chapter"))] ?? content;
+      if (match) { match.scrollIntoView({ block: "start" }); return; }
+    }
     scroll.current.scrollTop = remembered(key);
   }, [key, editing, mode, !!docs]);
 

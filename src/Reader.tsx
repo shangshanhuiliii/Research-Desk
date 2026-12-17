@@ -105,6 +105,7 @@ type ReaderProps = {
   paperId: string;
   target?: Jump;
   study?: boolean;
+  fromSearch?: URLSearchParams;
   change: Change;
   onBack: () => void;
   notify: (msg: string) => void;
@@ -233,6 +234,7 @@ function ReadingSession({
   paperId,
   target,
   study = false,
+  fromSearch,
   change,
   onBack,
   notify,
@@ -240,7 +242,7 @@ function ReadingSession({
   const paper = ws.papers.find((p) => p.id === paperId);
   const saved = ws.reading[paperId];
   const [hash, setHash] = useState(
-    target?.hash ?? saved?.hash ?? paper?.files[0] ?? "",
+    target?.hash ?? fromSearch?.get("edition") ?? saved?.hash ?? paper?.files[0] ?? "",
   );
   const file = ws.files[hash];
   const scroll = useRef<HTMLDivElement>(null), pages = useRef<HTMLDivElement>(null);
@@ -254,7 +256,8 @@ function ReadingSession({
   const [zoom, setZoom] = useState(saved?.zoom ?? 1);
   const [laneWidth, setLaneWidth] = useState(0);
   const [workspace, setWorkspace] = useState(study);
-  const [mode, setMode] = useState<StudyMode>(study && new URLSearchParams(location.hash.slice(1)).has("topics") ? "topics" : study && !target ? "overview" : "pdf");
+  const [mode, setMode] = useState<StudyMode>(study && new URLSearchParams(location.hash.slice(1)).has("topics") ? "topics" : study && !target
+    ? fromSearch?.get("section") === "analysis" ? "analysis" : "overview" : "pdf");
   const showPdf = mode === "pdf" || mode === "compare";
   const [left, setLeft] = useState(() => !study && window.innerWidth > 820);
   const [right, setRight] = useState(() => !study && window.innerWidth > 1100);
@@ -291,7 +294,7 @@ function ReadingSession({
     if (mode === "compare" && !right) setMode("analysis");
     setRight(!right);
   };
-  const pendingJump = useRef<Jump | undefined>(target ?? saved);
+  const pendingJump = useRef<Jump | undefined>(target ?? (saved?.hash === hash ? saved : undefined));
   const repair = useRef<HTMLInputElement>(null),
     searchBox = useRef<HTMLInputElement>(null);
   const visiblePosition = useRef<Jump | undefined>(undefined);
@@ -785,7 +788,7 @@ function ReadingSession({
       )}
       <div className="rd-work">
         {workspace && paper && hash && (
-          <StudyPane key={hash} {...{ mode, ws, paper, libraryId, hash, change, notify }}
+          <StudyPane key={hash} {...{ mode, ws, paper, libraryId, hash, change, notify, fromSearch }}
             onDirty={setDirty}
             onCite={(number, quote) => {
               if (!Number.isInteger(number) || number < 1 || number > pageCount) {

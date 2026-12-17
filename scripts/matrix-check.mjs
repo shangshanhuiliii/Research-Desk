@@ -127,6 +127,9 @@ try {
     await tab("文献矩阵").evaluate((el) => document.activeElement === el),
     true,
   );
+  await textBox("比较维度").fill("接管后如何恢复");
+  await button("添加维度").click();
+  await button(title + " / 接管后如何恢复").waitFor();
   await button(title + " / 方法").click();
   await textBox("矩阵内容").fill("Compare action inputs");
   assert.equal(await button("保存单元格").isDisabled(), true);
@@ -186,6 +189,7 @@ try {
   await navigate("项目");
   await page.getByRole("button", { name: /Evidence trial/ }).click();
   await tab("文献矩阵").click();
+  await button(title + " / 接管后如何恢复").waitFor();
   await button(title + " / 方法").click();
   await page
     .locator(".coll-cell.active")

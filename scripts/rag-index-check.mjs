@@ -90,6 +90,18 @@ try {
   const lexical = await search("L1","","verifier");
   assert.deepEqual(lexical.rows.map((p) => p.id),["one"]);
   assert.equal(batches.length,0);
+  papers[1].readings = {b: {
+    revision: "1", abstract: "", overview: "", analysis:
+      "## Intro\n" + "unrelated ".repeat(500) + "\n## Deep finding\nAI verifier for a hidden task.",
+  }};
+  const derived = await search("L1", "model-v1", "怎样知道任务是否成功", ["two"]);
+  assert.deepEqual(derived.rows[0].hits, [], "AI passages must never become PDF sources");
+  assert.equal(derived.rows[0].readingHits[0].heading, "Deep finding");
+  assert.equal(derived.rows[0].readingHits[0].hash, "b");
+  papers[1].readings.b.analysis = papers[1].readings.b.analysis.replace("verifier", "checker");
+  papers[1].readings.b.revision = "2";
+  const refreshed = await search("L1", "model-v1", "怎样知道任务是否成功", ["two"]);
+  assert.deepEqual(refreshed.rows, [], "edited Markdown must not reuse stale vectors");
   assert(instructions >= 6, "Qwen3 model should receive query-only retrieval instructions");
   console.log("Passed: local hybrid retrieval, inbox/filter isolation, anchored PDF evidence, metadata-only discovery, 16-entry interruption/resume, model and library isolation, no-model fallback.");
 } finally {

@@ -54,7 +54,7 @@ import {
   switchWorkspace,
 } from "./storage";
 import { exportBackup, restoreBackup } from "./backup";
-import { locate } from "./search";
+import { locate, readingLabel } from "./search";
 
 const nav = [
   { id: "home", name: "首页", icon: House },
@@ -291,7 +291,7 @@ export default function App() {
     }
   };
   const common = {
-    ws,
+    ws, libraryId,
     openTopics:(id:string)=>{
       if(!openReaderTab(libraryId,id,undefined,true,true))notify("请允许研读台打开新标签页。");
     },
@@ -763,20 +763,14 @@ export default function App() {
                     ))
                   ) : (
                     <>
-                      {searchResults.map(({ p, hits }) => (
+                      {searchResults.map(({ p, hits, readingHits }) => (
                         <button
                           key={p.id}
                           onClick={() =>
-                            openPaper(
-                              p.id,
-                              hits.length
-                                ? {
-                                    hash: hits[0].hash,
-                                    page: hits[0].page,
-                                    quote: hits[0].quote,
-                                  }
-                                : undefined,
-                            )
+                            hits.length || !readingHits.length
+                              ? openPaper(p.id, hits[0])
+                              : openReaderTab(libraryId, p.id, undefined, readingHits[0])
+                                ? setModal(null) : notify("请允许研读台打开新标签页。")
                           }
                         >
                           <BookOpen />
@@ -788,7 +782,7 @@ export default function App() {
                                   hits[0].page +
                                   " 页 · " +
                                   hits[0].snippet
-                                : p.authors || "论文"}
+                                : readingHits.length ? readingLabel(readingHits[0]) + " · " + readingHits[0].snippet : p.authors || "论文"}
                             </small>
                           </div>
                         </button>

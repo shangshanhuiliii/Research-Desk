@@ -113,6 +113,7 @@ function validateWorkspace(raw: unknown): Workspace {
         typeof project.description === "string" &&
         number(project.updated) &&
         strings(project.paperIds) &&
+        (project.columns === undefined || strings(project.columns)) &&
         project.paperIds.every((id) => paperIds.has(id)),
       "项目引用无效。",
     );
@@ -172,6 +173,14 @@ function validateWorkspace(raw: unknown): Workspace {
         typeof cell.personal === "boolean" &&
         strings(cell.sources),
       "矩阵内容损坏，或论文不属于该项目。",
+    );
+    const ref = cell.reading;
+    if (ref !== undefined) requireValue(
+      record(ref) && byPaper.get(cell.paperId)?.files.includes(ref.hash) &&
+      ["abstract","overview","analysis"].includes(ref.section) &&
+      typeof ref.revision === "string" && Number.isInteger(ref.chapter) &&
+      typeof ref.snippet === "string" && typeof ref.heading === "string",
+      "矩阵研读稿的章节来源无效。",
     );
     requireValue(
       cell.sources.every((id) => {

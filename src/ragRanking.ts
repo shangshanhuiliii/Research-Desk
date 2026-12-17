@@ -1,5 +1,5 @@
 import type { Paper, Workspace } from "./model";
-import type { Hit } from "./search";
+import { readingChapters, type ReadingHit, type Hit } from "./search";
 
 export interface RagHit extends Hit {
   offset: number;
@@ -9,6 +9,7 @@ export interface RagHit extends Hit {
 
 export interface IdeaRow {
   paper: Paper;
+  readingHits: ReadingHit[];
   hits: RagHit[];
   score: number;
 }
@@ -18,18 +19,19 @@ export interface SearchSource {
   paperIds: string[];
   text: string;
   hit?: RagHit;
+  reading?: ReadingHit;
 }
 
 export interface RankedPaper {
   id: string;
+  readingHits: ReadingHit[];
   hits: RagHit[];
   score: number;
 }
 
 // The offsets in evidence always address the unmodified PDF text, including
 // PDF.js line breaks. Tokenisation and case folding are only for ranking.
-function pageSources(hash: string, page: number, text: string, paperIds: string[]) {
-  const passages: SearchSource[] = [];
+function* windows(text: string) {
   let start = 0;
   while (start < text.length) {
     let end = Math.min(text.length, start + 840);
@@ -44,14 +46,7 @@ function pageSources(hash: string, page: number, text: string, paperIds: string[
     const quote = raw.trim();
     if (quote) {
       const offset = start + raw.indexOf(quote);
-      passages.push({
-        key: JSON.stringify([hash, page, offset, quote.length]), paperIds, text: quote,
-        hit: {
-          hash, page, quote, offset, snippet: quote,
-          prefix: text.slice(Math.max(0, offset - 64), offset),
-          suffix: text.slice(offset + quote.length, offset + quote.length + 64),
-        },
-      });
+      yield { offset, quote };
     }
     if (end === text.length) break;
     // Start the overlap on a word boundary where one is nearby.
@@ -59,7 +54,6 @@ function pageSources(hash: string, page: number, text: string, paperIds: string[
     const blank = overlap.search(/\s/);
     start = end - 130 + (blank < 0 ? 0 : blank + 1);
   }
-  return passages;
 }
 
 export function searchDataset(papers: Paper[], files: Workspace["files"]): SearchSource[] {
@@ -71,6 +65,15 @@ export function searchDataset(papers: Paper[], files: Workspace["files"]): Searc
       ...paper.tags, paper.abstract, paper.manualSummary, paper.aiSummary?.text]
       .filter(Boolean).join("\n").slice(0, 3800);
     if (text) sources.push({key: "paper:" + paper.id, text, paperIds: [paper.id]});
+    for (const chapter of readingChapters(paper)) {
+      for (const {offset, quote} of windows(chapter.snippet)) {
+        sources.push({
+          key: JSON.stringify(["reading-v1", paper.id, chapter.hash, chapter.section, chapter.chapter, offset]),
+          text: (offset && chapter.heading ? chapter.heading.slice(0, 160) + "\n" : "") + quote,
+          paperIds: [paper.id], reading: { ...chapter, snippet: quote },
+        });
+      }
+    }
     for (const hash of new Set(paper.files)) {
       if (!owners.has(hash)) owners.set(hash, []);
       owners.get(hash)!.push(paper.id);
@@ -78,7 +81,16 @@ export function searchDataset(papers: Paper[], files: Workspace["files"]): Searc
   }
   for (const [hash, paperIds] of owners) {
     files[hash]?.texts.forEach((text, i) => {
-      if (text) sources.push(...pageSources(hash, i + 1, text, paperIds));
+      for (const {offset, quote} of windows(text)) {
+        sources.push({
+          key: JSON.stringify([hash, i + 1, offset, quote.length]), paperIds, text: quote,
+          hit: {
+            hash, page: i + 1, quote, offset, snippet: quote,
+            prefix: text.slice(Math.max(0, offset - 64), offset),
+            suffix: text.slice(offset + quote.length, offset + quote.length + 64),
+          },
+        });
+      }
     });
   }
   return sources;
@@ -142,7 +154,7 @@ export function rankPapers(sources: SearchSource[], paperIds: string[], query: s
   for (const row of rows) {
     const strength = row.matches.reduce((sum, term) =>
       sum + Math.log1p((rows.length + 1) / (0.5 + frequency.get(term)!)), 0);
-    row.lexical = strength * (row.source.hit ? 1 : 1.35);
+    row.lexical = strength * (row.source.hit || row.source.reading ? 1 : 1.35);
     if (row.semantic < threshold) row.semantic = 0;
   }
   const grouped = new Map<string, {lexical:number; semantic:number; passages: typeof rows}>();
@@ -153,7 +165,7 @@ export function rankPapers(sources: SearchSource[], paperIds: string[], query: s
       const paper = grouped.get(id) ?? {lexical:0, semantic:0, passages:[]};
       paper.lexical = Math.max(paper.lexical, row.lexical);
       paper.semantic = Math.max(paper.semantic, row.semantic);
-      if (row.source.hit) paper.passages.push(row);
+      if (row.source.hit || row.source.reading) paper.passages.push(row);
       grouped.set(id, paper);
     }
   }
@@ -170,12 +182,17 @@ export function rankPapers(sources: SearchSource[], paperIds: string[], query: s
     const relevance = (row: typeof passages[number]) =>
       row.lexical / (lexical || 1) + row.semantic / (semantic || 1);
     const hits: RagHit[] = [];
-    for (const {source} of passages.sort((a,b) => relevance(b) - relevance(a))) {
-      const hit = source.hit!;
-      if (hits.some((other) => other.quote === hit.quote)) continue;
-      hits.push(hit);
-      if (hits.length === 2) break;
+    const readingHits: ReadingHit[] = [];
+    for (const {source, matches} of passages.sort((a,b) => relevance(b) - relevance(a))) {
+      const hit = source.hit, reading = source.reading;
+      if (hit && hits.length < 2 && !hits.some(other => other.quote === hit.quote)) hits.push(hit);
+      if (reading && readingHits.length < 2 && !readingHits.some(r =>
+        r.hash === reading.hash && r.section === reading.section && r.chapter === reading.chapter)) {
+        const at = Math.max(0, reading.snippet.toLowerCase().indexOf(matches[0] ?? ""));
+        readingHits.push({ ...reading, snippet: reading.snippet.slice(Math.max(0, at - 45), at + 120) });
+      }
+      if (hits.length === 2 && readingHits.length === 2) break;
     }
-    return {id, score, hits};
+    return {id, score, hits, readingHits};
   });
 }

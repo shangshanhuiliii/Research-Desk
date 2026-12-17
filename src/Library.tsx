@@ -19,7 +19,7 @@ import {
   PencilLine,
 } from "lucide-react";
 import type { Workspace, Change, Jump, Paper, Status } from "./model";
-import { locate, type Hit } from "./search";
+import { locate, readingLabel, type Hit, type ReadingHit } from "./search";
 import LabelReview, {canonical,pendingLabels} from "./LabelReview";
 import {splitTags as extraTags} from "./organization";
 import AnalysisTasks from "./AnalysisTasks";
@@ -117,8 +117,8 @@ export default function Library({
   const [additionalTags,refine] = useState("");
   const [reviewIds,review]=useState<string[]>();
   const [taskIds,setTaskIds]=useState<string[]>();
-  const study = (id:string) => {
-    if(!openReaderTab(libraryId,id,undefined,true))notify("请允许研读台打开新标签页。");
+  const study = (id:string, reading?: ReadingHit) => {
+    if(!openReaderTab(libraryId,id,undefined,reading ?? true))notify("请允许研读台打开新标签页。");
   };
   const [selected, setSelected] = useState(""),
     [multi, setMulti] = useState<string[]>([]),
@@ -192,7 +192,7 @@ export default function Library({
   const idea = useIdeaSearch(ws, candidates, ideaQuery, ideaMode);
   const rows = useMemo(() => {
     if (ideaMode && ideaQuery) {
-      return idea.rows.map(({ paper, hits }) => ({ p: paper, hits }));
+      return idea.rows.map(({ paper, hits, readingHits }) => ({ p: paper, hits, readingHits }));
     }
     const searchTerm = ideaMode ? "" : query;
     return candidates
@@ -264,8 +264,8 @@ export default function Library({
       /* The workspace reports the write failure. */
     }
   };
-  function renderHits(paper: Paper, hits: Hit[]) {
-    if (ideaMode && !paper.files.some((h) => ws.files[h]?.texts.some((t) => t.trim()))) {
+  function renderHits(paper: Paper, hits: Hit[], readingHits: ReadingHit[]) {
+    if (ideaMode && !readingHits.length && !paper.files.some((h) => ws.files[h]?.texts.some((t) => t.trim()))) {
       return <p className="rag-no-text">{paper.files.some((h) => ws.files[h]?.indexing === "pending") ? "正在提取正文" : "暂无可检索正文"}</p>;
     }
     return (
@@ -284,7 +284,13 @@ export default function Library({
             <b>第 {h.page} 页</b> <span className={ideaMode ? "rag-snippet" : ""}>{h.snippet}</span>
           </button>
         ))}
-        {hits.length > 2 && (
+        {readingHits.slice(0, expanded === paper.id ? undefined : 2).map(hit => (
+          <button key={hit.hash + hit.section + hit.chapter} className="hit rag-reading-hit"
+            onClick={e => { e.stopPropagation(); study(paper.id, hit); }}>
+            <b>{readingLabel(hit)}</b><span className="rag-snippet">{hit.snippet}</span>
+          </button>
+        ))}
+        {(hits.length > 2 || readingHits.length > 2) && (
           <button
             className="hit"
             onClick={(e) => {
@@ -294,7 +300,7 @@ export default function Library({
           >
             {expanded === paper.id
               ? "收起命中页"
-              : "查看全部 " + hits.length + " 个命中页"}
+              : "查看全部 " + (hits.length + readingHits.length) + (readingHits.length ? " 处命中" : " 个命中页")}
           </button>
         )}
       </>
@@ -524,7 +530,7 @@ export default function Library({
               </p>
             </div>
           ) : view === "cards" ? (
-            rows.map(({ p, hits }) => (
+            rows.map(({ p, hits, readingHits }) => (
               <PaperCard
                 key={p.id}
                 paper={p}
@@ -550,11 +556,11 @@ export default function Library({
                 onCategory={browseCategory}
                 onTag={browseTag}
               >
-                {renderHits(p, hits)}
+                {renderHits(p, hits, readingHits)}
               </PaperCard>
             ))
           ) : (
-            rows.map(({ p, hits }) => (
+            rows.map(({ p, hits, readingHits }) => (
               <article
                 tabIndex={0}
                 key={p.id}
@@ -608,7 +614,7 @@ export default function Library({
                       onTag={browseTag}
                     />
                   </div>
-                  {renderHits(p, hits)}
+                  {renderHits(p, hits, readingHits)}
                 </div>
               </article>
             ))

@@ -3,15 +3,60 @@ export interface Hit extends Jump {
   snippet: string;
   quote: string;
 }
+const sections = { abstract: "摘要稿", overview: "论文概览", analysis: "论文解析" };
+export interface ReadingHit {
+  hash: string;
+  section: keyof typeof sections;
+  revision: string;
+  chapter: number;
+  heading: string;
+  snippet: string;
+}
+export function readingLabel(hit: ReadingHit) {
+  return ["研读稿", sections[hit.section], hit.heading].filter(Boolean).join(" · ");
+}
+
+// Kept separate from PDF Jump. An interpreted passage is useful for discovery
+// but it cannot stand in for a quotation in the evidence picker.
+export function* readingChapters(paper: Paper): Generator<ReadingHit> {
+  for (const hash of paper.files) {
+    const docs = paper.readings?.[hash];
+    if (!docs) continue;
+    for (const section of Object.keys(sections) as ReadingHit["section"][]) {
+      const text = docs[section];
+      if (!text) continue;
+      let block: string[] = [], chapter = -1, heading = "", fence = "";
+      for (const line of text.split(/\r?\n/)) {
+        const delimiter = /^\s{0,3}(\x60{3,}|~{3,})/.exec(line)?.[1];
+        if (delimiter) {
+          if (!fence) fence = delimiter;
+          else if (delimiter.startsWith(fence)) fence = "";
+        }
+        const title = !fence && /^#{1,4}\s+(.+)$/.exec(line);
+        if (title) {
+          const snippet = block.join("\n").trim();
+          if (snippet) yield { hash, section, revision: docs.revision, chapter, heading, snippet };
+          heading = title[1].replace(/[*_\x60]/g, "");
+          chapter++;
+          block = [];
+        }
+        block.push(line);
+      }
+      const snippet = block.join("\n").trim();
+      if (snippet) yield { hash, section, revision: docs.revision, chapter, heading, snippet };
+    }
+  }
+}
+
 export const tokens = (value: string) =>
   value.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
 export function locate(
   ws: Workspace,
   paper: Paper,
   query: string,
-): { matches: boolean; hits: Hit[]; rank: number } {
+): { matches: boolean; hits: Hit[]; readingHits: ReadingHit[]; rank: number } {
   const words = tokens(query);
-  if (!words.length) return { matches: true, hits: [], rank: 0 };
+  if (!words.length) return { matches: true, hits: [], readingHits: [], rank: 0 };
   const meta = [
     paper.title,
     paper.authors,
@@ -56,5 +101,14 @@ export function locate(
       });
     }
   }
-  return { matches, hits, rank };
+  const readingHits: ReadingHit[] = [];
+  for (const chapter of readingChapters(paper)) {
+    const content = chapter.snippet.toLocaleLowerCase();
+    if (!words.every(word => meta.includes(word) || content.includes(word))) continue;
+    const word = words.find(word => content.includes(word));
+    if (!word) continue;
+    const at = content.indexOf(word);
+    readingHits.push({ ...chapter, snippet: chapter.snippet.slice(Math.max(0, at - 35), at + 95) });
+  }
+  return { matches: matches || readingHits.length > 0, hits, readingHits, rank };
 }

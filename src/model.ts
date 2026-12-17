@@ -49,6 +49,7 @@ export interface Note {
   updated: number;
 }
 export interface Project {
+  columns?: string[];
   id: string;
   name: string;
   description: string;
@@ -56,6 +57,7 @@ export interface Project {
   updated: number;
 }
 export interface Cell {
+  reading?: import('./search').ReadingHit;
   projectId: string;
   paperId: string;
   column: string;
