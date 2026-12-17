@@ -7,15 +7,36 @@ import type { FindHit, ReaderBook } from "./readerViewer";
 
 export type Box = NonNullable<Jump["rects"]>[number];
 export type Mark = { id: string; boxes: Box[]; underline: boolean; active: boolean };
-type QuoteTarget = { page: number; quote: string; at?: number; before: string; after: string; anchored: boolean };
+type QuoteTarget = { page: number; quote: string; needle: string; at?: number; before: string; after: string };
 export type TextTarget = QuoteTarget | FindHit;
 const fold = (s: string) => normalizeUnicode(s).toLowerCase().replace(/\s/g, "");
+
+// PDF.js stores line breaks in the page index, but not as characters in its
+// rendered text layer. Reinsert only those hyphens proven to end an indexed
+// line. Real hyphens in model names and citations stay significant.
+function quoteNeedle(quote: string, raw: string) {
+  const needle = fold(quote);
+  if (!needle || !raw || fold(raw).includes(needle)) return needle;
+  const parts = raw.split(/([-‐\u00ad])[ \t]*\n[ \t]*/u).map(fold);
+  let text = "", unbroken = "";
+  const map: number[] = [];
+  parts.forEach((part, i) => {
+    if (i % 2 === 0) {
+      for (let j = 0; j < part.length; j++) map.push(text.length + j);
+      unbroken += part;
+    }
+    text += part;
+  });
+  const at = unbroken.indexOf(needle);
+  if (at < 0 || at !== unbroken.lastIndexOf(needle)) return needle;
+  return text.slice(map[at], map[at + needle.length - 1] + 1);
+}
 
 export function quoteTarget(source: Jump, raw: string): QuoteTarget | undefined {
   const { quote, offset } = source;
   if (!quote || source.rects?.length) return;
   return {
-    page: source.page, quote, anchored: offset !== undefined,
+    page: source.page, quote, needle: quoteNeedle(quote, raw),
     at: offset !== undefined && raw.startsWith(quote, offset)
       ? fold(raw.slice(0, offset)).length : undefined,
     before: fold(source.prefix ?? ""), after: fold(source.suffix ?? ""),
@@ -36,7 +57,6 @@ export function normalizedRects(range: Range, paper: HTMLElement): Box[] {
 
 function quotePosition(text: string, needle: string, target: QuoteTarget) {
   if (target.at !== undefined && text.startsWith(needle, target.at)) return target.at;
-  if (!target.anchored) return text.indexOf(needle);
   let best = -1, bestScore = -1;
   for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + 1)) {
     let left = 0, right = 0;
@@ -64,7 +84,7 @@ function locate(layer: HTMLElement, paper: HTMLElement, target: TextTarget) {
       begin = end;
     }
   }
-  const needle = "quote" in target ? fold(target.quote) : "";
+  const needle = "quote" in target ? target.needle : "";
   if ("quote" in target && !needle) return [];
   const start = "quote" in target ? quotePosition(text, needle, target) : target.start;
   const length = "quote" in target ? needle.length : target.length;
