@@ -1,0 +1,27 @@
+{
+  "name": "yandutai",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build && node scripts/offline.mjs",
+    "start": "node scripts/serve.mjs",
+    "test": "node scripts/check.mjs"
+  },
+  "dependencies": {
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "lucide-react": "0.468.0",
+    "pdfjs-dist": "4.10.38",
+    "fflate": "0.8.2"
+  },
+  "devDependencies": {
+    "typescript": "5.8.3",
+    "vite": "6.4.2",
+    "@types/react": "19.2.3",
+    "@types/react-dom": "19.2.3",
+    "playwright-core": "1.56.1",
+    "pdf-lib": "1.17.1"
+  }
+}

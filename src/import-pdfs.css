@@ -1,0 +1,123 @@
+.import-page-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2.15fr) minmax(230px, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.import-drop-panel {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  min-height: 290px;
+  padding: 32px 22px;
+  text-align: center;
+  border: 2px dashed color-mix(in srgb, var(--accent) 40%, var(--line));
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.import-drop-panel[data-drag="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.import-drop-icon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin-bottom: 16px;
+  border-radius: 12px;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.import-drop-panel h2 {
+  font-size: 22px;
+  line-height: 1.35;
+}
+
+.import-drop-panel p,
+.import-page-card p {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.import-pick-actions,
+.import-disk-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+
+.import-pick-actions {
+  justify-content: center;
+}
+
+.import-destination {
+  display: grid;
+  gap: 12px;
+}
+
+.import-page-card {
+  padding: 17px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.import-page-card h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+}
+
+.import-page-card h2 svg {
+  width: 17px;
+  height: 17px;
+  color: var(--accent);
+}
+
+.import-page-card > button {
+  margin-top: 12px;
+}
+
+.import-disk-path {
+  display: block;
+  margin-top: 9px;
+  padding: 7px 9px;
+  border-radius: 4px;
+  background: var(--soft);
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.import-feedback {
+  margin-top: 16px;
+  padding: 11px 15px;
+  border-radius: 7px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.import-feedback button {
+  margin-top: 8px;
+}
+
+.drop-zone.import-global-drop {
+  pointer-events: none;
+}
+
+@media (max-width: 1000px) {
+  .import-page-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

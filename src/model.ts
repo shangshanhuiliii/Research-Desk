@@ -1,0 +1,84 @@
+export type Status = "待读" | "在读" | "已读";
+export type Area = "home" | "import" | "inbox" | "library" | "projects" | "notes";
+export interface Paper {
+  id: string;
+  title: string;
+  authors: string;
+  year: string;
+  abstract: string;
+  manualSummary?: string;
+  aiSummary?: { text: string; model: string };
+  category?: string;
+  tags: string[];
+  status: Status;
+  favorite: boolean;
+  added: number;
+  inbox: boolean;
+  files: string[];
+}
+export interface Attachment {
+  hash: string;
+  name: string;
+  pages: number;
+  texts: string[];
+  indexing: "pending" | "ready" | "error";
+  error?: string;
+}
+export interface Jump {
+  hash: string;
+  page: number;
+  y?: number;
+  quote?: string;
+  /** UTF-16 start of the quote in the indexed text of this attachment page. */
+  offset?: number;
+  rects?: [number, number, number, number][];
+  prefix?: string;
+  suffix?: string;
+}
+// Page numbers start at 1. Rectangles use normalized top-left x, y, width, height.
+export interface Note {
+  id: string;
+  paperId?: string;
+  projectId?: string;
+  source?: Jump;
+  kind: "note" | "highlight" | "underline" | "bookmark";
+  body: string;
+  updated: number;
+}
+export interface Project {
+  id: string;
+  name: string;
+  description: string;
+  paperIds: string[];
+  updated: number;
+}
+export interface Cell {
+  projectId: string;
+  paperId: string;
+  column: string;
+  body: string;
+  personal: boolean;
+  sources: string[];
+}
+export interface Workspace {
+  version: 1;
+  librarySort?: "自动" | "最近添加" | "标题顺序";
+  papers: Paper[];
+  files: Record<string, Attachment>;
+  notes: Note[];
+  projects: Project[];
+  cells: Cell[];
+  reading: Record<string, Jump & { updated: number; zoom?: number }>;
+}
+export type Change = (fn: (draft: Workspace) => void) => Promise<void>;
+export function emptyWorkspace(): Workspace {
+  return {
+    version: 1,
+    papers: [],
+    files: {},
+    notes: [],
+    projects: [],
+    cells: [],
+    reading: {},
+  };
+}

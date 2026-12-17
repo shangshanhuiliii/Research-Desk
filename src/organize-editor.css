@@ -1,0 +1,105 @@
+.organize-editor {
+  width: min(480px, calc(100vw - 28px));
+  margin: auto;
+  padding: 22px;
+  max-height: min(85dvh, 760px);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: 0 20px 65px #14142338;
+}
+.organize-editor::backdrop {
+  background: #191a254f;
+}
+.organize-editor header,
+.organize-editor footer,
+.organize-chips {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.organize-editor header {
+  justify-content: space-between;
+}
+.organize-editor header h2 {
+  font-size: 20px;
+}
+.organize-editor header button,
+.organize-editor .organize-clear {
+  border: 0;
+  padding: 4px;
+  background: transparent;
+}
+.organize-editor .organize-subject {
+  margin: 7px 0 18px;
+  color: var(--muted);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.organize-editor fieldset {
+  min-width: 0;
+  margin: 0 0 16px;
+  padding: 0;
+  border: 0;
+}
+.organize-editor legend {
+  margin-bottom: 6px;
+  padding: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.organize-editor input,
+.organize-editor select {
+  width: 100%;
+}
+.organize-editor select + input {
+  margin-top: 7px;
+}
+.organize-editor .organize-clear {
+  color: var(--muted);
+  font-size: 13px;
+}
+.organize-chips {
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.organize-chips button {
+  max-width: 100%;
+  padding: 4px 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: transparent;
+  gap: 5px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.organize-chips button.removed {
+  background: var(--soft);
+  color: var(--muted);
+}
+.organize-chips button.removed span {
+  text-decoration: line-through;
+}
+.organize-chips button svg {
+  width: 13px;
+  height: 13px;
+}
+.organize-chips.suggestions {
+  margin-top: 8px;
+}
+.organize-chips.suggestions button {
+  color: var(--muted);
+  background: var(--soft);
+}
+.organize-editor .organize-error {
+  margin-bottom: 12px;
+  color: var(--accent);
+  font-size: 14px;
+}
+.organize-editor footer {
+  justify-content: flex-end;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}

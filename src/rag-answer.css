@@ -1,0 +1,76 @@
+.rag-answer-panel {
+  display: grid;
+  gap: 13px;
+  min-width: 0;
+  margin: 14px 0;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--accent);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 14px;
+}
+.rag-answer-header, .rag-answer-header h2, .rag-action-row,
+.rag-mode-switch, .rag-provider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rag-action-row, .rag-mode-switch, .rag-provider { flex-wrap: wrap; }
+.rag-answer-header { justify-content: space-between; }
+.rag-answer-header h2 { font-size: 18px; }
+.rag-answer-header h2 svg { width: 19px; color: var(--accent); }
+.rag-answer-header > button { border: 0; padding: 4px; }
+.rag-answer-panel summary { cursor: pointer; line-height: 1.6; }
+.rag-answer-panel summary:focus-visible { outline: 2px solid var(--focus); }
+.rag-scope summary, .rag-sources summary, .rag-turn > small,
+.rag-provider, .rag-cloud-preview p, .rag-copy-note,
+.rag-feedback, .rag-action-row > span { color: var(--muted); font-size: 13px; }
+.rag-scope summary span { color: var(--ink); font-weight: 600; margin-right: 10px; }
+.rag-scope-list { max-height: 205px; overflow: auto; padding: 6px 0; }
+.rag-scope-list label {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 0;
+}
+.rag-scope-list span, .rag-answer-text, .rag-turn h3,
+.rag-sources span, .rag-cloud-preview strong, .rag-action-row span { overflow-wrap: anywhere; }
+.rag-scope-list small { white-space: nowrap; color: var(--muted); }
+.rag-turn { padding: 12px 0; display: grid; gap: 7px; border-top: 1px solid var(--line); }
+.rag-turn h3 { font-size: 16px; line-height: 1.5; }
+.rag-answer-text { white-space: pre-wrap; line-height: 1.8; }
+.rag-cite { color: var(--accent); border: 0; background: var(--accent-soft); padding: 0 4px; font-size: 13px; }
+.rag-sources ol { list-style: none; padding: 0; margin: 5px 0; max-height: 300px; overflow: auto; }
+.rag-sources li { margin: 8px 0; }
+.rag-sources li button { padding: 1px 0; border: 0; text-align: left; color: var(--accent); }
+.rag-sources li button svg { width: 13px; }
+.rag-sources blockquote {
+  margin: 4px 0 6px 4px;
+  padding-left: 9px;
+  border-left: 2px solid var(--line);
+  color: var(--muted);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.rag-question { display: grid; gap: 5px; }
+.rag-question span { font-weight: 600; font-size: 13px; }
+.rag-question textarea, .rag-copy-fallback { width: 100%; resize: vertical; }
+.rag-mode-switch button { font-size: 13px; padding: 5px 10px; }
+.rag-mode-switch button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+.rag-mode-switch svg { width: 14px; }
+.rag-cloud-preview { background: var(--soft); padding: 12px; border-radius: 6px; min-width: 0; }
+.rag-cloud-preview pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 8px 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  max-height: 175px;
+  overflow: auto;
+  font-size: 12px;
+  background: var(--surface);
+}
+@media (max-width: 700px) { .rag-answer-panel { padding: 12px; } }

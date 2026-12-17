@@ -1,0 +1,135 @@
+.summary-editor {
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  width: min(580px, calc(100vw - 28px));
+  max-height: min(84vh, 800px);
+  margin: auto;
+  padding: 24px;
+  border-radius: 12px;
+  box-shadow: 0 20px 65px #14142338;
+}
+.summary-editor::backdrop {
+  background: #191a254f;
+}
+.summary-dialog-heading,
+.summary-tabs,
+.summary-model-controls,
+.summary-footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.summary-dialog-heading {
+  justify-content: space-between;
+}
+.summary-dialog-heading h2 {
+  font-size: 21px;
+}
+.summary-dialog-heading button {
+  border: 0;
+  padding: 4px;
+}
+.summary-paper-title {
+  margin: 10px 0 19px;
+  font-size: 15px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.summary-tabs {
+  border-bottom: 1px solid var(--line);
+  margin: 0 0 16px;
+  gap: 15px;
+}
+.summary-tabs button {
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+  padding: 7px 2px;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+}
+.summary-tabs button[aria-pressed="true"] {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+.summary-content-label {
+  display: grid;
+  gap: 7px;
+  font-size: 14px;
+}
+.summary-editor textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 100px;
+  font-size: 15px;
+  line-height: 1.7;
+}
+.summary-editor p {
+  overflow-wrap: anywhere;
+}
+.summary-model-controls {
+  flex-wrap: wrap;
+  margin: 8px 0 14px;
+}
+.summary-model-controls p {
+  color: var(--muted);
+  width: 100%;
+  font-size: 14px;
+}
+.summary-model-controls label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  max-width: 100%;
+}
+.summary-original,
+.summary-saved,
+.summary-conflict {
+  margin: 14px 0;
+  border-left: 2px solid var(--line);
+  padding: 4px 0 4px 12px;
+}
+.summary-original summary {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 14px;
+}
+.summary-original[open] summary svg {
+  transform: rotate(180deg);
+}
+.summary-original p,
+.summary-saved p,
+.summary-conflict p {
+  white-space: pre-wrap;
+  line-height: 1.65;
+  margin: 7px 0;
+  font-size: 14px;
+}
+.summary-saved strong,
+.summary-conflict strong {
+  font-size: 13px;
+  color: var(--muted);
+}
+.summary-feedback {
+  font-size: 14px;
+  color: var(--accent);
+  margin: 9px 0;
+}
+.summary-footer {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.summary-footer span {
+  margin-right: auto;
+  font-size: 14px;
+}

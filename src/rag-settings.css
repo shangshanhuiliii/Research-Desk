@@ -1,0 +1,22 @@
+.rag-cloud-settings {
+  margin-block: 1.2rem;
+}
+.rag-cloud-settings summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+.rag-cloud-settings fieldset {
+  display: grid;
+  gap: .65rem;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.rag-cloud-settings label {
+  display: grid;
+  gap: .25rem;
+  font-size: .85rem;
+}
+.rag-cloud-settings input {
+  width: 100%;
+}

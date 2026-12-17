@@ -1,0 +1,717 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Search,
+  SlidersHorizontal,
+  BookOpen,
+  Bookmark,
+  FileText,
+  PanelRightClose,
+  Plus,
+  Tag,
+  Tags,
+  LibraryBig,
+  Check,
+  Folder,
+  FolderOpen,
+  ChevronRight,
+  LayoutGrid,
+  List,
+  PencilLine,
+} from "lucide-react";
+import type { Workspace, Change, Jump, Paper, Status } from "./model";
+import { locate, type Hit } from "./search";
+import PaperCard from "./PaperCard";
+import { useIdeaSearch } from "./ragSearch";
+import RagAnswer from "./RagAnswer";
+import SummaryEditor from "./SummaryEditor";
+import OrganizePapers from "./OrganizePapers";
+import PaperLabels from "./PaperLabels";
+import { labelKey, splitTags, uniqueLabels } from "./organization";
+import { FolderOpenError, openLocalPaperFolder } from "./localFiles";
+import { syncLibraryFiles } from "./storage";
+
+const statuses: Status[] = ["待读", "在读", "已读"];
+const titleCollator = new Intl.Collator("zh-CN-u-co-pinyin", {
+  sensitivity: "base", numeric: true, ignorePunctuation: true,
+});
+// CLDR prefixes its Chinese pinyin index boundaries with U+FDD0. Use the
+// initial to group Han and Latin titles together, then collate the whole title.
+const pinyinInitials = Array.from("ABCDEFGHJKLMNOPQRSTWXYZ").reverse();
+function titleInitial(title: string) {
+  const first = title.normalize("NFKD").match(/[\p{L}\p{N}]/u)?.[0] ?? "";
+  if (/\p{Script=Han}/u.test(first))
+    return pinyinInitials.find(letter => titleCollator.compare(first, "\uFDD0" + letter) >= 0) ?? first;
+  return /\p{N}/u.test(first) ? "0" : first.toUpperCase();
+}
+// Stored names are trimmed, so a space can represent the unassigned option.
+const missingLabel = " ";
+
+function BrowseSelect({
+  kind,
+  names,
+  value,
+  onChange,
+}: {
+  kind: "分类" | "标签";
+  names: string[];
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const missing = kind === "分类" ? "未分类" : "无标签";
+  const options = uniqueLabels([...names, value]).sort((a, b) =>
+    a.localeCompare(b, "zh-CN"),
+  );
+  return (
+    <label className={"browse-select" + (value ? " active" : "")}>
+      {kind === "分类" ? (
+        <Folder aria-hidden="true" />
+      ) : (
+        <Tag aria-hidden="true" />
+      )}
+      <select
+        aria-label={"筛选" + kind}
+        value={value}
+        onChange={(e) => onChange(e.currentTarget.value)}
+      >
+        <option value="">全部{kind}</option>
+        <option value={missingLabel}>{missing}</option>
+        {options.map((name) => (
+          <option key={labelKey(name)} value={labelKey(name)}>
+            {name === missing || name === "全部" + kind
+              ? kind + "：" + name
+              : name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+export default function Library({
+  libraryId,
+  ws,
+  change,
+  query,
+  setQuery,
+  openPaper,
+  onImport,
+  onlyFavorites,
+  onlyRecent,
+  notify,
+}: {
+  libraryId: string;
+  ws: Workspace;
+  change: Change;
+  query: string;
+  setQuery: (v: string) => void;
+  openPaper: (id: string, t?: Jump) => void;
+  onImport: () => void;
+  onlyFavorites: boolean;
+  onlyRecent: boolean;
+  notify: (s: string) => void;
+}) {
+  const [selected, setSelected] = useState(""),
+    [multi, setMulti] = useState<string[]>([]),
+    [panel, setPanel] = useState(true);
+  const [expanded, setExpanded] = useState("");
+  const [openingFolder, setOpeningFolder] = useState(false);
+  const [folderError, setFolderError] = useState<FolderOpenError>();
+  const [view, setView] = useState<"cards" | "list">(() =>
+    localStorage.getItem("ydt-library-view") === "list" ? "list" : "cards",
+  );
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [organizeIds, setOrganizeIds] = useState<string[]>([]);
+  const editingPaper = editingId
+    ? ws.papers.find((p) => p.id === editingId)
+    : undefined;
+  function chooseView(next: "cards" | "list") {
+    clearTimeout(pendingDetail.current);
+    setView(next);
+    localStorage.setItem("ydt-library-view", next);
+  }
+  const pendingDetail = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+  useEffect(() => () => clearTimeout(pendingDetail.current), []);
+  const [status, setStatus] = useState("全部状态"),
+    [tagFilter, setTagFilter] = useState(""),
+    [categoryFilter, setCategoryFilter] = useState(""),
+    [filters, setFilters] = useState(false),
+    [newTag, setNewTag] = useState("");
+  const [includeInbox, setIncludeInbox] = useState(false);
+  const [ideaMode, setIdeaMode] = useState(false);
+  const [ideaDraft, setIdeaDraft] = useState("");
+  const [ideaQuery, setIdeaQuery] = useState("");
+  const keywordSearch = !ideaMode && Boolean(query.trim());
+  const sort = ws.librarySort === "最近添加" || ws.librarySort === "标题顺序"
+    ? ws.librarySort : keywordSearch ? "自动" : "标题顺序";
+  const [answer, setAnswer] = useState<{
+    scope: string;
+    session: number;
+    useAll: boolean;
+    papers: { paper: Paper; sources: Jump[] }[];
+  }>();
+  const answerRegion = useRef<HTMLDivElement>(null);
+  const scope = JSON.stringify([ideaMode, ideaQuery, categoryFilter, tagFilter, status, onlyFavorites, onlyRecent]);
+  const inboxCount = ws.papers.filter((p) => p.inbox).length;
+  const papers = useMemo(
+    () => ws.papers.filter((p) => (!ideaMode && includeInbox) || !p.inbox),
+    [ws.papers, includeInbox, ideaMode],
+  );
+  const categories = useMemo(
+    () => uniqueLabels(papers.map((p) => p.category ?? "")),
+    [papers],
+  );
+  const tags = useMemo(
+    () => uniqueLabels(papers.flatMap((p) => p.tags)),
+    [papers],
+  );
+  const candidates = useMemo(
+    () => papers.filter((p) =>
+      (!onlyFavorites || p.favorite) &&
+      (!onlyRecent || ws.reading[p.id]) &&
+      (status === "全部状态" || p.status === status) &&
+      (!categoryFilter || (labelKey(p.category ?? "") || missingLabel) === categoryFilter) &&
+      (!tagFilter || (tagFilter === missingLabel
+        ? !p.tags.some((t) => labelKey(t))
+        : p.tags.some((t) => labelKey(t) === tagFilter)))
+    ),
+    [papers, onlyFavorites, onlyRecent, ws.reading, status, categoryFilter, tagFilter],
+  );
+  const idea = useIdeaSearch(ws, candidates, ideaQuery, ideaMode);
+  const rows = useMemo(() => {
+    if (ideaMode && ideaQuery) {
+      return idea.rows.map(({ paper, hits }) => ({ p: paper, hits }));
+    }
+    const searchTerm = ideaMode ? "" : query;
+    return candidates
+        .map((p) => ({ p, initial: titleInitial(p.title), ...locate(ws, p, searchTerm) }))
+        .filter((r) => r.matches)
+        .sort((a, b) => {
+          if (onlyRecent) return (ws.reading[b.p.id]?.updated ?? 0) - (ws.reading[a.p.id]?.updated ?? 0);
+          const priority = sort === "最近添加" ? b.p.added - a.p.added : sort === "自动" ? b.rank - a.rank : 0;
+          return priority || titleCollator.compare(a.initial, b.initial) || titleCollator.compare(a.p.title, b.p.title);
+        });
+  }, [ideaMode, ideaQuery, idea.rows, candidates, ws, query, sort, onlyRecent]);
+  async function showFolder(paper: Paper) {
+    setFolderError(undefined);
+    setOpeningFolder(true);
+    notify("正在打开所在文件夹…");
+    try {
+      if (!(await openLocalPaperFolder(libraryId, paper.id))) {
+        notify("正在同步这篇论文的本机文件夹…");
+        await syncLibraryFiles(libraryId);
+        if (!(await openLocalPaperFolder(libraryId, paper.id)))
+          throw new Error("尚未找到此论文的本机文件夹，请在导入 PDF 页检查磁盘同步或重新关联附件。");
+      }
+      notify("已打开所在文件夹");
+    } catch (e) {
+      if (e instanceof FolderOpenError) setFolderError(e);
+      notify(e instanceof Error ? e.message : String(e));
+    } finally {
+      setOpeningFolder(false);
+    }
+  }
+  useEffect(() => { setAnswer(undefined); }, [scope]);
+  function submitIdea() {
+    setIdeaQuery(ideaDraft.trim());
+    setExpanded("");
+  }
+  function startAnswer() {
+    const chosen = rows.filter(({ p }) => !multi.length || multi.includes(p.id));
+    setAnswer({ scope, session: performance.now(), useAll: multi.length > 0,
+      papers: chosen.map(({ p, hits }) => ({ paper: p, sources: hits })) });
+    requestAnimationFrame(() => answerRegion.current?.scrollIntoView({ block: "start" }));
+  }
+  useEffect(() => {
+    const visible = new Set(rows.map(({ p }) => p.id));
+    setMulti((previous) =>
+      previous.every((id) => visible.has(id))
+        ? previous
+        : previous.filter((id) => visible.has(id)),
+    );
+  }, [rows]);
+  const item = rows.find((r) => r.p.id === selected)?.p ?? rows[0]?.p;
+  const browseCategory = (name: string) =>
+    setCategoryFilter(labelKey(name) || missingLabel);
+  const browseTag = (name: string) => setTagFilter(labelKey(name));
+  const pending = papers.some((p) =>
+    p.files.some((h) => ws.files[h]?.indexing === "pending"),
+  );
+  const edit = (ids: string[], callback: (p: Paper) => void) =>
+    change((d) => d.papers.filter((p) => ids.includes(p.id)).forEach(callback));
+  const addTag = async (ids: string[]) => {
+    const additions = splitTags(newTag);
+    if (!additions.length || !ids.length) return;
+    try {
+      await edit(ids, (p) => {
+        p.tags = uniqueLabels([...p.tags, ...additions]);
+      });
+      setNewTag("");
+      notify("标签已保存到本机");
+    } catch {
+      /* The workspace reports the write failure. */
+    }
+  };
+  function renderHits(paper: Paper, hits: Hit[]) {
+    if (ideaMode && !paper.files.some((h) => ws.files[h]?.texts.some((t) => t.trim()))) {
+      return <p className="rag-no-text">{paper.files.some((h) => ws.files[h]?.indexing === "pending") ? "正在提取正文" : "暂无可检索正文"}</p>;
+    }
+    return (
+      <>
+        {ideaMode && hits.length > 0 && <h3 className="rag-hit-heading">命中原文</h3>}
+        {hits.slice(0, expanded === paper.id ? undefined : 2).map((h) => (
+          <button
+            className="hit"
+            data-page={h.page} data-offset={h.offset} data-attachment={h.hash}
+            key={h.hash + ":" + h.page + ":" + (h.offset ?? 0)}
+            onClick={(e) => {
+              e.stopPropagation();
+              openPaper(paper.id, h);
+            }}
+          >
+            <b>第 {h.page} 页</b> <span className={ideaMode ? "rag-snippet" : ""}>{h.snippet}</span>
+          </button>
+        ))}
+        {hits.length > 2 && (
+          <button
+            className="hit"
+            onClick={(e) => {
+              e.stopPropagation();
+              setExpanded(expanded === paper.id ? "" : paper.id);
+            }}
+          >
+            {expanded === paper.id
+              ? "收起命中页"
+              : "查看全部 " + hits.length + " 个命中页"}
+          </button>
+        )}
+      </>
+    );
+  }
+  return (
+    <main className="page library-page">
+      <header className="page-title">
+        <div>
+          <h1>
+            {onlyFavorites ? "我的收藏" : onlyRecent ? "最近阅读" : "文献库"}
+          </h1>
+          <p>
+            {rows.length} 篇文献
+            {!ideaMode && includeInbox && inboxCount > 0 ? " · 含收集箱" : ""}
+          </p>
+        </div>
+        <button className="primary" onClick={onImport}>
+          <Plus />
+          导入 PDF
+        </button>
+      </header>
+      <div className="lib-view-switch rag-mode" role="group" aria-label="检索方式">
+        <button aria-pressed={!ideaMode} onClick={() => setIdeaMode(false)}>关键词</button>
+        <button aria-pressed={ideaMode} onClick={() => setIdeaMode(true)}>按想法找论文</button>
+      </div>
+      <div className="lib-tools">
+        <label className="search-box">
+          <Search />
+          <input
+            aria-label={ideaMode ? "研究想法" : "搜索文献"}
+            value={ideaMode ? ideaDraft : query}
+            onChange={(e) => {
+              if (ideaMode) {
+                setIdeaDraft(e.target.value);
+                if (!e.target.value.trim()) setIdeaQuery("");
+              } else setQuery(e.target.value);
+              setExpanded("");
+            }}
+            onKeyDown={(e) => {
+              if (ideaMode && e.key === "Enter" && !e.nativeEvent.isComposing) submitIdea();
+            }}
+            placeholder={ideaMode ? "例如：多步任务结束后，怎样验证智能体真的成功了？" : "搜索标题、作者、总结或正文"}
+          />
+        </label>
+        {ideaMode && <button className="primary" disabled={!ideaDraft.trim()} onClick={submitIdea}>查找论文</button>}
+        <button
+          className={filters ? "pressed" : ""}
+          onClick={() => setFilters(!filters)}
+        >
+          <SlidersHorizontal />
+          筛选
+        </button>
+        {!onlyRecent && !(ideaMode && ideaQuery) && <select
+          aria-label="排序"
+          value={sort}
+          onChange={(e) => {
+            const value = e.currentTarget.value as Workspace["librarySort"];
+            void change(d => { d.librarySort = value; }).catch(() => {});
+          }}
+        >
+          <option value="标题顺序">标题首字母 A–Z</option>
+          {keywordSearch && <option value="自动">按相关度</option>}
+          <option>最近添加</option>
+        </select>}
+        <div className="lib-view-switch" role="group" aria-label="文献显示方式">
+          <button
+            aria-label="卡片视图"
+            aria-pressed={view === "cards"}
+            onClick={() => chooseView("cards")}
+          >
+            <LayoutGrid />
+            卡片
+          </button>
+          <button
+            aria-label="列表视图"
+            aria-pressed={view === "list"}
+            onClick={() => chooseView("list")}
+          >
+            <List />
+            列表
+          </button>
+        </div>
+      </div>
+      <div
+        className="library-browse"
+        role="group"
+        aria-label="按分类和标签浏览"
+      >
+        <BrowseSelect
+          kind="分类"
+          names={categories}
+          value={categoryFilter}
+          onChange={setCategoryFilter}
+        />
+        <BrowseSelect
+          kind="标签"
+          names={tags}
+          value={tagFilter}
+          onChange={setTagFilter}
+        />
+        {(categoryFilter || tagFilter || status !== "全部状态") && (
+          <button
+            className="clear-browse"
+            onClick={() => {
+              setCategoryFilter("");
+              setTagFilter("");
+              setStatus("全部状态");
+            }}
+          >
+            清除筛选
+          </button>
+        )}
+      </div>
+      {filters && (
+        <div className="inline-tools">
+          <select
+            aria-label="筛选阅读状态"
+            value={status}
+            onChange={(e) => setStatus(e.target.value)}
+          >
+            {["全部状态", ...statuses].map((s) => (
+              <option key={s}>{s}</option>
+            ))}
+          </select>
+          {!ideaMode && inboxCount > 0 && (
+            <label className="card-inbox-filter">
+              <input
+                type="checkbox"
+                checked={includeInbox}
+                onChange={(e) => setIncludeInbox(e.currentTarget.checked)}
+              />
+              包含收集箱（{inboxCount}）
+            </label>
+          )}
+        </div>
+      )}
+      {ideaMode && (
+        <div className="rag-search-status" aria-busy={idea.busy} data-query={ideaQuery}>
+          <span role="status">{idea.status}</span>
+          {idea.models.length > 0 && <select aria-label="本机语义检索模型" value={idea.model} onChange={(e) => idea.setModel(e.target.value)}>
+            {idea.models.map((m) => <option key={m.name} value={m.name}>{m.name}</option>)}
+          </select>}
+          <button onClick={idea.retry}>重新检查本机模型</button>
+          {ideaQuery && <button className="rag-answer-action" disabled={!rows.some(({ p, hits }) => hits.length && (!multi.length || multi.includes(p.id)))} onClick={startAnswer}>
+            综合回答{multi.length ? `（已选 ${multi.length} 篇）` : ""}
+          </button>}
+        </div>
+      )}
+      {ideaMode && answer?.scope === scope && <div ref={answerRegion}>
+        <RagAnswer key={answer.session} useAll={answer.useAll} query={ideaQuery}
+          papers={answer.papers} openPaper={openPaper} onClose={() => setAnswer(undefined)} />
+      </div>}
+      {multi.length > 0 && (
+        <div className="inline-tools bulk">
+          <b>已选 {multi.length} 篇</b>
+          <button onClick={() => setOrganizeIds([...multi])}>
+            <Tags />
+            批量整理
+          </button>
+          <input
+            aria-label="批量标签"
+            placeholder="批量添加标签"
+            value={newTag}
+            onChange={(e) => setNewTag(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void addTag(multi);
+            }}
+          />
+          <button onClick={() => addTag(multi)}>
+            <Tag />
+            添加
+          </button>
+          <button onClick={() => setMulti([])}>取消选择</button>
+        </div>
+      )}
+      {pending && (
+        <p className="status-message">
+          正在建立全文索引，已处理的页面可立即搜索。
+        </p>
+      )}
+      {papers.some((p) =>
+        p.files.some((hash) => ws.files[hash]?.indexing === "error"),
+      ) && (
+        <p className="status-message">
+          部分附件全文索引失败，检索结果可能不完整。文献详情中可查看对应附件，重新打开工作台会重试索引。
+        </p>
+      )}
+      {folderError && <div role="alert" className="status-message library-folder-error">
+        <p>{folderError.message}</p>
+        <code>{folderError.path}</code>
+        <div className="inline-tools">
+          <button onClick={() => {
+            void navigator.clipboard.writeText(folderError.path)
+              .then(() => notify("已复制文件夹路径")).catch(() => notify("请选中上方路径并复制。"));
+          }}>复制路径</button>
+          <button onClick={() => setFolderError(undefined)}>关闭</button>
+        </div>
+      </div>}
+      <div className={"lib-layout" + (view === "cards" ? " cards-mode" : "")}>
+        <section
+          className={view === "cards" ? "card-grid" : "paper-list"}
+          aria-label={view === "cards" ? "论文卡片" : "论文列表"}
+        >
+          {!rows.length ? (
+            <div className="empty-block">
+              <LibraryBig />
+              <h3>
+                {ideaMode && idea.busy ? "正在检索已处理的原文" : papers.length ? "没有符合条件的文献" : "文献库等待第一篇论文"}
+              </h3>
+              <p>
+                {papers.length
+                  ? "试试其他关键词或筛选条件。"
+                  : "从收集箱确认导入后，即可在这里搜索和阅读。"}
+              </p>
+            </div>
+          ) : view === "cards" ? (
+            rows.map(({ p, hits }) => (
+              <PaperCard
+                key={p.id}
+                paper={p}
+                ws={ws}
+                onFolder={() => void showFolder(p)}
+                openingFolder={openingFolder}
+                checked={multi.includes(p.id)}
+                onCheck={(checked) =>
+                  setMulti((ids) =>
+                    checked ? [...ids, p.id] : ids.filter((id) => id !== p.id),
+                  )
+                }
+                onFavorite={() => {
+                  void edit([p.id], (paper) => {
+                    paper.favorite = !paper.favorite;
+                  }).catch(() => {});
+                }}
+                onRead={() => openPaper(p.id)}
+                onEdit={() => setEditingId(p.id)}
+                onOrganize={() => setOrganizeIds([p.id])}
+                onCategory={browseCategory}
+                onTag={browseTag}
+              >
+                {renderHits(p, hits)}
+              </PaperCard>
+            ))
+          ) : (
+            rows.map(({ p, hits }) => (
+              <article
+                tabIndex={0}
+                key={p.id}
+                className={"paper-row " + (item?.id === p.id ? "selected" : "")}
+                onClick={() => {
+                  setSelected(p.id);
+                  if (!panel) {
+                    // Leave the row in place for the second click of a double-click.
+                    clearTimeout(pendingDetail.current);
+                    pendingDetail.current = setTimeout(
+                      () => setPanel(true),
+                      450,
+                    );
+                  }
+                }}
+                onDoubleClick={(e) => {
+                  if ((e.target as HTMLElement).closest("button,input")) return;
+                  clearTimeout(pendingDetail.current);
+                  openPaper(p.id);
+                }}
+                onKeyDown={(e) => {
+                  if (e.target === e.currentTarget && e.key === "Enter")
+                    openPaper(p.id);
+                }}
+              >
+                <input
+                  type="checkbox"
+                  aria-label={"选择 " + p.title}
+                  checked={multi.includes(p.id)}
+                  onClick={(e) => e.stopPropagation()}
+                  onChange={(e) =>
+                    setMulti(
+                      e.target.checked
+                        ? [...multi, p.id]
+                        : multi.filter((id) => id !== p.id),
+                    )
+                  }
+                />
+                <div className="row-text">
+                  <strong>{p.title}</strong>
+                  <small>
+                    {[p.authors || "作者待补充", p.year]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </small>
+                  <div className="tags">
+                    <span className="status-pill">{p.status}</span>
+                    <PaperLabels
+                      paper={p}
+                      onCategory={browseCategory}
+                      onTag={browseTag}
+                    />
+                  </div>
+                  {renderHits(p, hits)}
+                </div>
+              </article>
+            ))
+          )}
+        </section>
+        {view === "list" && panel && item && (
+          <aside className="detail">
+            <div className="section-line">
+              <span>文献详情</span>
+              <button aria-label="收起详情" onClick={() => setPanel(false)}>
+                <PanelRightClose />
+              </button>
+            </div>
+            <h2>{item.title}</h2>
+            <p>{[item.authors, item.year].filter(Boolean).join(" · ")}</p>
+            <div className="inline-tools">
+              <button className="primary" onClick={() => openPaper(item.id)}>
+                <BookOpen />
+                阅读
+              </button>
+              <button title="打开所在文件夹" aria-label="打开所在文件夹" disabled={openingFolder} onClick={() => void showFolder(item)}>
+                <FolderOpen /> 所在文件夹
+              </button>
+              <button
+                aria-label="切换收藏"
+                onClick={() =>
+                  edit([item.id], (p) => {
+                    p.favorite = !p.favorite;
+                  })
+                }
+              >
+                <Bookmark fill={item.favorite ? "currentColor" : "none"} />
+              </button>
+            </div>
+            <h4>阅读状态</h4>
+            <select
+              aria-label="修改阅读状态"
+              value={item.status}
+              onChange={(e) => {
+                const value = e.currentTarget.value as Status;
+                void edit([item.id], (p) => {
+                  p.status = value;
+                }).catch(() => {});
+              }}
+            >
+              {statuses.map((s) => (
+                <option key={s}>{s}</option>
+              ))}
+            </select>
+            <h4>分类与标签</h4>
+            <PaperLabels
+              paper={item}
+              onCategory={browseCategory}
+              onTag={browseTag}
+            />
+            <button
+              className="detail-organize"
+              onClick={() => setOrganizeIds([item.id])}
+            >
+              <Tags />
+              整理标签和分类
+            </button>
+            <div className="inline-tools">
+              <input
+                placeholder="添加标签"
+                value={newTag}
+                onChange={(e) => setNewTag(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void addTag([item.id]);
+                }}
+              />
+              <button aria-label="保存标签" onClick={() => addTag([item.id])}>
+                <Check />
+              </button>
+            </div>
+            <h4>摘要</h4>
+            <p>{item.abstract || "尚未填写摘要"}</p>
+            <h4>论文总结</h4>
+            {(item.manualSummary || item.aiSummary) && (
+              <p>{item.manualSummary || item.aiSummary?.text}</p>
+            )}
+            <button onClick={() => setEditingId(item.id)}>
+              <PencilLine />
+              {item.manualSummary || item.aiSummary ? "编辑总结" : "写总结"}
+            </button>
+            <h4>附件版本</h4>
+            {item.files.map((h) => (
+              <button
+                className="file-line"
+                key={h}
+                onClick={() => openPaper(item.id, { hash: h, page: 1 })}
+              >
+                <FileText />
+                {ws.files[h]?.name || h.slice(0, 12)}
+                {ws.files[h]?.indexing === "error" && (
+                  <small>索引失败 · {ws.files[h].error}</small>
+                )}
+                <ChevronRight />
+              </button>
+            ))}
+            <h4>所属项目</h4>
+            {ws.projects
+              .filter((j) => j.paperIds.includes(item.id))
+              .map((j) => (
+                <p key={j.id}>
+                  <Folder size={15} /> {j.name}
+                </p>
+              ))}
+          </aside>
+        )}
+      </div>
+      {organizeIds.length > 0 && (
+        <OrganizePapers
+          ids={organizeIds}
+          ws={ws}
+          change={change}
+          notify={notify}
+          onClose={() => setOrganizeIds([])}
+        />
+      )}
+      {editingPaper && (
+        <SummaryEditor
+          key={editingPaper.id}
+          paper={editingPaper}
+          ws={ws}
+          change={change}
+          onClose={() => setEditingId(null)}
+        />
+      )}
+    </main>
+  );
+}

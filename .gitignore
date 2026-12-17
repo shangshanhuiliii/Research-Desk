@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.local/
+test-results/
+文献库/
+.env
+.env.*
+!.env.example
+*.pdf
+*.zip
+*.log
+backups/
+temporary/
+*.sqlite*
+*.safetensors
+*.gguf

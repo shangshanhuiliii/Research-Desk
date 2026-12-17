@@ -1,0 +1,52 @@
+# 研读台架构导读
+
+研读台是面向个人科研者的中文桌面 Web 应用。一篇 PDF 从收集箱进入文献库后，用户可以在阅读器里把某段原文存为批注，再从项目矩阵引用这条批注。点击矩阵中的出处，会打开当时引用的 PDF 版本和原段。
+
+## 程序在哪里运行
+
+| 位置 | 职责 | 源码入口 |
+| --- | --- | --- |
+| 浏览器主线程 | React + TypeScript 界面、工作区状态、导入、PDF.js 阅读器。页面通过 `change(draft => …)` 提交用户编辑 | [App.tsx](src/App.tsx)、[model.ts](src/model.ts)、[storage.ts](src/storage.ts) |
+| 浏览器 Worker | 按页内段落建立语义索引，合并关键词与向量排名，将结果按论文返回 | [ragSearch.worker.ts](src/ragSearch.worker.ts)、[ragRanking.ts](src/ragRanking.ts) |
+| 本机 Node.js 服务 | 正式版提供静态资源、本地 PDF 目录和模型接口，开发版 Vite 挂载同一组处理函数 | [serve.mjs](scripts/serve.mjs)、[vite.config.ts](vite.config.ts) |
+| 模型服务 | 本机 Ollama 负责向量、总结和本机回答。用户确认云端问答后，由本机 Node 服务向指定服务发送已预览的材料 | [local-ai.mjs](scripts/local-ai.mjs)、[rag-service.mjs](scripts/rag-service.mjs) |
+
+桌面「研读台」快捷方式通过 `wscript.exe` 运行启动脚本。脚本在 Windows 临时目录持有一个独占写句柄，合并同时发起的启动，进程退出时系统释放句柄。健康检查在脚本内完成，服务尚未运行时通过 WMI 给 Node 分配隐藏的控制台，服务就绪后直接打开浏览器。项目内的 `启动研读台.cmd` 也调用同一脚本。见 [启动脚本](scripts/launch.vbs)。
+
+工作台服务读取 `dist/`，地址为 `http://127.0.0.1:4173`。首次请求本机模型列表时，共用的 Ollama 接口先尝试现有服务，只有本机连接被拒绝时才按需启动便携版。并发请求共用启动中的进程，在有限时间内等候模型服务就绪。实现见 [模型接口](scripts/local-ai.mjs)。调试服务可用 `npm start`，开发预览用 `npm run dev`。更新前端日用版运行 `npm run build`。开发端口与日用端口各有独立的浏览器资料。启动和环境准备见 [README](README.md)。
+
+## 一条证据怎样保存
+
+1. **导入和入库。** 「导入 PDF」页面将选择或拖入的文件交给 `importFiles`。它按文件内容计算 SHA-256，复制 PDF，提取元数据，创建 `inbox: true` 的 `Paper`。`syncLibraryFiles` 根据现有论文与附件关系补齐本地 PDF 目录，收集箱合并同标题论文时也复用这一流程。PDF.js 按页提取正文，分批保存到 `Attachment.texts`，中断后从已保存页继续。实现见 [storage.ts](src/storage.ts)。
+2. **批注和回跳。** `Paper.files` 保存附件指纹。一条 `Note` 可以独立存在，也可带有 `source: Jump`。`Jump` 绑定附件指纹和从 1 开始的页码，选区可保存页内归一化矩形。语义检索还保留原文、上下文和偏移，`offset` 指向该页原始字符串中的 UTF-16 位置。改动分段或阅读器定位时，需保留这个坐标基准。
+3. **项目矩阵。** `Project.paperIds` 关联论文，同一论文可加入多个项目。`Cell` 按项目、论文和列存放结论，`sources` 保存本篇论文的笔记或批注 ID。修改笔记正文或缩放 PDF 后，矩阵仍能通过同一来源回查原段。
+
+文献库在展示时按标题首字母排序。卡片和列表使用同一组结果，中文和英文通过拼音索引边界分入同一组 A–Z 首字母。旧库或备份中的「手动排序」回到默认排序，保留原有的论文、附件和引用。见 [文献库](src/Library.tsx) 和 [Unicode 拼音索引规则](https://www.unicode.org/reports/tr35/49/tr35-collation.html)。
+
+「打开所在文件夹」提交文献库和论文的磁盘 ID，由本机 PDF 服务解析并核实目标目录。Windows 脚本请求资源管理器显示或恢复该目录，检查目标窗口可见后，服务才返回成功。若打开失败，前端提供已核实的目录路径。见 [本机 PDF 接口](scripts/local-pdfs.mjs) 和 [Windows 文件夹打开脚本](scripts/show-paper-folder.vbs)。
+
+**数据落点。** IndexedDB 的 `yandutai-workspaces` 按文献库 ID 保存 `Workspace`，包含论文、页文本、笔记、项目、矩阵和阅读位置。普通磁盘目录按文献库和论文 ID 保存 PDF，同篇多个版本在同一目录。OPFS 保存可在本机服务关闭时读取的浏览器副本，阅读器在浏览器副本缺失时尝试从磁盘目录读取并核对指纹。工作台标签页用 `bindWorkspaceWriter` 绑定发起编辑的库，阅读标签页用 `modifyLibrary` 写入打开时的库。备份将 `workspace.json`、清单和 PDF 写入 ZIP，恢复时校验并切换到新库。实现见 [storage.ts](src/storage.ts)、[localFiles.ts](src/localFiles.ts) 和 [backup.ts](src/backup.ts)。
+
+## 改功能从哪里读
+
+| 任务 | 首先查看 | 关键联系 |
+| --- | --- | --- |
+| 导航、首页、设置、全局快捷键 | [App.tsx](src/App.tsx)、[Home.tsx](src/Home.tsx)、[ReaderWindow.tsx](src/ReaderWindow.tsx) | 工作台通过 React 状态切页。各处的 `openPaper` 在点击时打开浏览器新标签页，原标签页保留来源页面。 |
+| 文献卡片、分类与标签、两种搜索 | [Library.tsx](src/Library.tsx)、[PaperCard.tsx](src/PaperCard.tsx) | 分类和标签归一化在 [organization.ts](src/organization.ts)。普通关键词查找走 [search.ts](src/search.ts)，直接匹配论文信息与逐页文本。 |
+| PDF 显示、选字和本文查找 | [readerViewer.ts](src/readerViewer.ts)、[pdf.ts](src/pdf.ts) | 按附件指纹读取本机 PDF。Mozilla PDF.js 的 `PDFViewer` 管理页面、画布、文字层、缩放和链接，`PDFFindController` 返回当前附件的逐处匹配。 |
+| 阅读进度、批注与检索出处 | [Reader.tsx](src/Reader.tsx)、[ReaderEvidence.tsx](src/ReaderEvidence.tsx) | `paperId` 选论文，`target?: Jump` 指定版本与原段。阅读器负责工具栏、阅读位置和写入，证据组件将已有矩形或文字摘录定位到官方页面。 |
+| 收集箱、项目、矩阵、笔记页 | [Collections.tsx](src/Collections.tsx) | 四类界面在同一个文件中，按组件名找 `Inbox`、`ProjectDetail`、`MatrixEditor`、`Notes`。 |
+| 卡片摘要和总结编辑 | [summaryPreview.ts](src/summaryPreview.ts)、[SummaryEditor.tsx](src/SummaryEditor.tsx) | 显示优先级为手写总结、已保存的 AI 总结、原文摘要。手写和 AI 总结分别保存。 |
+| 按想法检索、综合回答 | [ragSearch.ts](src/ragSearch.ts)、[RagAnswer.tsx](src/RagAnswer.tsx) | 检索处理已入库论文，按当前筛选返回卡片。回答只引用命中的 PDF 摘录，编号由界面绑定到原段。 |
+
+语义向量属于可重建数据，单独存入 IndexedDB 的 `yandutai-semantic-cache`。缓存按文献库、模型名称与版本指纹（`digest`）、分段策略版本隔离。修改分段或向量输入方式时要考虑旧缓存是否仍可复用。恢复备份后，向量按需重建。相关实现见 [ragVectorCache.ts](src/ragVectorCache.ts) 和 [ragSearch.worker.ts](src/ragSearch.worker.ts)。
+
+云端密钥仅在本机 Node 服务内存中保存。改动云端问答时，界面预览和实际发送应继续共用同一份载荷构造逻辑。见 [ragPayload.mjs](src/ragPayload.mjs) 和 [rag-service.mjs](scripts/rag-service.mjs)。
+
+## 阅读器接入约定
+
+- 阅读标签页使用 URL 片段携带文献库 ID、论文 ID 和可选的 `Jump`。启动入口据此挂载阅读器。读取附件、重新关联和保存修改都使用传入的文献库 ID。每次 IndexedDB 事务提交后，`BroadcastChannel` 通知同库的其他标签页重读资料。工作台恢复备份或切换文献库后，已打开的论文仍可写回原库。
+- 项目锁定 `pdfjs-dist@4.10.38`。阅读器使用同一发行包的官方 web 组件和样式。画布与文字层共用官方页面尺寸。批注另存入研读台，项目矩阵继续引用原笔记 ID。阅读主题作用于画布的显示效果。字体、字符映射、PDF Worker 和批注图标随正式版离线缓存。见 [阅读器样式](src/reader.css) 和 [离线构建](scripts/offline.mjs)。
+- PDF 自带语言标记时由官方组件应用。未标记的 PDF 页面使用语言代码 `und`。如果页面继承工作台的中文界面语言，Edge 可能给西文文字层选择等宽字形，导致拖到屏幕上的词尾却漏掉最后一个字母。
+- 已存批注的矩形以页面左上角为原点，四个数依次为位置和宽高相对于整页的比例。官方阅读器重绘或回收页面时，证据组件会重新挂载这些矩形。无需迁移旧库或重新提取论文。
+- 本文查找使用 PDF.js 返回的当前文字层偏移。文献库搜索和 RAG 仍使用入库时的逐页正文，二者的偏移基准不同。打开 RAG 出处时，先核对附件、页和已存摘录的偏移，再对照文字层中的实际字形。换行、空格和兼容连字可映射回原字形，同页重句可借助前后文消歧。无法可靠定位带偏移的摘录时，在原页展示已存摘录。
