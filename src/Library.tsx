@@ -92,7 +92,7 @@ function BrowseSelect({
   );
 }
 export default function Library({
-  libraryId,
+  assist, libraryId,
   ws,
   change,
   query,
@@ -103,6 +103,7 @@ export default function Library({
   onlyRecent,
   notify,
 }: {
+  assist:(ids:string[])=>void;
   libraryId: string;
   ws: Workspace;
   change: Change;
@@ -469,6 +470,7 @@ export default function Library({
       {multi.length > 0 && (
         <div className="inline-tools bulk">
           <b>已选 {multi.length} 篇</b>
+          <button onClick={()=>assist(multi)}>交给 AI 助手</button>
           <button onClick={() => setOrganizeIds([...multi])}>
             <Tags />
             批量整理

@@ -148,6 +148,14 @@ async function listFiles(folder) {
   const files = [];
   if (!folder) return files;
   for (const paper of await readdir(folder)) {
+    if (paper === "research") {
+      const source = await locate(folder, [paper]);
+      for (const file of await readdir(source, {withFileTypes:true})) {
+        if (file.isFile() && file.name.endsWith(".md") && uuid.test(file.name.slice(0,-3)))
+          files.push("research/"+file.name);
+      }
+      continue;
+    }
     if (!isPaper(paper)) continue;
     const versions = await locate(folder, [paper, "readings"]);
     if (!versions) continue;
@@ -197,6 +205,17 @@ export async function handleReadings(req, res, next) {
     if (!uuid.test(id)) throw new ApiError(400, "文献库标识无效。");
     if (!paper && hash === undefined && req.method === "GET")
       return send(res, 200, { files: await listFiles(await locate(root, [id])) });
+    // Reports belong to the library. Save immutable Markdown editions without overwriting external edits.
+    if (paper==="research" && hash?.endsWith(".md") && uuid.test(hash.slice(0,-3)) && !parts.length) {
+      const write=req.method==="PUT";
+      if(!write && req.method!=="GET") throw new ApiError(405,"不支持的专题操作。");
+      const folder=await locate(root,[id,paper],write);
+      if (write) return send(res,200,await serialize(folder,()=>saveAsset(req,join(folder,hash))));
+      const bytes=folder && await readRegular(join(folder,hash));
+      if(!bytes) throw new ApiError(404,"未找到专题文件。");
+      res.writeHead(200,{"Content-Type":"text/markdown; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"});
+      return res.end(bytes);
+    }
     if (!isPaper(paper) || !sha.test(hash) || (parts.length && !validPath(parts)))
       throw new ApiError(400, "研读文件地址无效。");
     const write = req.method === "PUT";
@@ -229,4 +248,3 @@ export async function handleReadings(req, res, next) {
     send(res, 500, { error: e.code === "ENOSPC" ? "磁盘空间不足。" : "无法读写研读文件，请检查本地目录及文件权限。" });
   }
 }
-

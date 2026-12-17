@@ -124,12 +124,47 @@ async function checkHighlight(reader, number) {
   assert.equal(await reader.getByLabel("当前页码").inputValue(), String(number));
 }
 
+// Open the real draft drawer without invoking model discovery, retrieval or generation.
+async function checkAssistant(page, control, hash, location, selected = "") {
+  await control.click();
+  const panel = page.locator(".ai-drawer");
+  await panel.waitFor();
+  const context = await panel.locator(".ai-context pre").textContent();
+  assert(context.startsWith("PDF 版本 · " + hash + "\n"));
+  assert(context.includes(location));
+  if (selected) {
+    assert(context.includes("选中内容\n" + selected));
+    assert((await panel.getByLabel("提问", { exact: true }).inputValue()).trim());
+  }
+  await button(panel,"关闭 AI 助手").click();
+  await panel.waitFor({ state:"detached" });
+}
+
+async function selectText(block, pdf = false) {
+  return block.evaluate((el, pdf) => {
+    const selection = window.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const quote = selection.toString().trim();
+    if (pdf) {
+      el.dispatchEvent(new PointerEvent("pointerup", {bubbles:true}));
+      return globalThis.pdfjsLib.normalizeUnicode(quote).trim();
+    }
+    return quote;
+  }, pdf);
+}
+
 async function readAndCite(card, chapter) {
   const reader = await openReader(button(card, "论文研读"));
   await reader.getByRole("heading", { name: "论文摘要" }).waitFor();
   await reader.getByRole("heading", { name: /GUI Atlas 手册/ }).waitFor();
   const abstractChars = (await reader.locator(".study-abstract p").first().innerText()).length;
   assert(abstractChars > 160);
+  const selected = await selectText(reader.locator(".study-abstract p").first());
+  assert(selected.length > 0);
+  await checkAssistant(reader, button(reader, "研读稿问 AI"), chapter.hash, "论文概览", selected.slice(0,80));
   await button(reader, "论文解析").click();
   const links = reader.locator(".study-pane .md-cite");
   await links.first().waitFor();
@@ -141,6 +176,14 @@ async function readAndCite(card, chapter) {
   assert(quote?.trim());
   await link.click();
   await checkHighlight(reader, chapter.page);
+  await checkAssistant(reader, button(reader, "PDF 问 AI"), chapter.hash, "第 " + chapter.page + " 页");
+  const line = reader.locator('.pdfViewer .page[data-page-number="' + chapter.page + '"] .textLayer span')
+    .filter({hasText:/[A-Za-z]{4}/}).first();
+  await line.waitFor();
+  const excerpt = await selectText(line, true);
+  assert(excerpt.length > 0);
+  await checkAssistant(reader, button(reader.locator(".rd-selection"), "问 AI"),
+    chapter.hash, "第 " + chapter.page + " 页", excerpt);
   await button(reader, "引用到笔记").click();
   await reader.getByLabel("笔记正文", { exact: true }).fill("测试批注 · 核对实验条件和指标分母。");
   await reader.getByText("已保存到本机").waitFor();
@@ -263,12 +306,72 @@ async function storedResults(page, chapter, quote) {
   return result;
 }
 
-async function checkLiveAtlas(page, nav) {
+// Add a synthetic second edition to the generated test article only. Its
+// figure, translation, author text and assistant scope must all follow the hash.
+async function checkEditions(page, nav, paper) {
+  const doc = await PDFDocument.create();
+  doc.addPage().drawText("A different test edition");
+  const [main, other] = await page.evaluate(async bytes => {
+    const storage = await import("/src/storage.ts");
+    const { diskPaperId, writeLocalPdf } = await import("/src/localFiles.ts");
+    const { readReading, writeReading, saveFigure } = await import("/src/readingFiles.ts");
+    const library = await storage.currentId();
+    const article = (await storage.readLibrary(library)).papers.find(p => p.title === "Regular upload");
+    const file = new File([new Uint8Array(bytes)], "other.pdf", { type:"application/pdf" });
+    const hash = await storage.digest(file);
+    await storage.verifyAndStoreFile(library, hash, file);
+    await writeLocalPdf(library, await diskPaperId(article.id), hash, file.name, file);
+    const args = [library, article.id, hash];
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 8;
+    await saveFigure(...args, "example.png", await new Promise(resolve => canvas.toBlob(resolve)));
+    const docs = await writeReading(...args, {
+      ...await readReading(...args),
+      abstract: "## 作者摘要\n\nSynthetic original.\n\n## 摘要中译 · AI 翻译\n\n合成中文摘要。",
+      overview: "第二版概览。",
+      analysis: "## 版次核对\n\n![实验图](figures/example.png)\n\n[第一处证据](#page=1)",
+    });
+    await storage.modifyLibrary(library, draft => {
+      draft.files[hash] = { hash, name:file.name, pages:1, texts:["A different test edition"], indexing:"ready" };
+      const item = draft.papers.find(p => p.id === article.id);
+      item.files.push(hash);
+      (item.readings ??= {})[hash] = docs;
+    });
+    return [article.files[0], hash];
+  }, Array.from(await doc.save()));
+  await page.reload();
+  await nav("Atlas");
+  await paper.getByLabel("Atlas 附件版本").selectOption(other);
+  await paper.getByText("合成中文摘要。",{exact:true}).waitFor();
+  assert.equal(await paper.getByText("Synthetic original.",{exact:true}).isVisible(), false);
+  await paper.getByText("作者摘要 · 原文",{exact:true}).click();
+  await paper.getByText("Synthetic original.",{exact:true}).waitFor();
+  await checkAssistant(page, button(paper, "问 AI"), other, "论文概览");
+  await button(paper, "论文解析").click();
+  await paper.getByTitle("查看原图").click();
+  const image = paper.locator(".md-lightbox[open] img");
+  assert.equal(await image.evaluate(async el => { await el.decode(); return el.naturalWidth; }),8);
+  await button(paper,"关闭原图").click();
+  const reader = await openReader(button(paper,"论文研读"));
+  await reader.getByText("合成中文摘要。", {exact:true}).waitFor();
+  await button(reader, "研读稿问 AI").click();
+  await reader.locator(".ai-drawer").waitFor();
+  await reader.getByLabel("选择附件版本").selectOption(main);
+  await reader.locator(".ai-drawer").waitFor({state:"detached"});
+  await reader.getByText("合成中文摘要。", {exact:true}).waitFor({state:"detached"});
+  await checkAssistant(reader,button(reader,"研读稿问 AI"),main,"论文概览");
+  await backToDesk(reader);
+  await paper.getByLabel("Atlas 附件版本").selectOption(main);
+  assert.equal(await paper.getByText("合成中文摘要。",{exact:true}).count(),0);
+  console.log("Translated abstract, figure and assistant contexts follow the chosen PDF edition");
+}
+
+async function checkLiveAtlas(page, nav, chapter) {
   const desk=page.locator(".ga-desk"), paper=desk.locator(".ga-paper");
   const menu=async name=>desk.getByRole("button",{name,exact:true}).first().click();
   const search=desk.getByLabel("搜索 Atlas 文献",{exact:true});
   const cards=desk.locator(".ga-card");
-  await nav("GUI Atlas");
+  await nav("Atlas");
   await desk.waitFor();
   await search.waitFor();
   await cards.first().waitFor();
@@ -283,11 +386,23 @@ async function checkLiveAtlas(page, nav) {
   await button(paper,"取消收藏").waitFor();
   await button(paper,"加入对比").click();
   await button(paper,"已加入对比").waitFor();
-  await button(paper,"实验与证据").click();
-  await paper.getByText("结果与证据",{exact:true}).waitFor();
+  assert.deepEqual(await paper.locator(".ga-paper-tabs button").allTextContents(),
+    ["论文概览", "论文解析", "选题与笔记"]);
+  await paper.getByText("作者摘要 · 原文", {exact:true}).click();
+  assert((await paper.locator(".ga-paper-abstract[open] p").first().innerText()).length > 160);
+  const selected = await selectText(paper.locator(".ga-paper-section")
+    .filter({hasText:"创新点"}).first().locator(":scope > div"));
+  assert(selected.length > 0);
+  await checkAssistant(page, button(paper, "问 AI"), chapter.hash, "创新点", selected.slice(0,80));
+  await button(paper,"论文解析").click();
+  await button(paper,"实验与证据 ↓").click();
+  await paper.locator(".ga-paper-evidence").getByText("结果与证据",{exact:true}).waitFor();
   await button(paper,"选题与笔记").click();
   await paper.getByText("研究启发 · 待验证",{exact:true}).waitFor();
-  await button(paper,"原文精读").click();
+  await button(paper,"论文解析").click();
+  await button(paper,"双模型复核").click();
+  await paper.getByRole("heading", {name:"GUI Atlas 双模型复核", exact:true}).waitFor();
+  await button(paper,"PDF 直读").click();
   await paper.locator(".rd-markdown .md-cite").first().waitFor();
   await search.fill("");
   await cards.filter({hasText:"CowCorpus"}).first().locator(".ga-entry").click();
@@ -335,7 +450,7 @@ async function checkLiveAtlas(page, nav) {
   await page.getByText("1 篇文献待整理",{exact:true}).waitFor();
   await page.getByLabel("全选",{exact:true}).check();
   await button(page,"批量入库（1）").click();
-  await nav("GUI Atlas");
+  await nav("Atlas");
   await search.fill("Newly added GUI study");
   await cards.first().waitFor();
   assert.equal(await cards.count(),1);
@@ -349,7 +464,7 @@ async function checkLiveAtlas(page, nav) {
   await cards.first().waitFor();
   assert.equal(await cards.count(),1);
   await page.reload();
-  await nav("GUI Atlas");
+  await nav("Atlas");
   await search.fill("#062");
   await button(paper,"取消收藏").waitFor();
   await button(paper,"已加入对比").waitFor();
@@ -374,9 +489,10 @@ async function checkLiveAtlas(page, nav) {
   fresh.setTitle("Regular upload");
   await upload.setFiles({name:"regular.pdf",mimeType:"application/pdf",buffer:Buffer.from(await fresh.save())});
   await page.getByText(/已导入 1 篇/).first().waitFor();
-  await nav("GUI Atlas");
+  await nav("Atlas");
   await paper.locator("h2").filter({hasText:"Regular upload"}).waitFor();
   assert.equal(await cards.count(),1);
+  await checkEditions(page, nav, paper);
   await library.selectOption(original);
   await cards.nth(3).waitFor();
   assert.equal(await cards.count(),4);
@@ -458,7 +574,7 @@ try {
   await nav("文献库");
   await researchNotes(card, chapter);
   const records = await storedResults(page, chapter, quote);
-  await checkLiveAtlas(page, nav);
+  await checkLiveAtlas(page, nav, chapter);
   assert.deepEqual(errors, []);
   assert.equal(denied, 0);
   console.log("PASS: research flow", records);

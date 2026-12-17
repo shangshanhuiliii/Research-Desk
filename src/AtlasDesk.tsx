@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Bookmark, BookOpen, Boxes, Brain, ChartNoAxesColumn, CheckCircle,
+import { FolderOpen, FolderPlus, NotebookText, PencilLine, Sparkles, ArrowLeft, Bookmark, BookOpen, Boxes, Brain, ChartNoAxesColumn, CheckCircle,
   ChevronDown, Columns2, Compass, CornerDownRight, Database, Download, Focus, Globe,
   Import, Layers, LayoutGrid, LibraryBig, Lightbulb, ListFilter, Monitor, MoreHorizontal,
   Network, PanelLeft, Plus, Search, ShieldCheck, Shuffle, SlidersHorizontal, Smartphone,
@@ -10,6 +10,10 @@ import { getSummaryPreview } from "./summaryPreview";
 import { metadata, unique, shortName, category, searchText, guideOrder, exportAtlas, restoreAtlasNotes } from "./atlasView";
 import { readAtlasPaths } from "./atlas";
 import AtlasPaper from "./AtlasPaper";
+import AtlasReports from "./AtlasReports";
+import AtlasSpaceEditor from "./AtlasSpaceEditor";
+import AtlasSpaceSplit from "./AtlasSpaceSplit";
+import { atlasView, previousSpace, rememberSpace, type AtlasSpace } from "./atlasSpaces";
 import AtlasGraph from "./AtlasGraph";
 import AtlasIdeas from "./AtlasIdeas";
 import AtlasCompare from "./AtlasCompare";
@@ -19,14 +23,16 @@ import LabelReview, {pendingLabels} from "./LabelReview";
 import "./atlas-desk.css";
 
 interface Props {
+  initialReport?:string;
   ws: Workspace; libraryId: string; change: Change;
+  assist:(ids:string[], question?:string, context?:string)=>void;
   notify:(s:string)=>void; pdf:(id:string,target?:Jump)=>void;
   addPdf:()=>void; onImport:()=>void; inbox:()=>void;
   busy:boolean; switchLibrary:(id:string)=>void;
 }
 const modes = [
-  ["library","文献库", LibraryBig], ["map","主题图谱",Network],
-  ["ideas","选题灵感",Lightbulb], ["index","扩展索引",Compass],
+  ["library","文献探索", LibraryBig], ["map","主题图谱",Network],
+  ["ideas","选题灵感",Lightbulb], ["reports","专题研究", NotebookText], ["index","扩展索引",Compass],
 ] as const;
 type Mode = typeof modes[number][0];
 const icons=[Users,Focus,Brain,Network,Wrench,CheckCircle,Database,Layers,Boxes,Shuffle,ChartNoAxesColumn,ShieldCheck];
@@ -57,8 +63,19 @@ function matchesResource(p:Paper, name:string) {
 }
 const onError=(e:unknown)=>e instanceof Error ? e.message : "保存失败，请检查本机存储。";
 
-export default function AtlasDesk({ws,libraryId,change,notify,pdf,addPdf,busy,onImport,inbox,switchLibrary}:Props) {
-  const [mode,setMode]=useState<Mode>("library");
+export default function AtlasDesk(props:Props) {
+  return <AtlasWorkspace key={props.libraryId} {...props}/>;
+}
+
+function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImport,inbox,switchLibrary,assist,initialReport}:Props) {
+  const [scopeId, setScopeId] = useState(()=>initialReport ? "" : previousSpace(libraryId));
+  const spaces = source.atlasSpaces ?? [];
+  const space = spaces.find(s=>s.id===scopeId);
+  const ws = useMemo(()=>atlasView(source,space),[source,space]);
+  const [editor, setEditor] = useState<{space?:AtlasSpace; focusId?:string; ids:string[]; initialCategories?:Record<string,string>}>();
+  const [checked, setChecked] = useState<string[]>([]);
+  const grid = useRef<HTMLDivElement>(null);
+  const [mode,setMode]=useState<Mode>(initialReport ? "reports":"library");
   const [f,set]=useState<Filters>(defaults);
   const [sort,setSort]=useState(sorts[0]);
   const [selected,select]=useState("");
@@ -67,13 +84,13 @@ export default function AtlasDesk({ws,libraryId,change,notify,pdf,addPdf,busy,on
   const [reading,showReading]=useState(false);
   const [compareOpen,showCompare]=useState(false);
   const [editing,edit]=useState<string>();
-  const [analysis,analyze]=useState<string>();
+  const [analysis,analyze]=useState<{id:string;hash:string}>();
   const [review,setReview]=useState<string[]>();
   const [libraries,updateLibraries]=useState<Awaited<ReturnType<typeof listWorkspaces>>>([]);
   const search=useRef<HTMLInputElement>(null), list=useRef<HTMLDivElement>(null);
   const backup=useRef<HTMLInputElement>(null), paths=useRef<HTMLInputElement>(null);
   const menu=useRef<HTMLDetailsElement>(null);
-  const seen=useRef(ws.papers.map(p=>p.id));
+  const seen=useRef(source.papers.map(p=>p.id));
   const compared=ws.atlasCompare??[];
   const byId=useMemo(()=>new Map(ws.papers.map(p=>[p.id,p])),[ws.papers]);
   const known=useMemo(()=>{
@@ -88,7 +105,7 @@ export default function AtlasDesk({ws,libraryId,change,notify,pdf,addPdf,busy,on
     const envs=unique(rows.flatMap(r=>r.info.env));
     return {codes,keys,rows,categories,envs};
   },[ws.papers]);
-  const notes=useMemo(()=>new Set(ws.notes.filter(n=>n.paperId && n.kind!=="bookmark").map(n=>n.paperId)),[ws.notes]);
+  const notes=useMemo(()=>new Set(ws.notes.filter(n=>n.paperId && byId.has(n.paperId) && n.kind!=="bookmark").map(n=>n.paperId)),[ws.notes,byId]);
   const shown=useMemo(()=>{
     const words=f.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
     return known.rows.filter(({p,cat,info})=>{
@@ -110,6 +127,35 @@ export default function AtlasDesk({ws,libraryId,change,notify,pdf,addPdf,busy,on
       return rank(a)-rank(b) || (!a.atlas && !b.atlas ? b.added-a.added : date(b).localeCompare(date(a)));
     });
   },[known,f,ws,sort,notes]);
+  const picked=checked.filter(id=>byId.has(id));
+  const pickedSet=new Set(picked);
+  const results=shown.map(r=>r.p.id);
+  const allChecked=results.length>0 && results.every(id=>pickedSet.has(id));
+  const hasFilters=Object.values(f).some(Boolean);
+  const hasResults=mode==="library";
+  const targets=hasResults ? (picked.length ? picked : results) : ws.papers.map(p=>p.id);
+  const targetName=hasResults && picked.length ? "已选" : hasResults && hasFilters ? "筛选" : space ? "专题" : "全库";
+  function mark(ids:string[],value:boolean) {
+    const next=new Set(picked);
+    for(const id of ids) if(value)next.add(id); else next.delete(id);
+    setChecked([...next]);
+  }
+  function switchSpace(id:string) {
+    setScopeId(id); rememberSpace(libraryId,id); reset(); setChecked([]);
+    expand(false); showCompare(false);
+  }
+  useEffect(()=>{
+    const enter=(event:Event)=>{
+      const detail=(event as CustomEvent<{libraryId:string;id:string}>).detail;
+      if(detail?.libraryId===libraryId) switchSpace(detail.id);
+    };
+    window.addEventListener("atlas-space-saved",enter);
+    return ()=>window.removeEventListener("atlas-space-saved",enter);
+  },[libraryId]);
+  function newSpace() {
+    const ids=hasResults && (picked.length || hasFilters) ? targets : [];
+    setEditor({ids,initialCategories:space?.categories});
+  }
   const pos=Math.max(0,shown.findIndex(({p})=>p.id===selected));
   const item=shown[pos]?.p;
   const starred=ws.papers.filter(p=>p.favorite);
@@ -122,7 +168,10 @@ export default function AtlasDesk({ws,libraryId,change,notify,pdf,addPdf,busy,on
     set(o=>({...o,...patch}));select("");showTopics(false);showReading(false);
   }
   function open(id:string) {
-    if(!byId.has(id))return;
+    if(!byId.has(id)) {
+      if(!source.papers.some(p=>p.id===id)) return;
+      switchSpace("");
+    }
     reset();select(id);showReading(true);
   }
   function step(n:number) {
@@ -136,7 +185,13 @@ export default function AtlasDesk({ws,libraryId,change,notify,pdf,addPdf,busy,on
     const values=unique(ids).filter(id=>byId.has(id));
     if(values.length>4 && !display){notify("最多同时对比 4 篇论文。");showCompare(true);return}
     if(values.length>4)notify("对比表最多展示 4 篇，已选择前 4 篇。");
-    void change(d=>{d.atlasCompare=values.slice(0,4)}).then(()=>{
+    void change(d=>{
+      if (space) {
+        const current=d.atlasSpaces?.find(s=>s.id===space.id);
+        if(!current) throw Error("专题已删除，请重新选择。");
+        current.compare=values.filter(id=>current.paperIds.includes(id)).slice(0,4);
+      } else d.atlasCompare=values.slice(0,4);
+    }).then(()=>{
       if(display)showCompare(true);
     }).catch(e=>notify(onError(e)));
   }
@@ -149,10 +204,15 @@ export default function AtlasDesk({ws,libraryId,change,notify,pdf,addPdf,busy,on
     return ()=>window.removeEventListener("focus",load);
   },[libraryId,notify]);
   useEffect(()=>{
-    const first=ws.papers[0];
-    if(first && !seen.current.includes(first.id) && !first.atlas) open(first.id);
-    seen.current=ws.papers.map(p=>p.id);
-  },[ws.papers]);
+    const first=source.papers[0];
+    if(first && !seen.current.includes(first.id) && !first.atlas) {
+      if(space) {
+        const incoming=source.papers.filter(p=>!seen.current.includes(p.id)).map(p=>p.id);
+        setEditor({space,ids:incoming});
+      } else open(first.id);
+    }
+    seen.current=source.papers.map(p=>p.id);
+  },[source.papers]);
   useEffect(()=>{
     const el=list.current;
     if (!el || mode!=="library")return;
@@ -192,7 +252,7 @@ export default function AtlasDesk({ws,libraryId,change,notify,pdf,addPdf,busy,on
   };
   const navMode=(m:Mode)=>{setMode(m);showTopics(false);showReading(false)};
   const selection=compared.flatMap(id=>byId.get(id)??[]);
-  return <main className="ga-desk" aria-label="GUI Atlas">
+  return <main className="ga-desk" aria-label="Atlas">
     <div className="ga-head">
       <nav aria-label="Atlas 功能">{modes.map(([key,title,Icon])=>
         <button key={key} aria-current={key===mode?"page":undefined} onClick={()=>navMode(key)}><Icon/>{title}</button>)}</nav>
@@ -210,9 +270,10 @@ export default function AtlasDesk({ws,libraryId,change,notify,pdf,addPdf,busy,on
           <Plus/><span>添加论文</span></button>
         <details ref={menu} className="ga-menu"><summary title="更多操作" aria-label="Atlas 更多操作"><MoreHorizontal size={19}/></summary>
           <div onClick={()=>{if(menu.current)menu.current.open=false}}>
+            {space && item && mode==="library" && <button onClick={()=>edit(item.id)}>编辑此文的全库分类与标签</button>}
             <button onClick={inbox}>收集箱 · {pending.length} 篇待整理</button>
-            <button onClick={()=>setReview(shown.map(r=>r.p.id))}>审核当前结果的分类建议</button>
-            <button onClick={()=>exportAtlas(shown.map(r=>r.p),ws)} disabled={!shown.length}><Download/>导出当前结果 Markdown</button>
+            <button disabled={!targets.length} onClick={()=>setReview(targets)}>审核{targetName}分类建议（全库）</button>
+            <button onClick={()=>exportAtlas(targets.flatMap(id=>byId.get(id)??[]),ws)} disabled={!targets.length}><Download/>导出{targetName}文献 Markdown</button>
             <button onClick={onImport}><Import/>迁移原版 GUI Atlas 目录</button>
             <button disabled={!ws.atlas} onClick={()=>backup.current?.click()}>合并原版收藏和笔记 JSON</button>
             {ws.atlas && <button onClick={()=>paths.current?.click()}>载入原版专题 content.js</button>}
@@ -222,13 +283,46 @@ export default function AtlasDesk({ws,libraryId,change,notify,pdf,addPdf,busy,on
         <input hidden ref={paths} type="file" accept=".js" onChange={e=>{const file=e.target.files?.[0];if(file)void archive(file,true);e.target.value=""}}/>
       </div>
     </div>
-    {mode==="map" && <AtlasGraph papers={ws.papers} open={open} browse={(cat,tag)=>reset({cat,tag:tag||""})}/>}
-    {(mode==="ideas" || mode==="index") && <AtlasIdeas key={mode} {...{mode,ws,libraryId,change,notify,open,onImport}} compare={ids=>compare(ids,true)}/>}
-    {mode==="library" && <div className="ga-library" data-reading={reading && !!item} data-topics={topics}>
+    <div className="ga-scope">
+      <div className="ga-scope-start">
+        <label className="ga-scope-picker" title={space?.name || "全库 Atlas"}>
+          <FolderOpen/><select aria-label="切换 Atlas 专题" value={space?.id??""}
+            onChange={e=>{switchSpace(e.target.value); setMode(mode)}}>
+            <option value="">全库 Atlas · {source.papers.length}</option>
+            {spaces.map(s=><option key={s.id} value={s.id}>{s.name} · {s.paperIds.length}</option>)}
+          </select><ChevronDown/>
+        </label>
+        {space && <button title="编辑专题与方向" aria-label="编辑专题" onClick={()=>setEditor({space,ids:[]})}>
+          <PencilLine/><span>编辑专题</span></button>}
+        <button title="从筛选或已选文献新建专题" aria-label="新建专题" onClick={newSpace}>
+          <FolderPlus/>新建专题</button>
+      </div>
+      <div className="ga-bulk">
+        {hasResults && picked.length>0 && <>
+          <button className="ga-bulk-clear" onClick={()=>setChecked([])} title="清空勾选" aria-label="清空勾选">
+            已选 {picked.length} <X/></button>
+          {spaces.length>0 && <select value="" aria-label="加入已有专题"
+            onChange={e=>{const target=spaces.find(s=>s.id===e.target.value);if(target)setEditor({ids:picked,space:target})}}>
+            <option value="">加入专题</option>
+            {spaces.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>}
+          <button aria-label="对比已选文献" disabled={picked.length>4} title="最多同时对比 4 篇论文"
+            onClick={()=>compare(picked,true)}><Columns2/>对比</button>
+        </>}
+        <button className="ga-bulk-ai" disabled={!targets.length} onClick={()=>assist(targets)}
+          title={"在助手中分析"+targetName+"的 "+targets.length+" 篇文献"}>
+          <Sparkles/>AI 分析{targetName} · {targets.length}</button>
+      </div>
+    </div>
+    {mode==="reports" && <AtlasReports initialReport={initialReport} key={scopeId} {...{ws,libraryId,change,notify,open,assist}}/>}
+    {mode==="map" && <AtlasGraph key={scopeId} papers={ws.papers} open={open} browse={(cat,tag)=>reset({cat,tag:tag||""})}/>}
+    {(mode==="ideas" || mode==="index") && <AtlasIdeas key={mode+scopeId}
+      {...{mode,libraryId,change,notify,open,onImport}} ws={mode==="index"?source:ws} scoped={!!space} compare={ids=>compare(ids,true)}/>}
+    {mode==="library" && <div className="ga-library" ref={grid} data-reading={reading && !!item} data-topics={topics}>
       {topics && <button className="ga-scrim" aria-label="收起主题菜单" onClick={()=>showTopics(false)}/>}
       <aside className="ga-topics" aria-label="研究主题">
         <h3>研究主题<button className="ga-mobile" onClick={()=>showTopics(false)} aria-label="关闭主题"><X/></button></h3>
-        <button aria-pressed={!f.cat && !f.only} onClick={()=>reset()}><LayoutGrid/>全部文献<small>{ws.papers.length}</small></button>
+        <button aria-pressed={!f.cat && !f.only} onClick={()=>reset()}><LayoutGrid/>{space?"专题文献":"全部文献"}<small>{ws.papers.length}</small></button>
         {known.categories.map(cat=>{
           const k=known.keys.get(cat)??-1, Icon=icons[k]||Tags;
           return <button key={cat} title={cat} aria-pressed={f.cat===cat} onClick={()=>filter({cat:f.cat===cat?"":cat,sub:"",tag:""})}>
@@ -243,6 +337,7 @@ export default function AtlasDesk({ws,libraryId,change,notify,pdf,addPdf,busy,on
         {[scope[4],scope[2],scope[1]].map((k,i)=><button key={k} aria-pressed={f.only===k} onClick={()=>reset({only:f.only===k?"":k})}>
           <ListFilter/>{k}<small>{[ws.papers.filter(p=>!p.atlas).length,pending.length,notes.size][i]}</small></button>)}
       </aside>
+      <AtlasSpaceSplit side="topics" grid={grid}/>
       <section className="ga-middle" aria-label="Atlas 文献列表">
         <div className="ga-query">
           <button className="ga-mobile" aria-label="选择主题" onClick={()=>showTopics(true)}><PanelLeft/></button>
@@ -260,7 +355,12 @@ export default function AtlasDesk({ws,libraryId,change,notify,pdf,addPdf,busy,on
           {field("related","关联主题",known.categories)}{field("env","研究环境",known.envs)}
         </div>}
         <div className="ga-results-head">
-          <strong>{f.cat||f.only||"全部文献"} <small>{shown.length}</small></strong>
+          <label title="全选或取消当前筛选结果">
+            <input type="checkbox" aria-label="全选筛选结果" checked={allChecked}
+              ref={el=>{if(el)el.indeterminate=!allChecked && results.some(id=>pickedSet.has(id))}}
+              disabled={!results.length} onChange={e=>mark(results,e.target.checked)}/>
+            <strong>{f.cat||f.only||(space?"专题文献":"全部文献")} <small>{shown.length}</small></strong>
+          </label>
           <select aria-label="Atlas 排序" value={sort} onChange={e=>setSort(e.target.value)}>
             {sorts.map(s=><option key={s}>{s}</option>)}</select>
         </div>
@@ -271,11 +371,13 @@ export default function AtlasDesk({ws,libraryId,change,notify,pdf,addPdf,busy,on
         <div className="ga-list" tabIndex={0} ref={list}>
           {shown.map(({p,info,cat})=>{
             const color=colors[known.keys.get(cat)??-1]||"var(--accent)";
-            return <div className="ga-card" key={p.id} data-selected={p.id===item?.id}>
+            return <div className="ga-card" key={p.id} data-selected={p.id===item?.id} data-checked={pickedSet.has(p.id)}>
+              <input type="checkbox" aria-label={"勾选 "+shortName(p)} checked={pickedSet.has(p.id)}
+                onChange={e=>mark([p.id],e.target.checked)}/>
               <button className="ga-entry" onClick={()=>{select(p.id);showReading(true)}} aria-label={"阅读 "+shortName(p)}>
                 <strong>{shortName(p)}</strong>
                 <span>{info.question || getSummaryPreview(p,ws).text.slice(0,155) || p.authors || "暂无摘要，可打开原文或添加研读稿。"}</span>
-                <div><b style={{color}}>{info.sub||cat}</b> {p.year}
+                <div><b style={{color}}>{space?.categories[p.id]||info.sub||cat}</b> {p.year}
                   {p.inbox ? <em>待整理</em> : p.atlas?.发表类别 ? " · "+p.atlas.发表类别 : ""}
                   {Object.values(p.readings??{}).some(r=>r.analysis) && <em><BookOpen size={12}/>精读</em>}
                 </div>
@@ -285,13 +387,15 @@ export default function AtlasDesk({ws,libraryId,change,notify,pdf,addPdf,busy,on
             </div>
           })}
           {!shown.length && <div className="ga-empty">
-            {ws.papers.length ? <><p>没有符合条件的文献</p><button onClick={()=>reset()}>返回全部文献</button></> :
+            {space && !ws.papers.length ? <><p>此专题还没有文献。</p><button onClick={()=>setEditor({space,ids:[]})}>从全库添加</button></> :
+              ws.papers.length ? <><p>没有符合条件的文献</p><button onClick={()=>reset()}>返回全部文献</button></> :
               <><p>当前库还没有论文。添加 PDF 后即可在 Atlas 浏览。</p>
                 <button disabled={busy} onClick={addPdf}><Plus/>添加 PDF</button>
                 <button onClick={onImport}>迁移原版资料</button></>}
           </div>}
         </div>
       </section>
+      <AtlasSpaceSplit side="list" grid={grid}/>
       <div className="ga-right">
         {item ? <>
           <div className="ga-detail-actions">
@@ -300,17 +404,19 @@ export default function AtlasDesk({ws,libraryId,change,notify,pdf,addPdf,busy,on
             {pendingLabels(item) && <button onClick={()=>setReview([item.id])}>审核分类建议</button>}
           </div>
           <div className="ga-paper-wrap">
-            <AtlasPaper key={item.id} paper={item} {...{ws,libraryId,change,notify,open,pdf}}
+            <AtlasPaper key={item.id} paper={item} {...{ws,libraryId,change,notify,open,pdf,assist}}
               prev={pos>0?()=>step(-1):undefined} next={pos<shown.length-1?()=>step(1):undefined}
               favorite={()=>toggleStar(item.id)} compared={compared.includes(item.id)}
-              toggleCompare={()=>toggleCompare(item.id)} organize={()=>edit(item.id)} analyze={()=>analyze(item.id)}/>
+              toggleCompare={()=>toggleCompare(item.id)} organize={()=>space ? setEditor({space,ids:[],focusId:item.id}) : edit(item.id)} analyze={(hash)=>analyze({id:item.id,hash})}/>
           </div>
         </> : <div className="ga-empty"><LibraryBig size={30}/><p>{ws.papers.length?"调整筛选条件后选择文献":"从当前库开始，或切换到已有的 GUI Agent · Atlas 库。"}</p></div>}
       </div>
     </div>}
+    {editor && <AtlasSpaceEditor {...editor} {...{libraryId,change,notify}} ws={source}
+      onSaved={switchSpace} close={()=>setEditor(undefined)}/>}
     {compareOpen && <AtlasCompare papers={selection} ws={ws} close={()=>showCompare(false)} open={open} pdf={pdf} remove={toggleCompare}/>}
-    {editing && <OrganizePapers ws={ws} ids={[editing]} change={change} notify={notify} onClose={()=>edit(undefined)}/>}
-    {analysis && <AnalysisTasks ws={ws} ids={[analysis]} libraryId={libraryId} change={change} notify={notify} onClose={()=>analyze(undefined)}/>}
-    {review && <LabelReview ws={ws} ids={review} change={change} notify={notify} close={()=>setReview(undefined)}/>}
+    {editing && <OrganizePapers ws={source} ids={[editing]} change={change} notify={notify} onClose={()=>edit(undefined)}/>}
+    {analysis && <AnalysisTasks ws={source} ids={[analysis.id]} initialHash={analysis.hash} libraryId={libraryId} change={change} notify={notify} onClose={()=>analyze(undefined)}/>}
+    {review && <LabelReview ws={source} ids={review} change={change} notify={notify} close={()=>setReview(undefined)}/>}
   </main>;
 }

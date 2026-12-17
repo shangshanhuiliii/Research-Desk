@@ -210,3 +210,50 @@
   .ga-paper-bar { display: block; }
   .ga-paper-flips { justify-content: flex-end; gap: 12px; padding-bottom: 6px; }
 }
+
+.ga-paper-flips .ga-paper-ask {
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 5px 9px;
+  border-color: transparent;
+  gap: 5px;
+  white-space: nowrap;
+  font-size: 13px;
+  margin-right: 6px;
+}
+.ga-paper-flips .ga-paper-ask:hover { border-color: var(--accent); }
+.ga-paper-flips .ga-paper-ask svg { width: 16px; height: 16px; }
+.ga-paper-section .rd-markdown { white-space: normal; }
+.ga-paper-abstract[open] > summary { margin-bottom: 10px; }
+.ga-paper-jumps {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin: -8px 0 18px;
+  font-size: 13px;
+  color: var(--accent);
+}
+.ga-paper-jumps summary { cursor: pointer; font-weight: 600; }
+.ga-paper-jumps .ga-paper-links { margin-top: 8px; }
+.ga-paper-jumps > button {
+  background: none;
+  border: 0;
+  font-size: inherit;
+  padding: 0;
+  line-height: inherit;
+  color: inherit;
+}
+.ga-paper-jumps > button:hover { text-decoration: underline; }
+.ga-paper-evidence { scroll-margin-top: 75px; }
+.ga-paper-body > .rd-markdown + .ga-paper-evidence {
+  margin-top: 36px;
+  padding-top: 26px;
+  border-top: 1px solid var(--line);
+}
+.ga-paper-evidence h2 { margin: 0 0 20px; font-size: 20px; }
+.ga-paper-check { font-size: 13px; color: var(--accent); margin-top: 10px; }
+@container ga-paper (max-width: 480px) {
+  .ga-paper-flips .ga-paper-ask { margin: 0; padding: 4px; }
+  .ga-paper-flips .ga-paper-ask span { display: none; }
+}

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import {
   AlertTriangle, ArrowUpRight, BookOpen, Bookmark, CalendarDays, ChartColumn, Check,
   ChevronLeft, ChevronRight, Columns2, FileText, FlaskConical, Layers, Lightbulb,
-  Link2, Network, PencilLine, ScanText, Target, Users, type LucideIcon,
+  Link2, Network, PencilLine, ScanText, Sparkles, Target, Users, type LucideIcon,
 } from "lucide-react";
 import type { Change, Jump, Paper, Workspace } from "./model";
 import { openReaderTab } from "./ReaderWindow";
@@ -12,6 +12,7 @@ import { figureUrl, readReading } from "./readingFiles";
 import { indexReading } from "./readingIndex";
 import { readingChapters, type ReadingHit } from "./search";
 import Markdown from "./Markdown";
+import { abstractParts, askFromPane } from "./readingContext";
 import ResearchNotes from "./ResearchNotes";
 import "./atlas-paper.css";
 
@@ -29,10 +30,11 @@ type Props = {
   toggleCompare: () => void;
   favorite: () => void;
   organize: () => void;
-  analyze: () => void;
+  analyze: (hash: string) => void;
+  assist: (ids: string[], question?: string, context?: string) => void;
 };
 
-const tabs = ["研究解读", "实验与证据", "选题与笔记", "原文精读"] as const;
+const tabs = ["论文概览", "论文解析", "选题与笔记"] as const;
 type Tab = typeof tabs[number];
 
 function Link({ url, children }: { url?: string; children: ReactNode }) {
@@ -76,12 +78,13 @@ export default function AtlasPaper(props: Props) {
 
 function PaperDetail({
   ws, libraryId, paper, change, notify, open, pdf, prev, next, compared, toggleCompare,
-  favorite, organize, analyze,
+  favorite, organize, analyze, assist,
 }: Props) {
-  const [tab, setTab] = useState<Tab>("研究解读");
+  const [tab, setTab] = useState<Tab>("论文概览");
   const [edition, setEdition] = useState(paper.files[0]);
   const [showAuthors, setShowAuthors] = useState(false);
   const [review, setReview] = useState(false);
+  const [figuresReady, setFiguresReady] = useState(false);
   const panel = useRef<HTMLElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   const hash = paper.files.includes(edition) ? edition : paper.files[0];
@@ -97,14 +100,20 @@ function PaperDetail({
     ? paper.title.slice(title.length + 1).trim() : paper.title;
   const authors = paper.authors.split(/,\s*|、/).filter(Boolean);
   const meta = [row?.日期 || paper.year, row?.载体或待核说明 || row?.发表类别, labels.env.join(" / ")].filter(Boolean);
-  const abstract = docs?.abstract || originalAbstract({
+  const abstract = abstractParts(docs?.abstract, originalAbstract({
     ...paper, files: [hash], abstract: main ? paper.abstract : "",
-  }, ws);
+  }, ws));
+  const overview = docs?.overview?.trim();
+  const exportedHandbook = handbook && overview?.startsWith("# GUI Atlas 手册 · ");
   const note = main && (paper.manualSummary || paper.aiSummary?.text);
   const analysis = docs?.analysis || "";
   const reviewAt = analysis.search(/^## GUI Atlas 双模型复核\s*$/m);
   const split = reviewAt > 0 && !!analysis.slice(0, reviewAt).trim();
   const idea = handbook?.["实验设想（待验证）"];
+  const ask = () => {
+    const { question, context } = askFromPane(panel.current, hash, tab, bar.current?.offsetHeight);
+    assist([paper.id], question, context);
+  };
   const bookmarked = paper.favorite ? "取消收藏" : "收藏论文";
   const reading = (section: ReadingHit["section"]) => ({
     hash, section, revision: docs?.revision || "", heading: "", chapter: -1, snippet: "",
@@ -121,7 +130,7 @@ function PaperDetail({
     pdf(paper.id, { hash, page, quote });
   }
   function markdown(text: string) {
-    return <Markdown text={text} onCite={cite} imageUrl={name => figureUrl(libraryId, paper.id, hash, name)}/>;
+    return <Markdown text={text} onCite={cite} imageUrl={figuresReady ? name => figureUrl(libraryId, paper.id, hash, name) : undefined}/>;
   }
 
   // Load the disk revision when a paper is selected. Same-revision and offline reads must not
@@ -130,7 +139,10 @@ function PaperDetail({
     if (!hash) return;
     let active = true;
     readReading(libraryId, paper.id, hash).then(d => {
-      if (active && !d.offline && d.revision && d.revision !== docs?.revision)
+      if (!active) return;
+      // readReading resolves legacy Atlas IDs to their actual disk directory.
+      setFiguresReady(true);
+      if (!d.offline && d.revision && d.revision !== docs?.revision)
         return indexReading(change, paper.id, hash, d);
     }).catch(e => { if (active) notify((e as Error).message); });
     return () => { active = false; };
@@ -150,50 +162,63 @@ function PaperDetail({
     <Section icon={ChartColumn} title="结果与证据" tone="green">{handbook?.作者结果或注明的复算}</Section>
   </>;
   const quickRead = <>
-    {abstract && <Section icon={FileText} title="论文摘要">{markdown(abstract)}</Section>}
-    {main && <Section icon={Target} title="研究问题">{labels.question}</Section>}
-    {note && <Section icon={PencilLine} title={paper.manualSummary ? "个人总结" : "AI 总结"}>{markdown(note)}</Section>}
-    {docs?.overview && <Section icon={BookOpen} title="论文概览">{markdown(docs.overview)}</Section>}
-    {!!analysis && <Section icon={Layers} title="精读章节">
-      <div className="ga-paper-links">
-        {parts.filter(c => c.heading && !/分类建议|标签建议/.test(c.heading)).slice(0, 10).map(c =>
-          <button key={c.chapter} onClick={() => study(c)}>{c.heading}<ArrowUpRight/></button>)}
-        {!parts.some(c => c.heading) && <button onClick={() => setTab("原文精读")}>查看完整解析</button>}
-      </div>
+    {abstract.translated && <Section icon={FileText} title={abstract.byAI ? "中文摘要 · AI 翻译" : "中文摘要"}>
+      {markdown(abstract.translated)}
     </Section>}
-    {!docs?.overview && !note && !abstract && !analysis && <p className="ga-paper-muted">
-      {file?.indexing === "pending" ? "正在提取 PDF 正文，稍后可查看摘要。" : "还没有可识别的摘要。可在论文研读中编辑摘要或导入 Markdown。"}
-    </p>}
+    {abstract.original && <details className="ga-paper-abstract"
+      open={!abstract.translated && !handbook && !overview}>
+      <summary>作者摘要 · 原文</summary>{markdown(abstract.original)}
+    </details>}
+    {overview && !exportedHandbook && <Section icon={BookOpen} title="论文概览">
+      {markdown(overview)}
+    </Section>}
+    {main && <Section icon={Target} title="研究问题">{labels.question}</Section>}
+    {handbook && <>
+      <Section icon={Target} title="研究背景">{handbook.背景解读}</Section>
+      <Section icon={Layers} title="研究方法" tone="purple">{handbook.方法}</Section>
+      <Section icon={Lightbulb} title="创新点" tone="amber">{handbook.创新点解读}</Section>
+      {limit}
+      {exportedHandbook && overview && <details className="ga-paper-abstract">
+        <summary>查看手册原稿</summary>{markdown(overview)}
+      </details>}
+    </>}
+    {note && <Section icon={PencilLine} title={paper.manualSummary ? "个人总结" : "AI 总结"}>{markdown(note)}</Section>}
+    {!overview && !note && !abstract.original && !abstract.translated && !analysis && !handbook &&
+      <p className="ga-paper-muted">
+        {file?.indexing === "pending" ? "正在提取 PDF 正文，稍后可查看摘要。" : "还没有可识别的摘要。可在论文研读中编辑摘要或导入 Markdown。"}
+      </p>}
   </>;
   const deepActions = <div className="ga-paper-actions">
     <button disabled={!file} onClick={() => study(reading("analysis"))}>
       <BookOpen/> {analysis ? "在研读台中查看" : "撰写或导入解析"}
     </button>
-    <button disabled={!file} onClick={analyze}><ScanText/> 深度解析</button>
+    <button disabled={!file} onClick={() => analyze(hash)}><ScanText/> 深度解析</button>
   </div>;
-  function evidence() {
-    const chapters = parts.filter(r => /实验|结果|评测|消融|局限|数据|证据|复核|evaluation|result|experiment|ablation|limitation/i.test(r.heading));
-    const notes = ws.notes.filter(n => n.paperId === paper.id && n.source?.hash === hash && n.kind !== "bookmark");
-    return <>
-      <Section icon={Target} title="研究问题">{main && labels.question}</Section>
-      {experiment}
-      {limit}
-      <Section icon={Layers} title="复现实验所需资源">{handbook?.资源说明}</Section>
-      {chapters.length > 0 && <Section icon={BookOpen} title="解析中的相关章节">
-        <div className="ga-paper-links">
-          {chapters.map(c => <button key={c.chapter} onClick={() => study(c)}>{c.heading}<ArrowUpRight/></button>)}
-        </div>
-      </Section>}
-      <Section icon={PencilLine} title={"原文批注 · " + notes.length}>
-        {notes.length ? <div className="ga-paper-sources">{notes.map(n => <button
-          key={n.id} onClick={() => pdf(paper.id, n.source)}>
-          <b>第 {n.source!.page} 页</b>{n.source!.quote || n.body || "原文标记"}
-        </button>)}</div> :
-          <p className="ga-paper-muted">在 PDF 中选中文字并添加高亮或笔记，就能从这里回到原文。</p>}
-      </Section>
-      {!handbook && !chapters.length && deepActions}
-    </>;
-  }
+  const notes = ws.notes.filter(n => n.paperId === paper.id && n.source?.hash === hash && n.kind !== "bookmark");
+  const chapters = parts.filter(c => c.heading && !/分类建议|标签建议/.test(c.heading));
+  const location = handbook?.原文定位 || "";
+  // A handbook page is not a PDF page. Jump only to an explicit PDF page or
+  // a detected abstract. Other hints stay visible for manual checking.
+  const explicit = Number(/PDF\s*第?\s*(\d+)(?:\s*[–\-—至]\s*\d+)?\s*页/i.exec(location)?.[1]);
+  const abstractIndex = file?.texts.slice(0,3).findIndex(t => /(?:^|\n)\s*(?:abstract\b|摘\s*要)/i.test(t)) ?? -1;
+  const sourcePage = file && explicit >= 1 && explicit <= file.pages ? explicit
+    : /摘要/.test(location) && abstractIndex >= 0 ? abstractIndex + 1 : undefined;
+  const evidence = <>
+    {experiment}
+    <Section icon={Layers} title="复现实验所需资源">{handbook?.资源说明}</Section>
+    {location && <Section icon={ScanText} title="手册标注的原文位置">
+      <p>{location}</p>
+      {file && <button className="ga-paper-check" onClick={() => cite(sourcePage ?? 1)}>
+        <FileText size={15}/>{sourcePage ? "核对原文 · 第 " + sourcePage + " 页" : "打开 PDF 核对"}
+      </button>}
+    </Section>}
+    {!!notes.length && <Section icon={PencilLine} title={"原文批注 · " + notes.length}>
+      <div className="ga-paper-sources">{notes.map(n => <button
+        key={n.id} onClick={() => pdf(paper.id, n.source)}>
+        <b>第 {n.source!.page} 页</b>{n.source!.quote || n.body || "原文标记"}
+      </button>)}</div>
+    </Section>}
+  </>;
   return <article className="ga-paper" ref={panel} aria-label="Atlas 论文详情" tabIndex={0}>
     <div className="ga-paper-hero">
       <div className="ga-paper-name">
@@ -212,7 +237,7 @@ function PaperDetail({
       </button>}
       {!!meta.length && <p className="ga-paper-meta"><CalendarDays/>{meta.join("  ·  ")}</p>}
       {paper.files.length > 1 && <select aria-label="Atlas 附件版本" value={hash}
-        onChange={e => { setEdition(e.target.value); setReview(false); setTab("研究解读"); }}>
+        onChange={e => { setEdition(e.target.value); setReview(false); setTab("论文概览"); }}>
         {paper.files.map((h,i) => <option value={h} key={h}>版本 {i+1} · {ws.files[h]?.name || h}</option>)}
       </select>}
       <div className="ga-paper-actions">
@@ -237,48 +262,57 @@ function PaperDetail({
         {tabs.map(t => <button key={t} aria-pressed={tab===t} onClick={()=>setTab(t)}>{t}</button>)}
       </div>
       <div className="ga-paper-flips">
+        <button className="ga-paper-ask" aria-label="问 AI" title="问 AI · 可先选中一段文字"
+          onMouseDown={e => e.preventDefault()} onClick={ask}><Sparkles/><span>问 AI</span></button>
         <button aria-label="上一篇" title="上一篇 · K" disabled={!prev} onClick={prev}><ChevronLeft/></button>
         <button aria-label="下一篇" title="下一篇 · J" disabled={!next} onClick={next}><ChevronRight/></button>
       </div>
     </div>
     <div className="ga-paper-body" key={hash + tab}>
-      {tab === "研究解读" && <>
-        {handbook ? <>
-          <Section icon={Target} title="研究背景">{handbook.背景解读}</Section>
-          <Section icon={Layers} title="研究方法" tone="purple">{handbook.方法}</Section>
-          <Section icon={Lightbulb} title="创新点" tone="amber">{handbook.创新点解读}</Section>
-          {limit}{experiment}{proposal}
-          {abstract && <details className="ga-paper-abstract">
-            <summary>论文摘要</summary>{markdown(abstract)}
-          </details>}
-          {note && <Section icon={PencilLine} title={paper.manualSummary ? "个人总结" : "AI 总结"}>{markdown(note)}</Section>}
-        </> : quickRead}
-        {analysis ? <button className="ga-paper-deep" onClick={()=>setTab("原文精读")}><BookOpen/>查看原文精读</button> : deepActions}
+      {tab === "论文概览" && <>
+        {quickRead}
+        {analysis || handbook ? <button className="ga-paper-deep" onClick={()=>setTab("论文解析")}>
+          <BookOpen/>阅读论文解析
+        </button> : deepActions}
         <Related paper={paper} ws={ws} open={open}/>
         <div className="ga-paper-tags">
           {paper.tags.map(t=><span key={t}>{t}</span>)}
           <button onClick={organize}><PencilLine/>编辑分类与标签</button>
         </div>
       </>}
-      {tab === "实验与证据" && evidence()}
       {tab === "选题与笔记" && <>
         {proposal}
         <Section icon={Target} title="手册建议复核">{handbook?.原调研建议复核}</Section>
         <ResearchNotes {...{ws,paper,libraryId,hash,analysis,change,notify}} onCite={cite}/>
       </>}
-      {tab === "原文精读" && <>
+      {tab === "论文解析" && <>
         {deepActions}
+        {analysis && <div className="ga-paper-jumps">
+          {chapters.length > 0 && <details>
+            <summary>在研读台打开章节</summary>
+            <div className="ga-paper-links">
+              {chapters.map(c => <button key={c.chapter} onClick={() => study(c)}>{c.heading}<ArrowUpRight/></button>)}
+            </div>
+          </details>}
+          {(handbook || !!notes.length) && <button onClick={() => {
+            panel.current?.querySelector(".ga-paper-evidence")?.scrollIntoView({ block: "start" });
+          }}>实验与证据 ↓</button>}
+        </div>}
         {split && <div className="ga-paper-reviews" role="group" aria-label="精读来源">
           <button aria-pressed={!review} onClick={() => setReview(false)}>PDF 直读</button>
           <button aria-pressed={review} onClick={() => setReview(true)}>双模型复核</button>
         </div>}
         {analysis
           ? markdown(!split ? analysis : review ? analysis.slice(reviewAt) : analysis.slice(0, reviewAt))
-          : <p className="ga-paper-muted">当前附件还没有精读稿。可从论文研读中导入 Markdown，或预览深度解析任务。</p>}
+          : !handbook && <p className="ga-paper-muted">当前附件还没有精读稿。可从论文研读中导入 Markdown，或预览深度解析任务。</p>}
+        {(handbook || !!notes.length) && <div className="ga-paper-evidence">
+          <h2>{handbook ? "手册实验与证据" : "原文证据"}</h2>
+          {evidence}
+        </div>}
       </>}
       {handbook && tab !== "选题与笔记" && <footer className="ga-paper-origin">
         <b>{[handbook.手册页码 && "手册第 " + handbook.手册页码 + " 页",handbook.核读范围].filter(Boolean).join(" · ")}</b>
-        <p>{[handbook.原文定位, file && "本地 PDF 共 " + file.pages + " 页",handbook.本地版本].filter(Boolean).join(" · ")}</p>
+        <p>{[tab !== "论文解析" && handbook.原文定位, file && "本地 PDF 共 " + file.pages + " 页",handbook.本地版本].filter(Boolean).join(" · ")}</p>
         {handbook.首页题名差异 && <p>本地首页题名与手册存在差异，请核对版本。</p>}
         <div>
           <Link url={handbook.所读版本线索}>核读版本 ↗</Link>

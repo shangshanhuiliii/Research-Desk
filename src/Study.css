@@ -168,3 +168,15 @@
   .rd .study-nav button { font-size: 11px; }
 }
 
+
+.study-abstract h3 { font-size: 14px; margin: 8px 0; }
+.study-abstract details { margin-top: 12px; }
+.study-abstract summary { font-size: 14px; color: var(--accent); cursor: pointer; }
+.study-abstract details > p { margin-top: 8px; font-size: 14px; line-height: 1.85; white-space: pre-wrap; }
+.study-tools { overflow-x: auto; scrollbar-width: thin; }
+.rd .study-tools .study-ask {
+  color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 600;
+  white-space: nowrap;
+}

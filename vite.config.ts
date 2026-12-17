@@ -1,3 +1,4 @@
+import { handleAssistant } from "./scripts/assistant.mjs";
 import { handleAnalysis } from "./scripts/analysis.mjs";
 import { handleReadings } from "./scripts/readings.mjs";
 import { defineConfig } from "vite";
@@ -13,6 +14,7 @@ export default defineConfig({
     {
       name: "local-workspace-services",
       configureServer(server) {
+        server.middlewares.use(handleAssistant);
         server.middlewares.use(handleAnalysis);
         server.middlewares.use(handleReadings);
         server.middlewares.use(handleLocalPdfs);
@@ -20,6 +22,7 @@ export default defineConfig({
         server.middlewares.use(handleLocalAi);
       },
       configurePreviewServer(server) {
+        server.middlewares.use(handleAssistant);
         server.middlewares.use(handleAnalysis);
         server.middlewares.use(handleReadings);
         server.middlewares.use(handleLocalPdfs);

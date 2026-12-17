@@ -4,13 +4,14 @@
 } from "react";
 import {
   ArrowRight, BookOpen, Columns2, Download, FileText, FolderOpen, ImagePlus,
-  Import, NotebookPen, PencilLine, RefreshCw, Save, X,
+  Import, NotebookPen, PencilLine, RefreshCw, Save, Sparkles, X,
 } from "lucide-react";
 import type { Change, Jump, Paper, Workspace } from "./model";
 import { figureUrl, readReading, saveFigure, writeReading, type ReadingDocs } from "./readingFiles";
 import { indexReading } from "./readingIndex";
 import { openLocalPaperFolder } from "./localFiles";
 import { originalAbstract } from "./summaryPreview";
+import { abstractParts, askFromPane, type ReadingQuestion } from "./readingContext";
 import ResearchNotes from "./ResearchNotes";
 import Markdown from "./Markdown";
 import "./Study.css";
@@ -51,6 +52,7 @@ interface Props {
   onCite: (page: number, quote?: string) => void;
   onSaveSource: (source: Jump) => void;
   onRead: () => void;
+  onAsk: (draft: ReadingQuestion) => void;
 }
 
 const labels = { abstract: "摘要", overview: "概览", analysis: "解析" };
@@ -112,7 +114,7 @@ function Command({ name, children, run, disabled }: {
 
 export default function StudyPane({
   mode, ws, paper, libraryId, hash, change, notify, fromSearch,
-  onDirty, onCite, onSaveSource, onRead,
+  onDirty, onCite, onSaveSource, onRead, onAsk,
 }: Props) {
   const [docs, setDocs] = useState<ReadingDocs>();
   const [working, setWorking] = useState(true);
@@ -128,8 +130,9 @@ export default function StudyPane({
   const searched = useRef(false);
   const [reload, setReload] = useState(0);
   const args = [libraryId, paper.id, hash] as const;
-  const sameEdition = hash === paper.files[0];
+  const sameEdition = hash === (paper.atlas?.SHA256 || paper.files[0]);
   const abstract = originalAbstract({ ...paper, files: [hash], abstract: sameEdition ? paper.abstract : "" }, ws);
+  const { original, translated, byAI } = abstractParts(docs?.abstract, abstract);
   const section: Section = mode === "overview" ? "overview" : "analysis";
   const dirty = !!edit && draft !== docs?.[edit];
   const editing = !!edit && (edit === section || (edit === "abstract" && mode === "overview")) && mode !== "topics";
@@ -241,6 +244,10 @@ export default function StudyPane({
   const summary = sameEdition && (paper.manualSummary || paper.aiSummary?.text);
   const locked = !docs || docs.offline || working;
   const exportText = editing ? draft : docs?.[section];
+  const ask = () => {
+    const view = editing ? labels[edit!] : mode === "topics" ? "选题与笔记" : "论文" + labels[section];
+    onAsk(askFromPane(editing ? text.current : scroll.current, hash, view));
+  };
 
   return <>
     <article className="study-pane" aria-label="研读稿" hidden={mode === "pdf"}
@@ -269,6 +276,8 @@ export default function StudyPane({
           run={() => saveText(paper.title.slice(0, 55) + "-" + labels[editing ? edit! : section] + ".md", exportText!)}>
           <Download />
         </Command>
+        <button className="study-ask" aria-label="研读稿问 AI" title="问 AI · 可先选中研读稿中的一段文字"
+          onMouseDown={e => e.preventDefault()} onClick={ask}><Sparkles/>问 AI</button>
       </header>
       {docs?.offline && <div className="study-state">离线阅读。启动本机服务后重新载入即可编辑。</div>}
       {error && <div className="study-error" role="alert">{error}</div>}
@@ -301,7 +310,17 @@ export default function StudyPane({
               <div><h2>论文摘要</h2>
                 <button onClick={() => start("abstract")} disabled={locked}><PencilLine /> 编辑摘要</button>
               </div>
-              {docs?.abstract ? show(docs.abstract) : <p>{abstract || "当前附件暂无可识别的摘要。"}</p>}
+              {/* Keep the original heading order for links to an indexed abstract chapter. */}
+              {fromSearch?.get("section") === "abstract" && docs?.abstract ? show(docs.abstract) : <>
+                {translated && <>
+                  <h3>{byAI ? "中文摘要 · AI 翻译" : "中文摘要"}</h3>
+                  {show(translated)}
+                </>}
+                {original ? <details open={!translated}>
+                  <summary>作者摘要 · 原文</summary>
+                  {docs?.abstract ? show(original) : <p>{original}</p>}
+                </details> : !translated && <p>当前附件暂无可识别的摘要。</p>}
+              </>}
             </section>
             {docs?.overview ? show(docs.overview) : <>
               <h2>{summary ? (paper.manualSummary ? "手写总结" : "AI 总结") : "论文概览"}</h2>
@@ -337,4 +356,3 @@ export default function StudyPane({
     {compare && <Divider width={split} resize={value => { setSplit(value); remember("study-split", value); }} />}
   </>;
 }
-

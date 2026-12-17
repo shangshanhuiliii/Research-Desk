@@ -59,7 +59,7 @@ export default function AtlasImport({notify,onDone,disabled,osu,onBusy}: Props) 
     update(0,preview.count,preview.existing ? "打开已有文献库" : "准备独立文献库");
     try {
       const id=await importAtlas(preview,update);
-      notify(preview.existing ? "已切换到原有 Atlas 库" : "已进入 GUI Atlas，全文索引将在后台继续。");
+      notify(preview.existing ? "已切换到原有 Atlas 库" : "已进入 Atlas，全文索引将在后台继续。");
       setPreview(undefined);
       onDone(id);
     } catch(e) {onBusy?.(false);setError((e as Error).message);}
@@ -68,7 +68,7 @@ export default function AtlasImport({notify,onDone,disabled,osu,onBusy}: Props) 
   return <section className="atlas-import" aria-labelledby="atlas-import-heading">
     <header>
       <div><h2 id="atlas-import-heading"><LibraryBig size={19}/> GUI Atlas</h2>
-        <p>迁移原版资料时，选择含 catalog 和 output 的根目录。导入独立库后将进入左侧的 GUI Atlas。新增论文可直接添加 PDF。</p>
+        <p>迁移原版资料时，选择含 catalog 和 output 的根目录。导入独立库后将进入左侧的 Atlas。新增论文可直接添加 PDF。</p>
       </div>
       <input hidden ref={el=>{input.current=el;el?.setAttribute("webkitdirectory","")}}
         type="file" multiple onChange={e=>{void inspect(Array.from(e.target.files??[]));e.target.value=""}}/>
@@ -91,4 +91,3 @@ export default function AtlasImport({notify,onDone,disabled,osu,onBusy}: Props) 
     {!!osu?.length && <ExtendedIndex items={osu}/>}
   </section>;
 }
-

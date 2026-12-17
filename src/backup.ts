@@ -107,6 +107,25 @@ function validateWorkspace(raw: unknown): Workspace {
       p.files.includes(hash) && record(r) && typeof r.revision==="string" && record(r.applied) && Object.values(r.applied).every(strings)
     ),"分类审核信息错误。");
   }
+  if(ws.atlasSpaces!==undefined){
+    const spaceIds=new Set<string>();
+    requireValue(Array.isArray(ws.atlasSpaces),"专题列表无效。");
+    for(const s of ws.atlasSpaces){
+      requireValue(record(s) && typeof s.name==="string" && number(s.updated) && strings(s.paperIds)
+        && s.paperIds.every(id=>paperIds.has(id)) && textRow(s.categories)
+        && (s.compare===undefined || (strings(s.compare) && s.compare.every(id=>paperIds.has(id)))),"Atlas 专题数据损坏。");
+      addId(spaceIds,s.id);
+    }
+  }
+  const validTurn=(t:unknown)=>record(t) && [t.question,t.model,t.answer].every(k=>typeof k==="string")
+    && number(t.time) && Array.isArray(t.sources) && t.sources.every(r=>record(r) &&
+      typeof r.paperId==="string" && paperIds.has(r.paperId) && [r.title,r.text,r.kind].every(k=>typeof k==="string")
+      && optionalText(r.hash) && optionalText(r.heading) && (r.page===undefined||number(r.page))
+      && (r.offset===undefined||number(r.offset)));
+  if(ws.chats!==undefined)requireValue(Array.isArray(ws.chats) && ws.chats.every(c=>record(c) &&
+    typeof c.id==="string" && strings(c.ids) && c.ids.every(id=>paperIds.has(id)) && Array.isArray(c.turns) && c.turns.every(validTurn)),"问答记录格式错误。");
+  if(ws.reports!==undefined)requireValue(Array.isArray(ws.reports)&&ws.reports.every(r=>record(r)&&typeof r.id==="string" &&
+    /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(r.id) && typeof r.title==="string" && validTurn(r)),"专题研究记录格式错误。");
   if (ws.atlasIdeaStars !== undefined) requireValue(strings(ws.atlasIdeaStars), "Atlas 选题收藏格式错误。");
   if (ws.atlasCompare !== undefined) requireValue(strings(ws.atlasCompare) &&
     ws.atlasCompare.every(id=>paperIds.has(id)), "Atlas 对比引用的论文不存在。");
@@ -231,10 +250,12 @@ async function versionPaths(workspace: Workspace) {
     const id = await diskPaperId(paper.id);
     for (const hash of paper.files) versions.add(id + "/" + hash);
   }
+  for(const r of workspace.reports??[]) versions.add("research/"+r.id+".md");
   return versions;
 }
 
 function validReading(name: string, versions: Set<string>) {
+  if(name.startsWith("research/")) return versions.has(name);
   const [paper, hash, ...parts] = name.split("/");
   if (!versions.has(paper + "/" + hash)) return false;
   return /^(?:history\/[0-9a-f]{64}\/)?(?:abstract|analysis|overview|raw)\.md$/.test(parts.join("/")) ||
@@ -258,6 +279,8 @@ export async function exportBackup(): Promise<void> {
   const created = new Date().toISOString();
   try {
     const entries = (await readingEntries(id)).filter(name => validReading(name, versions));
+    if(workspace.reports?.some(r=>!entries.includes("research/"+r.id+".md")))
+      throw Error("专题 Markdown 不完整，请检查本机服务和文献库内的 research 目录。");
     requireValue(entries.length + Object.keys(workspace.files).length + 2 < 65535, "备份文件数量超过 ZIP 限制。");
     for (const name of entries) {
       const blob = await readingEntry(id, name);
@@ -358,7 +381,8 @@ export async function restoreBackup(file: File): Promise<Workspace> {
   const versions = await versionPaths(workspace);
   const readings = manifest.version === 2 ? Object.entries(manifest.readings as Record<string,string>) : [];
   requireValue(
-    files.size === hashes.length + 2 + readings.length &&
+    !workspace.reports?.some(r=>!files.has("readings/research/"+r.id+".md")) &&
+      files.size === hashes.length + 2 + readings.length &&
       hashes.every((h) => files.has(attachmentName(h))) &&
       readings.every(([path, sha]) => validReading(path, versions) && hashPattern.test(sha)
         && files.has("readings/" + path)),

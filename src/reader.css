@@ -665,3 +665,31 @@
   max-height: 7rem;
   overflow: auto;
 }
+
+.rd .rd-ask, .rd .rd-selection-ask {
+  color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.rd .rd-ask {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0 5px;
+  border-radius: 6px;
+  padding: 7px 10px;
+  font-size: 13px;
+}
+.rd .rd-ask:hover, .rd .rd-selection-ask:hover { outline: 1px solid var(--accent); }
+.rd-focus > .rd-ask { position: fixed; top: 12px; right: 153px; z-index: 12; }
+.rd .rd-selection { max-width: calc(100vw - 12px); }
+.rd .rd-selection button { white-space: nowrap; }
+@media (max-width: 660px) {
+  .rd-header-tools .rd-ask span { display: none; }
+  .rd-header-tools .rd-ask { margin: 0 3px; padding: 7px; }
+}
+@media (max-width: 390px) {
+  .rd-header-tools .rd-icon { width: 26px; }
+  .rd .rd-selection button { padding: 6px; }
+}

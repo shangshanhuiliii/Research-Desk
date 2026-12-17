@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  House, Network,
+  House, Network, Sparkles,
   Inbox as InboxIcon,
   LibraryBig,
   Folder,
@@ -35,6 +35,8 @@ import { useAppTheme, useNotice, workspaceShortcut } from "./windowUi";
 import Home from "./Home";
 import AtlasImport from "./AtlasImport";
 import AtlasDesk from "./AtlasDesk";
+import AssistantDesk from "./AssistantDesk";
+import AssistantDrawer from "./AssistantDrawer";
 import ImportPdfs from "./ImportPdfs";
 import {
   emptyWorkspace,
@@ -62,7 +64,8 @@ const nav = [
   { id: "import", name: "导入 PDF", icon: FilePlus2 },
   { id: "inbox", name: "收集箱", icon: InboxIcon },
   { id: "library", name: "文献库", icon: LibraryBig },
-  { id: "atlas", name: "GUI Atlas", icon: Network },
+  { id: "assistant", name: "AI 助手", icon: Sparkles },
+  { id: "atlas", name: "Atlas", icon: Network },
   { id: "projects", name: "项目", icon: Folder },
   { id: "notes", name: "笔记", icon: NotebookPen },
 ] as const;
@@ -83,6 +86,9 @@ export default function App() {
   const [ws, setWs] = useState<Workspace>(emptyWorkspace),
     [ready, setReady] = useState(false),
     [fatal, setFatal] = useState("");
+  const [reportId,openReport]=useState<string>();
+  const [aiStart,startAI] = useState<{library:string; ids:string[]; question?:string; context?:string; key:number}>();
+  const [drawer,showDrawer] = useState<typeof aiStart>();
   const [area, setArea] = useState<Area>("home"),
     [special, setSpecial] = useState(""),
     [query, setQuery] = useState(""),
@@ -172,12 +178,13 @@ export default function App() {
     [write, notify],
   );
   const go = (a: Area, s = "") => {
-    if (a !== area && (a === "import" || area === "import" || a === "atlas" || area === "atlas") && contentRef.current)
+    if (a !== area) {showDrawer(undefined);startAI(undefined);openReport(undefined)}
+    if (a !== area && contentRef.current)
       contentRef.current.scrollTop = 0;
     setArea(a);
     setSpecial(s);
     setModal(null);
-    if (innerWidth < 800) setSidebar(false);
+    if (innerWidth < 800 || ((a==="atlas" || a==="assistant") && innerWidth<1320)) setSidebar(false);
   };
   const openPaper = (id: string, target?: Jump) => {
     if (openReaderTab(libraryId, id, target)) setModal(null);
@@ -532,8 +539,14 @@ export default function App() {
               {fatal && <p>{fatal}</p>}
             </main>
           ) : (
-            <div className={area==="atlas" ? "content showing-atlas" : "content"} ref={contentRef} key={libraryId}>
-              {area === "atlas" && <AtlasDesk ws={ws} libraryId={libraryId} change={change} notify={notify}
+            <div className={area==="atlas" || area==="assistant" ? "content showing-atlas" : "content"} ref={contentRef} key={libraryId}>
+              {area==="assistant" && <AssistantDesk key={aiStart?.key??libraryId} {...{ws,libraryId,change,notify,onImport}}
+                initial={aiStart?.library===libraryId?aiStart:undefined} atlas={id=>{go("atlas");openReport(id)}}/>}
+              {drawer?.library===libraryId && <AssistantDrawer key={drawer.key} {...{ws,libraryId,change,notify}} ids={drawer.ids} question={drawer.question} context={drawer.context}
+                close={()=>showDrawer(undefined)} expand={()=>{
+                  go("assistant"); startAI({...drawer,key:Date.now()});
+                }}/>}
+              {area === "atlas" && <AtlasDesk initialReport={reportId} assist={(ids,question,context)=>showDrawer({library:libraryId,ids,question,context,key:Date.now()})} ws={ws} libraryId={libraryId} change={change} notify={notify}
                 pdf={openPaper} busy={busy || settingsBusy} addPdf={()=>selectFiles(pick.current)}
                 onImport={onImport} inbox={()=>go("inbox")}
                 switchLibrary={id=>void dataAction(async()=>{
@@ -583,6 +596,7 @@ export default function App() {
               </div>
               <div hidden={area !== "library"}>
                 <Library
+                  assist={ids=>{go("assistant");startAI({library:libraryId,ids,key:Date.now()})}}
                   {...common}
                   libraryId={libraryId}
                   query={query}

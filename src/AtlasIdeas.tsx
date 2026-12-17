@@ -7,6 +7,7 @@ import "./atlas-ideas.css";
 
 type Props = {
   mode: "ideas" | "index";
+  scoped?: boolean;
   ws: Workspace;
   libraryId: string;
   change: Change;
@@ -36,7 +37,7 @@ function Filter({label, options, value, set}: {
   </select>;
 }
 
-function questionList(ws: Workspace, papers: Paper[]) {
+function questionList(ws: Workspace, papers: Paper[], scoped = false) {
   const byId = new Map(papers.map(p => [p.id, p]));
   const byNumber = new Map(papers.filter(p => p.atlas?.编号).map(p => [p.atlas!.编号, p]));
   const topics = (refs: Reference[]) => unique(refs.map(r => r.paper?.category?.trim() || ""));
@@ -76,7 +77,13 @@ function questionList(ws: Workspace, papers: Paper[]) {
       detail:[["研究动机",path.why], ["最小对照实验",path.how], ["判断标准与反证",path.check]],
     };
   });
-  return [...manual, ...paths, ...mine];
+  const all=[...manual, ...paths, ...mine];
+  // Preserve the original path index used by bookmarks, even inside a space.
+  if(!scoped)return all;
+  return all.flatMap(idea=>{
+    const refs=idea.refs.filter(r=>r.paper);
+    return refs.length ? [{...idea, refs,topics:topics(refs)}] : [];
+  });
 }
 
 function download(ideas: Idea[]) {
@@ -140,6 +147,7 @@ function QuestionEditor({ props, papers, idea, close }: {
     <label>关联文献 · 已选 {chosen.length} 篇
       <input type="search" placeholder="搜索标题、作者、分类或标签" value={query} onChange={e=>setQuery(e.target.value)}/>
     </label>
+    {idea?.card?.paperIds.some(id=>!papers.some(p=>p.id===id)) && <p>这条问题还关联了专题外的文献，保存时会保留这些关联。</p>}
     <div className="ga-ideas-picker">
       {items.map(p=><label key={p.id}>
         <input type="checkbox" checked={chosen.includes(p.id)}
@@ -160,7 +168,7 @@ function QuestionEditor({ props, papers, idea, close }: {
 
 function Ideas(props: Props & {papers: Paper[]}) {
   const { ws, papers, libraryId, compare, notify, open } = props;
-  const all = useMemo(()=>questionList(ws,papers), [ws,papers]);
+  const all = useMemo(()=>questionList(ws,papers,props.scoped), [ws,papers,props.scoped]);
   const stars = ws.atlasIdeaStars ?? [];
   function star(id: string) {
     void props.change(d => {
@@ -183,7 +191,7 @@ function Ideas(props: Props & {papers: Paper[]}) {
   const shown = expanded === "" ? "" : found.find(q=>q.key===expanded)?.key || found[0]?.key;
   return <section className="ga-ideas" aria-label="选题灵感">
     <div className="ga-ideas-top">
-      <div><h2>选题灵感</h2><p>专题 {ws.atlas?.paths?.length ?? 0} 项 · 手册 {ws.atlas?.questions.length ?? 0} 题 · 我的问题 {ws.research?.length ?? 0} 题。请结合原文进一步查新与验证。</p></div>
+      <div><h2>选题灵感</h2><p>专题 {all.filter(q=>q.key.startsWith("path:")).length} 项 · 手册 {all.filter(q=>q.original).length} 题 · 我的问题 {all.filter(q=>q.card).length} 题。请结合原文进一步查新与验证。</p></div>
       <div className="ga-ideas-actions">
         <button onClick={()=>download(found)} disabled={!found.length}><Download/>导出当前结果</button>
         <button className="primary" onClick={()=>papers.length ? setEditor({}) : props.onImport()}><Plus/>{papers.length ? "新建问题" : "导入论文"}</button>
@@ -195,7 +203,7 @@ function Ideas(props: Props & {papers: Paper[]}) {
       <Filter label="全部方向" options={unique(all.flatMap(q=>q.topics))} value={topic} set={setTopic}/>
       <Filter label="全部起步方式" options={unique(all.map(q=>q.cost))} value={cost} set={setCost}/>
       <Filter label="全部场景" options={unique(all.map(q=>q.env))} value={env} set={setEnv}/>
-      <button aria-pressed={onlyStar} onClick={()=>setOnlyStar(!onlyStar)}><Star fill={onlyStar ? "currentColor" : "none"}/>候选 {stars.length}</button>
+      <button aria-pressed={onlyStar} onClick={()=>setOnlyStar(!onlyStar)}><Star fill={onlyStar ? "currentColor" : "none"}/>候选 {all.filter(q=>stars.includes(q.key)).length}</button>
       <button onClick={reset}>重置</button>
     </div>
     <p className="ga-ideas-count">共 {found.length} 个问题</p>

@@ -27,6 +27,7 @@ import {
   PanelRightOpen,
   Plus,
   Search,
+  Sparkles,
   Sun,
   Underline,
   X,
@@ -38,6 +39,8 @@ import { normalizedRects, PageEvidence, quoteTarget, type Box, type Mark, type T
 import "pdfjs-dist/web/pdf_viewer.css";
 import type { Change, Jump, Workspace } from "./model";
 import "./reader.css";
+import AssistantDrawer from "./AssistantDrawer";
+import { readingQuestion, type ReadingQuestion } from "./readingContext";
 import StudyPane, { StudyNav, type StudyMode } from "./StudyPane";
 
 type OutlineItem = { title: string; page: number; depth: number };
@@ -225,7 +228,7 @@ function ResizeBar({
 }
 
 export default function Reader(props: ReaderProps) {
-  return <ReadingSession key={props.paperId} {...props} />;
+  return <ReadingSession key={props.libraryId + "/" + props.paperId} {...props} />;
 }
 
 function ReadingSession({
@@ -275,6 +278,21 @@ function ReadingSession({
     }
   });
   const [selection, setSelection] = useState<TextSelection>();
+  const [assistant, setAssistant] = useState<ReadingQuestion & { hash: string }>();
+  const ask = (draft: ReadingQuestion) => {
+    if (!paper?.files.includes(hash)) {
+      notify("附件已变更，请重新打开论文。");
+      return;
+    }
+    setAssistant({ ...draft, hash });
+    setSelection(undefined);
+  };
+  const askPdf = (source?: Jump) => {
+    const position = source?.hash === hash ? source.page : page;
+    const chapter = outline.filter(h => h.page <= position).at(-1)?.title;
+    const where = ["PDF 原文", "第 " + position + " 页", chapter].filter(Boolean).join(" · ");
+    ask(readingQuestion(hash, where, source?.hash === hash ? source.quote : undefined));
+  };
   const [selectedId, setSelectedId] = useState("");
   const [activeHit, setActiveHit] = useState<TextTarget>();
   const [hits, setHits] = useState<FindHit[]>([]);
@@ -450,6 +468,7 @@ function ReadingSession({
       if (current.current.hash !== source.hash) {
         savePosition();
         pendingJump.current = source;
+        setAssistant(undefined);
         setHash(source.hash);
       } else if (!current.current.book || (!current.current.sized && source.page > 1)) {
         pendingJump.current = source;
@@ -546,6 +565,7 @@ function ReadingSession({
   };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      if ((e.target as Element)?.closest?.(".ai-drawer")) return;
       if (e.key === "Escape") {
         setSelection(undefined);
         setFocus(false);
@@ -605,7 +625,7 @@ function ReadingSession({
     after.selectNodeContents(layer);
     after.setStart(range.endContainer, range.endOffset);
     setSelection({
-      left: clamp(r.left, 8, window.innerWidth - 238),
+      left: clamp(r.left, 8, window.innerWidth - 290),
       top: clamp(r.top - 52, 6, window.innerHeight - 55),
       source: {
         hash,
@@ -723,7 +743,12 @@ function ReadingSession({
   };
   const leftVisible = left && !focus && showPdf,
     rightVisible = right && !focus;
-  return (
+  const askButton = showPdf && <button type="button" className="rd-ask"
+    aria-label="PDF 问 AI" title="就当前 PDF 页或选中文字提问"
+    onMouseDown={e => e.preventDefault()} onClick={() => askPdf(selection?.source)}>
+    <Sparkles size={16} /><span>问 AI</span>
+  </button>;
+  return (<>
     <section
       className={"rd" + (focus ? " rd-focus" : "") + (workspace ? " rd-study" : "")}
       data-layout={mode}
@@ -758,6 +783,7 @@ function ReadingSession({
                 ))}
               </select>
             )}
+            {askButton}
             {!workspace && <Tool label="论文研读" action={() => selectMode("overview")}><BookOpen /></Tool>}
             {showPdf && <Tool
               label="显示或隐藏导航栏"
@@ -779,9 +805,12 @@ function ReadingSession({
           </div>
         </header>
       ) : (
-        <button className="rd-exit" onClick={() => setFocus(false)}>
-          <X size={14} /> 退出沉浸 <kbd>Esc</kbd>
-        </button>
+        <>
+          {askButton}
+          <button className="rd-exit" onClick={() => setFocus(false)}>
+            <X size={14} /> 退出沉浸 <kbd>Esc</kbd>
+          </button>
+        </>
       )}
       {!focus && workspace && (
         <StudyNav mode={mode} selectMode={selectMode} />
@@ -789,6 +818,7 @@ function ReadingSession({
       <div className="rd-work">
         {workspace && paper && hash && (
           <StudyPane key={hash} {...{ mode, ws, paper, libraryId, hash, change, notify, fromSearch }}
+            onAsk={ask}
             onDirty={setDirty}
             onCite={(number, quote) => {
               if (!Number.isInteger(number) || number < 1 || number > pageCount) {
@@ -1250,8 +1280,16 @@ function ReadingSession({
               {name}
             </button>
           ))}
+          <button onClick={() => askPdf(selection.source)} className="rd-selection-ask">
+            <Sparkles size={14} />问 AI
+          </button>
         </div>
       )}
     </section>
-  );
+    {assistant && assistant.hash === hash && paper?.files.includes(hash) && (
+      <AssistantDrawer key={assistant.context} {...{ ws, libraryId, change, notify }}
+        ids={[paperId]} question={assistant.question} context={assistant.context}
+        close={() => setAssistant(undefined)} />
+    )}
+  </>);
 }

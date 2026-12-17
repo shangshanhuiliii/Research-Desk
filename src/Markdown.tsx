@@ -6,7 +6,7 @@ import rehypeKatex from "rehype-katex";
 import "katex/dist/katex.min.css";
 import "./markdown.css";
 
-type Props = {text:string; onCite?:(page:number, quote?:string)=>void; imageUrl?:(name:string)=>string};
+type Props = {text:string; onSource?:(n:number)=>void; onCite?:(page:number, quote?:string)=>void; imageUrl?:(name:string)=>string};
 
 function Figure({url, label}:{url:string;label:string}) {
   const dialog=useRef<HTMLDialogElement>(null);
@@ -22,7 +22,7 @@ function Figure({url, label}:{url:string;label:string}) {
   </>;
 }
 
-export default function Markdown({text,onCite,imageUrl}:Props){
+export default function Markdown({text,onCite,imageUrl,onSource}:Props){
   const root=useRef<HTMLDivElement>(null);
   const headings=useMemo(()=>{
     let fence="";
@@ -53,6 +53,8 @@ export default function Markdown({text,onCite,imageUrl}:Props){
           return <Figure url={imageUrl(name)} label={alt||name}/>;
         },
         a:({href="",children,title})=>{
+          const evidence=/^#source-(\d+)$/.exec(href);
+          if (onSource && evidence) return <button type="button" className="md-cite" title="查看来源" onClick={()=>onSource(+evidence[1])}>{children}</button>;
           const page=/^(?:[^:#?]*\.pdf)?#page=(\d+)$/i.exec(href);
           if(onCite && page)return <button className="md-cite" type="button" title={title||"在原文中查看"} onClick={()=>onCite(Number(page[1]),title||undefined)}>{children}</button>;
           return /^https?:\/\//i.test(href)?<a href={href} rel="noopener noreferrer" target="_blank">{children}</a>:<span>{children}</span>;

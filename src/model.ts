@@ -1,5 +1,5 @@
 export type Status = "待读" | "在读" | "已读";
-export type Area = "home" | "import" | "inbox" | "atlas" | "library" | "projects" | "notes";
+export type Area = "home" | "import" | "inbox" | "assistant" | "atlas" | "library" | "projects" | "notes";
 export interface Paper {
   atlas?:Record<string,string>;
   id: string;
@@ -69,6 +69,9 @@ export interface AtlasPath {
   title:string; label:string; ids:string[]; why:string; how:string; check:string;
 }
 export interface Workspace {
+  atlasSpaces?: {compare?:string[];id:string;name:string;paperIds:string[];categories:Record<string,string>;updated:number}[];
+  reports?: import("./assistantData").Report[];
+  chats?: import("./assistantData").Chat[];
   atlasCompare?: string[];
   atlasIdeaStars?: string[];
   research?:import("./researchTypes").ResearchQuestion[];

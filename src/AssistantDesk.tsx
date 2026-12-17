@@ -1,0 +1,159 @@
+import {useMemo,useState} from "react";
+import { BookOpen,Boxes,Check,ChevronRight,Clock,FileText,FlaskConical,History,Lightbulb,ListChecks,MessagesSquare,Network,Plus,ScanText,Search,SlidersHorizontal,Sparkles,Tags,Columns2,X } from "lucide-react";
+import type { BaseProps,Scope } from "./assistantData";
+import {validateScope} from "./assistantData";
+import AssistantChat,{templates,type Starter} from "./AssistantChat";
+import {shortName,unique} from "./atlasView";
+import AtlasSpaceEditor from "./AtlasSpaceEditor";
+import AnalysisTasks from "./AnalysisTasks";
+import LabelReview,{pendingLabels} from "./LabelReview";
+import {openReaderTab} from "./ReaderWindow";
+
+type Props=BaseProps & {initial?:Scope;atlas:(report?:string)=>void;onImport:()=>void};
+const tools=[
+  ["文献对比",Columns2,"逐项比较方法和证据"],
+  ["专题综述",BookOpen,"梳理路线与分歧"],
+  ["研究机会",Lightbulb,"寻找可检验的假设"],
+  ["可行性分析",FlaskConical,"设计最小对照实验"],
+  ["智能分类",Tags,"按问题建议专题方向"],
+  ["自定义任务",SlidersHorizontal,"编辑自己的研究指令"],
+] as const;
+const filters=["所有文献","尚未解析","已有精读","待审核分类","最近导入","今日导入","收集箱","我的收藏"];
+export default function AssistantDesk(props:Props) {
+  const {ws,libraryId,initial,notify,change}=props;
+  const [query,find]=useState("");
+  const [scope,setScope]=useState(""),[extra,show]=useState(false);
+  const [cat,category]=useState(""),[tag,label]=useState(""),[status,state]=useState(filters[0]);
+  const [selection,pick]=useState<string[]|null>(initial?.ids??null);
+  const [starter,prepare]=useState<Starter>(),[chat,load]=useState("");
+  const [tab,see]=useState("tools"),[mobile,pane]=useState("");
+  const [task,launch]=useState<string[]>(),[review,check]=useState(false),[creating,create]=useState(false);
+  const [custom,edit]=useState(""),[batchText,setBatchText]=useState("");
+  const [busy,wait]=useState(false);
+  const list=useMemo(()=>{
+    const ids=ws.projects.find(p=>"project:"+p.id===scope)?.paperIds??ws.atlasSpaces?.find(a=>"atlas:"+a.id===scope)?.paperIds;
+    const words=query.toLowerCase().trim().split(/\s+/);
+    const recent=new Set([...ws.papers].sort((a,b)=>b.added-a.added).slice(0,30).map(p=>p.id));
+    return ws.papers.filter(p=>{
+      if((ids&&!ids.includes(p.id)) || (cat && p.category!==cat) || (tag && !p.tags.includes(tag)))return false;
+      const read=Object.values(p.readings??{}).some(r=>r.analysis.trim());
+      if(![true,!read,read,pendingLabels(p),recent.has(p.id),new Date(p.added).toDateString()===new Date().toDateString(),p.inbox,p.favorite][filters.indexOf(status)])return false;
+      const hay=[p.title,p.authors,p.year,p.category,...p.tags,p.atlas?.简称,p.atlas?.编号].join(" ").toLowerCase();
+      return words.every(w=>hay.includes(w));
+    });
+  },[ws,query,scope,cat,tag,status]);
+  const ids=useMemo(()=>selection===null?list.map(p=>p.id):validateScope(ws,selection),[selection,list,ws]);
+  const selected=useMemo(()=>new Set(ids),[ids]);
+  const visible=list.map(p=>p.id);
+  const all=!!visible.length&&visible.every(id=>selected.has(id));
+  const docs=ws.papers.filter(p=>selected.has(p.id)&&p.files.some(h=>p.readings?.[h]?.analysis.trim()));
+  const pending=ws.papers.filter(p=>selected.has(p.id)&&pendingLabels(p));
+  const select=(v:string[]|null)=>{pick(v);load("")};
+  function start(text:string){prepare({text,time:Date.now(),balanced:true});pane("")}
+  function batch(text=""){
+    const scope=ids.map(id=>ws.papers.find(p=>p.id===id)!).filter(Boolean);
+    const subset=scope.filter(p=>
+      (!/今日|今天/.test(text)||new Date(p.added).toDateString()===new Date().toDateString())
+      && (!/未解析|未精读/.test(text)||!Object.values(p.readings??{}).some(r=>r.analysis.trim())));
+    if (!subset.length)return notify("当前范围没有符合时间或解析条件的文献。");
+    const count=Number(text.match(/(?:最近|最新|前)\s*(\d+)\s*篇/)?.[1]);
+    const planned=count?subset.sort((a,b)=>b.added-a.added).slice(0,count):subset;
+    const targets=planned.map(p=>p.id);
+    if(JSON.stringify(targets)!==JSON.stringify(ids))select(targets);
+    setBatchText(text);launch(targets);
+  }
+  function reset(){
+    find("");category("");label("");setScope("");state(filters[0]);select(null);
+  }
+  function resume(id:string){
+    const c=ws.chats?.find(v=>v.id===id);
+    reset();if(c)pick(c.ids);load(id);prepare(undefined);pane("");
+  }
+  const editScope=(fn:(s:string)=>void,v:string)=>{fn(v);select(null)};
+  return <main className="ai-desk" aria-label="AI 助手" data-pane={mobile}>
+    <div className="ai-mobile">
+      <button onClick={()=>pane(mobile==="sources"?"":"sources")}><ListChecks/>来源 · {ids.length}</button>
+      <button aria-pressed={!mobile} onClick={()=>pane("")}><MessagesSquare/>对话</button>
+      <button onClick={()=>pane(mobile==="tools"?"":"tools")}><Boxes/>研究工具</button>
+    </div>
+    <section className="ai-sources">
+      <header><strong><BookOpen/>文献来源</strong><button onClick={props.onImport} className="ai-mini" title="批量导入 PDF" aria-label="批量导入 PDF"><Plus/></button></header>
+      <fieldset disabled={busy}>
+        <div className="ai-filter">
+          <label><Search size={16}/><input type="search" placeholder="论文、作者、标签" value={query} aria-label="搜索文献来源" onChange={e=>editScope(find,e.target.value)}/></label>
+          <button aria-label="更多范围" title="按方向、标签或项目选择" aria-pressed={extra} onClick={()=>show(!extra)}><SlidersHorizontal/></button>
+        </div>
+        <select aria-label="处理状态" value={status} onChange={e=>editScope(state,e.target.value)}>
+          {filters.map(k=><option key={k} value={k}>{k==="最近导入"?"最近导入 · 30 篇":k}</option>)}</select>
+        {extra && <>
+          <select aria-label="项目或专题" value={scope} onChange={e=>editScope(setScope,e.target.value)}><option value="">全部项目与专题</option>
+            {ws.projects.map(p=><option key={p.id} value={"project:"+p.id}>项目 · {p.name}</option>)}
+            {ws.atlasSpaces?.map(s=><option key={s.id} value={"atlas:"+s.id}>Atlas · {s.name}</option>)}</select>
+          <select aria-label="按研究方向选择" value={cat} onChange={e=>editScope(category,e.target.value)}><option value="">全部研究方向</option>
+            {unique(ws.papers.map(p=>p.category??"")).map(v=><option key={v}>{v}</option>)}</select>
+          <select aria-label="按标签选择" value={tag} onChange={e=>editScope(label,e.target.value)}><option value="">全部标签</option>
+            {unique(ws.papers.flatMap(p=>p.tags)).sort().map(v=><option key={v}>{v}</option>)}</select>
+        </>}
+        <div className="ai-pick-head"><label><input type="checkbox" aria-label="选中全部筛选文献" checked={all} disabled={!list.length}
+          onChange={()=>select(all?ids.filter(id=>!visible.includes(id)):unique([...ids,...visible]))}/>当前结果 · {list.length}</label>
+          <button onClick={reset}>重置</button></div>
+        <div className="ai-papers">
+          {list.map(p=><label key={p.id} title={p.title}>
+            <input type="checkbox" aria-label={"选择来源 "+shortName(p)} checked={selected.has(p.id)}
+              onChange={()=>select(selected.has(p.id)?ids.filter(id=>id!==p.id):[...ids,p.id])}/>
+            <span><b>{shortName(p)}</b><small>{[p.year,p.category||(!p.inbox&&p.authors.split(",")[0]),p.inbox?"待整理":"",docs.some(d=>d.id===p.id)?"已精读":""].filter(Boolean).join(" · ")||"待解析"}</small></span>
+          </label>)}
+          {!list.length&&<p>{ws.papers.length?"当前筛选没有结果。":"选择 PDF 或整个文件夹开始。"}</p>}
+        </div>
+      </fieldset>
+      <footer><span><Check size={16}/>已选择 {ids.length} 篇</span><button disabled={busy||!ids.length} onClick={()=>select([])}>清空</button></footer>
+    </section>
+    <AssistantChat {...props} question={initial?.question} context={initial?.context} ids={ids} chatId={chat} starter={starter} selectChat={load} busy={wait} batch={batch} pick={select}/>
+    <section className="ai-tools">
+      <header><strong><Sparkles/>研究工具</strong><button className="ai-mini" title="前往 Atlas" aria-label="前往 Atlas" onClick={()=>props.atlas()}><Network/></button></header>
+      <nav aria-label="研究工具切换">{[["tools","工具"],["docs","文档"],["history","对话"]].map(([id,title])=>
+        <button key={id} aria-pressed={tab===id} onClick={()=>see(id)}>{title}</button>)}</nav>
+      <section className="ai-tools-body">
+        {tab==="tools"&&<>
+          <button className="ai-tool-main" disabled={!ids.length||busy} onClick={()=>batch()}>
+            <ScanText/><span>论文深度解析<small>逐篇精读 · 生成 Markdown</small></span><ChevronRight/></button>
+          <div className="ai-tools-meta"><span>{docs.length} / {ids.length} 已精读</span><button onClick={()=>launch([])}><History/>任务记录</button></div>
+          <progress max={Math.max(ids.length,1)} value={docs.length}/>
+          {pending.length>0&&<button onClick={()=>check(true)} className="ai-review"><Tags/>审核分类建议 · {pending.length}</button>}
+          <small>围绕选中论文</small>
+          {tools.map(([name,Icon,hint])=><button className="ai-tool" key={name} disabled={!ids.length||busy}
+            onClick={()=>name==="自定义任务"?see("custom"):start(templates[name])}>
+            <i><Icon/></i><span>{name}<small>{hint}</small></span><ChevronRight/></button>)}
+          <button className="ai-tool" disabled={!ids.length} onClick={()=>create(true)}><i><Network/></i><span>建立专题 Atlas<small>用选中论文组织专题</small></span><ChevronRight/></button>
+        </>}
+        {tab==="custom"&&<>
+          <strong>自定义任务</strong><p>描述要完成的分析。可以在问答中综合处理，也可以把要求附在每篇 PDF 的精读提示词后。</p>
+          <textarea rows={9} aria-label="自定义研究指令" value={custom} onChange={e=>edit(e.target.value)} placeholder="例如，逐篇核对实验中用户负担的度量方法与分母。"/>
+          <button className="primary" disabled={!custom.trim()||busy||!ids.length} onClick={()=>{start(custom);see("tools")}}>综合分析</button>
+          <button disabled={!custom.trim()||busy||!ids.length} onClick={()=>batch(custom)}>逐篇精读</button>
+          <button onClick={()=>see("tools")}><X/>返回工具</button>
+        </>}
+        {tab==="history"&&<>
+          <button onClick={()=>resume("")} disabled={busy}><Plus/>新对话</button>
+          {ws.chats?.map(c=><button className="ai-tool" key={c.id} aria-pressed={chat===c.id} disabled={busy} onClick={()=>resume(c.id)}>
+            <Clock/><span>{c.turns[0]?.question}<small>{c.ids.length} 篇 · {c.turns.length} 轮 · {new Date(c.turns[0]?.time).toLocaleDateString()}</small></span></button>)}
+          {!ws.chats?.length&&<p>完成问答后，可在这里继续追问。</p>}
+        </>}
+        {tab==="docs"&&<>
+          <small>专题文档 · {ws.reports?.length??0}</small>
+          {ws.reports?.map(r=><button className="ai-tool" key={r.id} onClick={()=>props.atlas(r.id)}><FileText/><span>{r.title}</span></button>)}
+          <small>所选论文的精读 · {docs.length}</small>
+          {docs.map(p=><button className="ai-tool" key={p.id} onClick={()=>{
+            const hash=p.files.find(h=>p.readings?.[h]?.analysis)!;
+            openReaderTab(libraryId,p.id,undefined,{hash,section:"analysis",chapter:-1,revision:p.readings![hash].revision,heading:"",snippet:""});
+          }}>
+            <BookOpen/><span>{shortName(p)}</span></button>)}
+          {!docs.length&&<p>选择文献，使用「论文深度解析」生成文档。</p>}
+        </>}
+      </section>
+    </section>
+    {task && <AnalysisTasks {...{ws,change,libraryId,notify}} ids={task} initialPrompt={task.length?batchText:undefined} onClose={()=>launch(undefined)}/>}
+    {review&&<LabelReview {...{ws,change,notify,ids}} close={()=>check(false)}/>}
+    {creating&&<AtlasSpaceEditor {...{ws,change,notify,ids,libraryId}} close={()=>create(false)}/>}
+  </main>;
+}
