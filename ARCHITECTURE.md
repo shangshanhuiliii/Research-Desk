@@ -1,6 +1,6 @@
 # 研读台架构导读
 
-参见[研读工作区](docs/architecture/论文研读工作区.md)和[磁盘稿件](docs/architecture/数据存储与版本管理.md)。
+参见[研读工作区](docs/architecture/论文研读工作区.md)、[磁盘稿件](docs/architecture/数据存储与版本管理.md)、[整篇精读](docs/architecture/AI解析流程.md)和[跨论文研究与迁移](docs/architecture/跨论文研究与迁移.md)。
 
 研读台是面向个人科研者的中文桌面 Web 应用。一篇 PDF 从收集箱进入文献库后，用户可以在阅读器里把某段原文存为批注，再从项目矩阵引用这条批注。点击矩阵中的出处，会打开当时引用的 PDF 版本和原段。
 
