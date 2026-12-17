@@ -303,6 +303,9 @@
   color: var(--muted);
   font-size: 13px;
 }
+.paper-operations{display:flex;flex-wrap:wrap;align-items:center;gap:8px;justify-content:flex-end}
+.paper-operations button{font-size:13px}
+.paper-card .card-analysis{padding:3px 6px;font-size:12px;white-space:nowrap;background:var(--accent-soft);color:var(--accent);border-radius:5px}
 .paper-card footer .card-read {
   color: var(--accent);
 }

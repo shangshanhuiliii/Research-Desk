@@ -13,6 +13,7 @@ interface Props {
   onFavorite: () => void;
   onRead: () => void;
   onStudy: () => void;
+  onAnalyze: () => void;
   onFolder: () => void;
   openingFolder: boolean;
   onEdit: () => void;
@@ -30,6 +31,7 @@ export default function PaperCard({
   onFavorite,
   onRead,
   onStudy,
+  onAnalyze,
   onFolder,
   openingFolder,
   onEdit,
@@ -81,6 +83,9 @@ export default function PaperCard({
         </span>
         {paper.inbox && <span className="card-bibliography">待整理</span>}
         {metadata && <span className="card-bibliography">{metadata}</span>}
+        <button className="card-analysis" onClick={onAnalyze} title="选择模型并预览本篇论文">
+          {Object.values(paper.readings??{}).some(d=>d.analysis.trim())?"已有解析":"深度解析"}
+        </button>
         <div className="card-tools">
           <button className="card-icon" onClick={onFolder} disabled={openingFolder} title="打开所在文件夹" aria-label="打开所在文件夹">
             <FolderOpen />

@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import type { Workspace, Change, Jump, Paper, Status } from "./model";
 import { locate, type Hit } from "./search";
+import AnalysisTasks from "./AnalysisTasks";
 import {openReaderTab} from "./ReaderWindow";
 import {originalAbstract} from "./summaryPreview";
 import PaperCard from "./PaperCard";
@@ -111,6 +112,7 @@ export default function Library({
   onlyRecent: boolean;
   notify: (s: string) => void;
 }) {
+  const [taskIds,setTaskIds]=useState<string[]>();
   const study = (id:string) => {
     if(!openReaderTab(libraryId,id,undefined,true))notify("请允许研读台打开新标签页。");
   };
@@ -295,6 +297,7 @@ export default function Library({
   }
   return (
     <main className="page library-page">
+      {taskIds && <AnalysisTasks libraryId={libraryId} ws={ws} ids={taskIds} change={change} notify={notify} onClose={()=>setTaskIds(undefined)}/>}
       <header className="page-title">
         <div>
           <h1>
@@ -305,10 +308,14 @@ export default function Library({
             {!ideaMode && includeInbox && inboxCount > 0 ? " · 含收集箱" : ""}
           </p>
         </div>
+        <div className="paper-operations">
+        <button onClick={()=>setTaskIds([])}>解析记录</button>
+        <button disabled={!rows.length} onClick={()=>setTaskIds(rows.filter(({p})=>!multi.length||multi.includes(p.id)).map(({p})=>p.id))}>
+          {multi.length?"解析所选":"解析筛选结果"}</button>
         <button className="primary" onClick={onImport}>
           <Plus />
           导入 PDF
-        </button>
+        </button></div>
       </header>
       <div className="lib-view-switch rag-mode" role="group" aria-label="检索方式">
         <button aria-pressed={!ideaMode} onClick={() => setIdeaMode(false)}>关键词</button>
@@ -523,6 +530,7 @@ export default function Library({
                     paper.favorite = !paper.favorite;
                   }).catch(() => {});
                 }}
+                onAnalyze={()=>setTaskIds([p.id])}
                 onStudy={() => study(p.id)}
                 onRead={() => openPaper(p.id)}
                 onEdit={() => setEditingId(p.id)}
@@ -605,6 +613,7 @@ export default function Library({
             <h2>{item.title}</h2>
             <p>{[item.authors, item.year].filter(Boolean).join(" · ")}</p>
             <div className="inline-tools">
+              <button onClick={()=>setTaskIds([item.id])}>深度解析</button>
               <button onClick={() => study(item.id)}>论文研读</button>
               <button className="primary" onClick={() => openPaper(item.id)}>
                 <BookOpen />
