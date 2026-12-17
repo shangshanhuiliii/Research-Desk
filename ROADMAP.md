@@ -1,6 +1,6 @@
 # 研读台功能现状与路线
 
-当前以 [分阶段开发指南](docs/development/分阶段开发指南.md) 和 [开发进度](docs/development/开发进度.md) 为准。M0 至 M3 的交付内容及验证边界见[首轮报告](docs/development/首轮交付报告.md)。v1.0.0 包括 Markdown 工作区、PDF 精读队列、分类审核、Atlas 导入、选题卡与矩阵。[v1.1.0](docs/releases/v1.1.0.md) 增加 AI 助手、批量模板和常驻 Atlas，支持全库及多个专题、主题图谱、原文问答和专题文档。[v1.1.1](docs/releases/v1.1.1.md) 补充跨页核对、单条选题建卡与多细分方向。问题生命周期与项目级 Agent 待单独确认。
+当前以 [分阶段开发指南](docs/development/分阶段开发指南.md) 和 [开发进度](docs/development/开发进度.md) 为准。M0 至 M3 的交付内容及验证边界见[首轮报告](docs/development/首轮交付报告.md)。v1.0.0 包括 Markdown 工作区、PDF 精读队列、分类审核、Atlas 导入、选题卡与矩阵。[v1.1.0](docs/releases/v1.1.0.md) 增加 AI 助手、批量模板和常驻 Atlas，支持全库及多个专题、主题图谱、原文问答和专题文档。[v1.1.1](docs/releases/v1.1.1.md) 补充跨页核对、单条选题建卡与多细分方向。[v1.1.2](docs/releases/v1.1.2.md) 调整 AI 文献选择和精读发送范围。问题生命周期与项目级 Agent 待单独确认。
 
 ## 原型存档
 

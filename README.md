@@ -1,10 +1,10 @@
 # Research Desk · 研读台
 
-**v1.1.1**　批量导入论文，围绕选定文献提问、逐篇精读，在 Atlas 中积累专题和可验证的研究问题。
+**v1.1.2**　批量导入论文，围绕选定文献提问、逐篇精读，在 Atlas 中积累专题和可验证的研究问题。
 
-[使用手册](docs/usage/使用手册.md) · [本版说明](docs/releases/v1.1.1.md) · [验收记录](docs/testing/v1.1.1.md) · [版本记录](CHANGELOG.md) · [分阶段开发指南](docs/development/分阶段开发指南.md)
+[使用手册](docs/usage/使用手册.md) · [本版说明](docs/releases/v1.1.2.md) · [验收记录](docs/testing/v1.1.2.md) · [版本记录](CHANGELOG.md) · [分阶段开发指南](docs/development/分阶段开发指南.md)
 
-在项目根目录执行 `npm ci`、`npm run build`、`npm start`。Windows 已构建项目也可以双击启动脚本。从左栏「AI 助手」选择文献，检索并预览问答材料，或用「论文深度解析」逐篇生成 Markdown。左栏「Atlas」直接使用当前文献库，可建立多个专题。仅迁移原 GUI Atlas 时才需要选择原目录。问答和精读都需要预览确认。
+在项目根目录执行 `npm ci`、`npm run build`、`npm start`。Windows 已构建项目也可以双击启动脚本。从左栏打开「AI 助手」，初始勾选 0 篇。逐篇勾选或全选筛选结果后，检索并预览问答材料，或用「论文深度解析」逐篇生成 Markdown。左栏「Atlas」直接使用当前文献库，可建立多个专题。仅迁移原 GUI Atlas 时才需要选择原目录。问答和精读都需要预览确认。
 
 研读台是桌面浏览器中的个人科研工作台。论文 PDF 按篇整理到本机的文献库目录，浏览器保存离线阅读副本、正文索引、段落批注和项目矩阵。首次使用从空库开始。
 
