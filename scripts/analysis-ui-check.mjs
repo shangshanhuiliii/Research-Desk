@@ -23,8 +23,17 @@ const harness = `
     ws.papers.push({id:String(i),title:"Example "+i, abstract:"Author abstract "+i, files:[hash]});
     ws.files[hash]={name:"sample-"+i+".pdf",hash,pages:1};
   }
+  const versionTest = !!location.search;
+  if(versionTest){
+    const paper=ws.papers[1], selected=paper.files[0];
+    paper.files.unshift(ws.papers[0].files[0]);
+    paper.readings={[selected]:{analysis:"already read",revision:"existing-version"}};
+    window.open=(url)=>{window.opened=url;return {};};
+  }
   createRoot(document.querySelector("main")).render(
-    <AnalysisTasks libraryId={libraryId} ws={ws} ids={["0","1","2"]} change={f=>f(ws)}
+    <AnalysisTasks libraryId={libraryId} ws={ws} initialPrompt={versionTest?"比较所有对照实验":undefined}
+      initialHash={versionTest?ws.papers[1].files[1]:undefined}
+      ids={versionTest?["1"]:["0","1","2"]} change={f=>f(ws)}
       notify={()=>{}} onClose={()=>{}}/>);
 `;
 const root = await mkdtemp(join(tmpdir(), "ydt-analysis-ui-"));
@@ -38,7 +47,7 @@ const server = await createServer({
     configureServer(server){
       server.middlewares.use(handleAnalysis);
       server.middlewares.use(handleReadings);
-      server.middlewares.use((req,res,next)=>req.url==="/fixture" ?
+      server.middlewares.use((req,res,next)=>req.url.split("?")[0]==="/fixture" ?
         res.writeHead(200,{"Content-Type":"text/html"}).end('<main></main><script type="module" src="/fixture.jsx"></script>') : next());
     },
     resolveId(id){ if(id==="/fixture.jsx")return id; },
@@ -46,10 +55,12 @@ const server = await createServer({
   }],
 });
 let browser, release, calls=0;
+const sent=[];
 const original = globalThis.fetch;
 globalThis.fetch = async (url, init) => {
   assert.equal(url,"http://127.0.0.1:3425/v1/responses");
-  const { model } = JSON.parse(init.body);
+  const { model,input } = JSON.parse(init.body);
+  sent.push(input[0].content[1].text);
   if(++calls===1) await new Promise(resolve => { release=resolve; });
   return Response.json({model,status:"completed",output_text:
     "## 摘要中译\n测试摘要\n## 论文概览\n测试概览\n## 论文解析\n### 研究背景\n测试正文\n### 分类建议\n主类：测试",
@@ -77,6 +88,9 @@ try {
   assert.equal(docs.overview,"测试概览");
   assert.ok(docs.abstract.includes("Author abstract 0") && docs.abstract.includes("测试摘要"));
   assert.ok(docs.analysis.includes("测试正文") && docs.analysis.includes("主类：测试"));
+  await button("打开研读文档").first().waitFor();
+  assert.match(sent[0],/## 论文解析/);
+  assert.match(sent[0],/### 图表解读/);
   await page.reload();
   await page.getByLabel("并发").fill("2");
   assert.equal(calls,1);
@@ -88,7 +102,47 @@ try {
   await button("调用记录").click();
   await page.getByText(/当前库共 3 次/).waitFor();
   assert.ok(await page.locator(".at-scroll").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
-  console.log("OK: isolated UI, manual start, pause, persisted selection, skip existing, parallel resume, save and usage");
+  await page.goto(origin+"fixture?version");
+  assert.equal(await page.getByLabel("附件版本 Example 1").inputValue(),
+    await page.evaluate(()=>window.ws.papers[1].files[1]));
+  assert.equal(await page.getByLabel("每篇附加任务").inputValue(),"比较所有对照实验");
+  assert.ok(await page.getByLabel("跳过已有解析").isChecked());
+  await button("预览发送内容").click();
+  await page.getByText(/全部所选版本均有解析稿/).waitFor();
+  await button("打开研读文档").click();
+  const params=new URLSearchParams(new URL(await page.evaluate(()=>window.opened)).hash.slice(1));
+  assert.equal(params.get("study"),"1");
+  assert.equal(params.get("section"),"analysis");
+  assert.match(params.get("revision"),/^[a-f0-9]{64}$/); // Disk supersedes the stale browser index.
+  assert.equal(params.get("edition"),await page.getByLabel("附件版本 Example 1").inputValue());
+  await page.getByLabel("跳过已有解析").uncheck();
+  await page.getByLabel("每篇附加任务").fill("");
+  await button("预览发送内容").click();
+  await button("允许此篇重新计费").waitFor();
+  assert.ok(await button("确认发送 0 份").isDisabled());
+  assert.equal(calls,3);
+  await button("返回调整").click();
+  await page.getByLabel("每篇附加任务").fill("比较所有对照实验");
+  await page.locator(".at-options summary").click();
+  await button("复现研读").click();
+  assert.match(await page.getByLabel("精读提示词").inputValue(),/最小复现/);
+  await button("快速精读").click();
+  assert.match(await page.getByLabel("精读提示词").inputValue(),/简洁/);
+  await button("自定义模板").click();
+  await page.getByLabel("精读提示词").fill("给出可执行路线");
+  for(const name of ["摘要中译","图表解读","潜在研究机会","分类建议"])
+    await page.getByRole("checkbox",{name}).uncheck();
+  assert.ok(await page.locator(".at-scroll").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await button("预览发送内容").click();
+  const body=await page.locator(".at-inspect pre").textContent();
+  assert.match(body,/## 论文概览[\s\S]*## 论文解析[\s\S]*给出可执行路线[\s\S]*比较所有对照实验/);
+  assert.doesNotMatch(body,/摘要中译|图表解读|潜在研究机会|分类建议/);
+  assert.equal(calls,3);
+  await button("确认发送 1 份").click();
+  await page.getByText(/本轮结束。已保存 1 篇/).waitFor();
+  assert.equal(calls,4);
+  assert.equal(sent[3],body);
+  console.log("OK: isolated UI, manual start, pause, parallel resume, templates, extra task, edition, skip, repeat guard, prompt parity, reader link");
 } finally {
   release?.();
   globalThis.fetch=original;

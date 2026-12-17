@@ -1,43 +1,92 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, CirclePause, FileText, History, ScanText, Send, X } from "lucide-react";
+import { BookOpen, Check, CirclePause, FileText, History, ScanText, Send, X } from "lucide-react";
 import type { Change, Workspace } from "./model";
 import { analysisApi, dispatchAnalysis, saveAnalysis, type Preview, type Receipt } from "./analysisClient";
+import { readReading } from "./readingFiles";
+import { openReaderTab } from "./ReaderWindow";
 import "./analysis-tasks.css";
 
 type Props = {
-  libraryId: string; ws: Workspace; change: Change; ids: string[];
+  libraryId: string; ws: Workspace; change: Change; ids: string[]; initialPrompt?: string; initialHash?: string;
   onClose: () => void; notify: (message: string) => void;
 };
+const presets = ["深度教学", "快速精读", "复现研读", "自定义模板"] as const;
+const outputs = ["摘要中译", "图表解读", "潜在研究机会", "分类建议"] as const;
+type Preset = typeof presets[number];
+type Output = typeof outputs[number];
 type Settings = {
-  baseUrl: string; model: string; custom: string; limit: number; concurrency: number;
+  baseUrl: string; model: string; preset: Preset; edits: Partial<Record<Preset,string>>; outputs: Output[]; extra: string; limit: number; concurrency: number;
   selection: Record<string, string>;
 };
+type Review = Preview & { selection: string; revisions: Map<string,string> };
 type Progress = { status: string; reason?: string };
 const simple: Settings = {
   baseUrl: "http://127.0.0.1:3425", model: "zhouliu/auto/horizon-og-sol",
-  custom: "", limit: 1, concurrency: 1, selection: {},
+  preset: "深度教学", edits: {}, outputs: [...outputs], extra: "", limit: 1, concurrency: 1, selection: {},
 };
 function settings(key: string): Settings {
-  try { return { ...simple, ...JSON.parse(localStorage.getItem(key) || "{}") }; }
+  try {
+    const { custom, ...saved } = JSON.parse(localStorage.getItem(key) || "{}");
+    if (custom) {
+      saved.preset = "自定义模板";
+      saved.edits = { "自定义模板": custom };
+    }
+    return { ...simple, ...saved };
+  }
   catch { return simple; }
+}
+// The editable Markdown file doubles as a complete standalone prompt.
+function promptParts(text:string) {
+  const parts:Record<string,string[]> = { intro:[] };
+  let key = "intro";
+  for (const line of text.split(/\r?\n/)) {
+    const title = /^#{2,3}\s+(摘要中译|论文概览|论文解析|图表解读|潜在研究机会|分类建议)\s*$/.exec(line);
+    if (title) { key=title[1]; parts[key]=[]; }
+    else parts[key].push(line);
+  }
+  return Object.fromEntries(Object.entries(parts).map(([key,lines])=>[key,lines.join("\n").trim()]));
+}
+function compose(template:string, config:Settings, task:string) {
+  const parts = promptParts(template);
+  const bodies:Record<Preset,string> = {
+    "深度教学": parts["论文解析"] || "沿着具体案例解释背景、技术方法、实验结果、局限与证据。",
+    "快速精读": "为决定是否深入阅读，简洁回答研究问题、方法的关键变化、最有说服力的实验结果和适用边界。指出优先读哪一页，以及仍需核实的疑点。",
+    "复现研读": "按复现过程拆解数据与划分、依赖、模型、算法、超参数、训练或推理步骤、资源预算和评测协议。选一项关键结论设计最小复现实验，给出强基线、指标与判定标准。列出作者未披露的信息和你的替代方案，二者明确区分。",
+    "自定义模板": "围绕我的研究任务组织研读内容。区分论文报告、你的解读和尚需核实的部分，提供具体的原文依据。",
+  };
+  const body = config.edits[config.preset] ?? bodies[config.preset];
+  const optional = (name:Output) => config.outputs.includes(name) && parts[name]
+    ? (name==="摘要中译"?"## ":"### ")+name+"\n\n"+parts[name] : "";
+  const prompt = [
+    parts.intro, optional("摘要中译"),
+    "## 论文概览", parts["论文概览"] || "概括研究问题、方法和关键结果。",
+    "## 论文解析", body.trim(),
+    task.trim() && "### 专项分析\n\n在本节结合所附论文回答下列任务，保留上述概览和解析。缺少依据时明确说明。\n\n"+task.trim(),
+    optional("图表解读"), optional("潜在研究机会"), optional("分类建议"),
+  ].filter(Boolean).join("\n\n");
+  return { body, prompt };
 }
 function message(error: unknown) {
   return error instanceof Error ? error.message : "请检查本机服务和磁盘空间。";
 }
 const names = { completed: "已返回", review: "待核查", failed: "失败" };
 
-export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, notify }: Props) {
+export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, notify, initialPrompt, initialHash }: Props) {
   const storageKey = "ydt-analysis:" + libraryId;
   const dialog = useRef<HTMLDialogElement>(null);
   const pause = useRef(false);
   const busy = useRef(false);
   const [config, setConfig] = useState(() => settings(storageKey));
   const [sources, setSources] = useState(() => ids.length ? ids : Object.keys(config.selection));
-  const [hashes, setHashes] = useState(config.selection);
+  const [hashes, setHashes] = useState<Record<string,string>>(() =>
+    ids.length===1 && initialHash ? { ...config.selection, [ids[0]]:initialHash } : config.selection);
+  const [extra, setExtra] = useState(initialPrompt ?? (ids.length ? "" : config.extra));
+  const [skip, setSkip] = useState(true);
+  const [existing, setExisting] = useState<Record<string,{revision?:string}>>({});
   const [progress, setProgress] = useState<Record<string, Progress>>({});
   const [template, setTemplate] = useState("");
   const [models, setModels] = useState<string[]>([]);
-  const [preview, setPreview] = useState<Preview>();
+  const [preview, setPreview] = useState<Review>();
   const [repeats, setRepeats] = useState<Record<string, string>>({});
   const [history, setHistory] = useState<Receipt[]>([]);
   const [reading, setReading] = useState<Receipt>();
@@ -46,15 +95,24 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
   const [notice, setNotice] = useState("");
   const [pausing, setPausing] = useState(false);
   const { model, baseUrl, concurrency, limit } = config;
-  const prompt = config.custom || template;
+  const { body, prompt } = compose(template,config,extra);
   const papers = useMemo(() => ws.papers.filter(p => sources.includes(p.id) && p.files.length), [sources, ws.papers]);
   const files = papers.map(p => {
     const hash = [hashes[p.id], ws.reading[p.id]?.hash].find(h => p.files.includes(h)) || p.files[0];
     return { paperId: p.id, hash, pages: ws.files[hash].pages, repeat: repeats[hash] };
   });
   const ready = preview?.files.filter(f => !f.blocked).slice(0, preview.limit) || [];
-  const stale = preview && (preview.files.length !== files.length ||
-    preview.files.some((p, i) => p.hash !== files[i].hash));
+  const selectionKey = JSON.stringify(files.map(f=>[f.paperId,f.hash]));
+  const stale = preview && preview.selection !== selectionKey;
+  const parsed = files.filter(({hash},i)=>existing[hash] || !!papers[i].readings?.[hash]?.analysis?.trim());
+  const active = files.length - (skip ? parsed.length : 0);
+  const blocked = preview?.files.filter(f=>f.blocked).length || 0;
+  const queued = (preview?.files.length || 0) - ready.length - blocked;
+  function open(id:string, hash:string) {
+    const revision = existing[hash]?.revision || ws.papers.find(p=>p.id===id)?.readings?.[hash]?.revision || "";
+    const target = { hash, section:"analysis" as const, chapter:-1, revision, heading:"", snippet:"" };
+    if (!openReaderTab(libraryId,id,undefined,target)) notify("请允许浏览器打开新的研读标签页。");
+  }
   const total = (key: "input_tokens" | "output_tokens") =>
     history.reduce((sum, r) => sum + (r.usage?.[key] ?? 0), 0).toLocaleString();
   const stored = Object.keys(config.selection).filter(id => ws.papers.some(p => p.id === id));
@@ -73,7 +131,8 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
     return () => { pause.current = true; modal.close(); };
   }, [libraryId]);
 
-  function reset(changes: Partial<Settings> = {}) {
+  function reset(changes: Partial<Settings> = {}, keepRepeats=false) {
+    if (!keepRepeats) setRepeats({});
     setConfig(current => ({ ...current, ...changes }));
     setPreview(undefined);
     setProgress({});
@@ -96,16 +155,32 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
   }
   async function inspect() {
     const selection = Object.fromEntries(files.map(f => [f.paperId, f.hash]));
-    const next = { ...config, selection };
+    const next = { ...config, selection, extra };
+    const revisions = new Map<string,string>();
+    const found:typeof existing = {};
+    // A paper can have an external analysis even before its browser index is updated.
+    await dispatchAnalysis(files,6,()=>false,async ({hash,paperId})=>{
+      const doc = await readReading(libraryId,paperId,hash);
+      if (doc.offline) throw new Error("无法核对本机解析稿，请恢复研读服务后再预览。");
+      revisions.set(hash,doc.revision);
+      if (doc.analysis.trim() || papers.find(p=>p.id===paperId)?.readings?.[hash]?.analysis?.trim())
+        found[hash] = { revision:doc.revision };
+    });
+    setExisting(found);
+    const pending = files.filter(f=>!skip || !found[f.hash]);
+    if (!pending.length) {
+      setNotice("全部所选版本均有解析稿，已跳过。需要重新解析时请取消勾选「跳过已有解析」。");
+      return;
+    }
     const plan = await analysisApi<Preview>("preview", {
       libraryId, baseUrl, model, prompt,
-      files: files.map(({ hash, pages, repeat }) => ({ hash, pages, repeat })),
-      limit: Math.min(limit, files.length),
+      files: pending.map(({ hash, pages, repeat }) => ({ hash, pages, repeat })),
+      limit: Math.min(limit, pending.length),
     });
     localStorage.setItem(storageKey, JSON.stringify(next));
     setConfig(next);
     setHashes(selection);
-    setPreview(plan);
+    setPreview({ ...plan, selection:selectionKey, revisions });
     setProgress({});
     if (!plan.files.some(f => !f.blocked)) setNotice("选中的版本已有调用记录。默认跳过，重新发送需逐篇选择后再预览。");
   }
@@ -121,8 +196,16 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
       update(file.hash, { status: "处理中" });
       try {
         const paperId = files.find(f => f.hash === file.hash)!.paperId;
+        const current = await readReading(libraryId,paperId,file.hash);
+        if (current.offline || current.revision !== preview.revisions.get(file.hash)) {
+          update(file.hash, {status:"已跳过", reason:"预览后文件已变化或无法核对，未发送，请重新预览。"});
+          return;
+        }
         const state = await saveAnalysis(libraryId, ws, change, file.hash, paperId, preview);
-        if (state.status === "已完成") completed++;
+        if (state.status === "已完成") {
+          completed++;
+          setExisting(current=>({...current,[file.hash]:{}}));
+        }
         update(file.hash, state);
       } catch (error) {
         update(file.hash, { status: "待核查", reason: message(error) + " 请先查看调用记录，未自动重发。" });
@@ -144,7 +227,11 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
     const paper = ws.papers.find(p => p.files.includes(row.hash));
     if (!paper) throw new Error("文献库中找不到该附件版本。");
     const state = await saveAnalysis(libraryId, ws, change, row.hash, paper.id, { receipt: row.id });
-    if (state.status === "已完成") notify("已从本机记录恢复解析稿，旧稿保留在历史目录。");
+    if (state.status === "已完成") {
+      setExisting(current=>({...current,[row.hash]:{}}));
+      setPreview(undefined);
+      notify("已从本机记录恢复解析稿，旧稿保留在历史目录。");
+    }
     else setNotice(state.reason || "请核对原始回答。");
   }
 
@@ -176,6 +263,8 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
                 <small>附件 {row.hash.slice(0, 10)} · 模板 {row.version.slice(0, 10)} · 输入 {row.usage?.input_tokens ?? "—"} / 输出 {row.usage?.output_tokens ?? "—"} Token</small>
                 {row.error && <p>{row.error}</p>}
               </div>
+              {paper && (existing[row.hash] || paper.readings?.[row.hash]?.analysis) &&
+                <button onClick={()=>open(paper.id,row.hash)}><BookOpen/>打开研读文档</button>}
               <span>{names[row.status]}</span>
               {row.hasText && <button disabled={!!activity} onClick={() => {
                 if (reading?.id === row.id) return setReading(undefined);
@@ -198,43 +287,70 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
               <datalist id="at-models">{models.map(m => <option key={m} value={m}/>)}</datalist>
               <button onClick={() => void perform("检查连接", connect)}>检查连接</button>
             </div>
-            <details>
-              <summary>精读提示词 · {config.custom ? "自定义" : "文件模板"}</summary>
-              <textarea aria-label="精读提示词" rows={9} value={prompt} onChange={e => reset({ custom: e.target.value })} />
-              <button onClick={() => reset({ custom: "" })}>还原文件模板</button>
-            </details>
+            <section className="at-options">
+              <div className="at-presets" aria-label="研读模板">
+                {presets.map(preset=><button key={preset} aria-pressed={config.preset===preset}
+                  onClick={()=>reset({preset})}>{preset}</button>)}
+              </div>
+              <div className="at-choice" aria-label="生成内容">
+                <strong>论文概览 · 论文解析</strong>
+                {outputs.map(name=><label key={name}>
+                  <input type="checkbox" checked={config.outputs.includes(name)}
+                    onChange={e=>reset({outputs:e.target.checked?[...config.outputs,name]:config.outputs.filter(v=>v!==name)})}/>
+                  {name}
+                </label>)}
+              </div>
+              <label>每篇附加任务
+                <textarea rows={2} value={extra} placeholder="可选，例如逐篇核对最强基线与失败案例，并注明原文页码"
+                  onChange={e=>{setExtra(e.target.value); reset();}}/>
+              </label>
+              <details open={config.preset==="自定义模板"}>
+                <summary>编辑精读提示词 · {config.preset}{config.edits[config.preset]===undefined ? "" : " · 已修改"}</summary>
+                <small>在这里修改解析正文的写作要求。概览、出处、附加任务与勾选内容会合并到最终提示词。</small>
+                <textarea aria-label="精读提示词" rows={6} value={body} onChange={e=>reset({edits:{...config.edits,[config.preset]:e.target.value}})}/>
+                <button onClick={()=>reset({edits:{...config.edits,[config.preset]:undefined}})}>还原当前模板</button>
+              </details>
+            </section>
             <div className="at-budget">
               <label>本轮请求上限 <input type="number" min="1" value={limit || ""} onChange={e => reset({ limit: Number(e.target.value) })}/></label>
               <label>并发 <input type="number" min="1" max="4" value={concurrency || ""} onChange={e => reset({ concurrency: Number(e.target.value) })}/></label>
+              <label><input type="checkbox" checked={skip} onChange={e=>{setSkip(e.target.checked);reset();}}/>跳过已有解析</label>
             </div>
-            <p>当前列表共 {files.length} 篇。每篇发送一份完整 PDF 和提示词，网关可能转发给上游并计费。刷新或暂停后需要手动继续。</p>
-            {hasPrevious && <button onClick={() => { setSources(stored); setHashes(config.selection); reset(); }}>继续上次的列表（{stored.length} 篇）</button>}
+            <small>已选 {files.length} 篇 · 已有解析 {parsed.length} 篇 · 预计最多发送 {Math.max(0,Math.min(active,Math.floor(limit)))} 份完整 PDF。预览将核对磁盘和调用记录。</small>
+            <small>{!skip && "重新解析会归档旧稿。"}同一 PDF、模型和提示词已有调用记录时仍需逐篇确认重发。网关可能转发并计费。</small>
+            {prompt.length>50000 && <p role="alert">合并后的提示词超过 50,000 字符，请缩短。</p>}
+            {hasPrevious && <button onClick={() => { setSources(stored); setHashes(config.selection); setExtra(config.extra); reset(); }}>继续上次的列表（{stored.length} 篇）</button>}
           </>}
           {preview && <div className="at-inspect">
             <strong>{preview.model}</strong>
             <small>{preview.endpoint} · 模板 {preview.version.slice(0, 10)}</small>
+            <div className="at-totals">请求上限 {limit} · 并发 {Math.min(concurrency,ready.length)} · 跳过已有稿 {files.length-preview.files.length} · 记录拦截 {blocked} · 下轮待处理 {queued}</div>
             <p>本次仅发送下方标为「将发送」的 {ready.length} 份 PDF 及下列提示词。每份单独请求，文件名统一为 paper.pdf。不附带个人笔记或旧稿。网关可能转发并计费。</p>
-            <details><summary>完整提示词</summary><pre>{preview.prompt}</pre></details>
+            <details><summary>完整提示词 · {preview.prompt.length.toLocaleString()} 字符</summary><pre>{preview.prompt}</pre></details>
           </div>}
+        </fieldset>
           {papers.map((paper, i) => {
             const file = files[i], hash = file.hash;
-            const planned = preview?.files[i];
+            const planned = preview?.files.find(f=>f.hash===hash);
+            const hasDraft = existing[hash] || !!paper.readings?.[hash]?.analysis?.trim();
             const state = progress[hash];
-            const status = state?.status || (planned?.blocked ? "已跳过 · " + names[planned.status!]
-              : ready.some(f => f.hash === hash) ? "将发送" : "待处理");
+            const status = state?.status || ((preview ? !planned : skip && hasDraft) ? "已跳过 · 已有解析"
+              : planned?.blocked ? "已跳过 · " + names[planned.status!]
+              : ready.some(f => f.hash === hash) ? "将发送" : preview ? "待下轮" : "待处理");
             return <article className="at-entry" key={paper.id}>
               <FileText />
               <div>
                 <strong>{paper.title}</strong>
                 {paper.files.length > 1 && !preview
-                  ? <select aria-label={"附件版本 " + paper.title} value={hash} onChange={e => {
+                  ? <select disabled={!!activity} aria-label={"附件版本 " + paper.title} value={hash} onChange={e => {
                     setHashes({ ...hashes, [paper.id]: e.target.value }); reset();
                   }}>{paper.files.map(h => <option key={h} value={h}>{ws.files[h].name}</option>)}</select>
                   : <small>{ws.files[hash].name}</small>}
                 <small>{file.pages} 页 · SHA-256 {preview ? hash : hash.slice(0, 12)}</small>
                 {state?.reason && <p>{state.reason}</p>}
-                {planned?.blocked && planned.previous && <button onClick={() => {
-                  setRepeats({ ...repeats, [hash]: planned.previous! }); reset();
+                {hasDraft && <button className="at-read" onClick={()=>open(paper.id,hash)}><BookOpen/>打开研读文档</button>}
+                {planned?.blocked && planned.previous && <button disabled={!!activity} onClick={() => {
+                  setRepeats({ ...repeats, [hash]: planned.previous! }); reset({},true);
                 }}>允许此篇重新计费，再次预览</button>}
                 {repeats[hash] && <small>已允许重新发送此版本，旧稿会归档。</small>}
               </div>
@@ -242,7 +358,6 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
             </article>;
           })}
           {!files.length && <p className="at-quiet">请先在文献库选择论文或筛选出要处理的结果。</p>}
-        </fieldset>
       </>}
     </section>
     <footer>
@@ -258,7 +373,7 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
               <Send/>确认发送 {ready.length} 份 PDF
             </button>
           </>
-        : <button className="primary" disabled={!!activity || !files.length || !model.trim() || !prompt.trim() ||
+        : <button className="primary" disabled={!!activity || !files.length || !model.trim() || !template.trim() || !body.trim() || prompt.length > 50000 ||
               !Number.isInteger(limit) || limit < 1 || !Number.isInteger(concurrency) || concurrency < 1 || concurrency > 4}
               onClick={() => void perform("生成预览", inspect)}>预览发送内容</button>)}
     </footer>

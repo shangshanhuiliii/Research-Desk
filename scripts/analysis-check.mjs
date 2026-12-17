@@ -5,6 +5,17 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash, randomUUID } from "node:crypto";
 import { handleAnalysis } from "./analysis.mjs";
+import { splitAnalysis } from "../src/analysisMarkdown.mjs";
+
+const answer="## **论文概览**\r\n简要\r\n## 论文解析\r\n正文\r\n### 分类建议\r\n主类：测试";
+const docs=splitAnalysis(answer,"Abstract");
+assert.equal(docs.raw,answer);
+assert.equal(docs.abstract,"## 作者摘要\n\nAbstract");
+assert.equal(docs.overview,"简要");
+assert.equal(docs.analysis,"正文\n### 分类建议\n主类：测试");
+assert.equal(splitAnalysis("## 论文概览\n未写完\n~~~md\n## 论文解析\n~~~").analysis,"");
+assert.equal(splitAnalysis("## 论文概览\n没有正文\n## 论文解析").analysis,"");
+assert.equal(splitAnalysis("## 论文解析\n没有概览").overview,"");
 
 // Send nothing to a model. Only this process's ephemeral HTTP server is real.
 const root = await mkdtemp(join(tmpdir(), "ydt-analysis-"));
