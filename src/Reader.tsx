@@ -254,7 +254,7 @@ function ReadingSession({
   const [zoom, setZoom] = useState(saved?.zoom ?? 1);
   const [laneWidth, setLaneWidth] = useState(0);
   const [workspace, setWorkspace] = useState(study);
-  const [mode, setMode] = useState<StudyMode>(study && !target ? "overview" : "pdf");
+  const [mode, setMode] = useState<StudyMode>(study && new URLSearchParams(location.hash.slice(1)).has("topics") ? "topics" : study && !target ? "overview" : "pdf");
   const showPdf = mode === "pdf" || mode === "compare";
   const [left, setLeft] = useState(() => !study && window.innerWidth > 820);
   const [right, setRight] = useState(() => !study && window.innerWidth > 1100);

@@ -11,6 +11,7 @@ import { figureUrl, readReading, saveFigure, writeReading, type ReadingDocs } fr
 import { indexReading } from "./readingIndex";
 import { openLocalPaperFolder } from "./localFiles";
 import { originalAbstract } from "./summaryPreview";
+import ResearchNotes from "./ResearchNotes";
 import Markdown from "./Markdown";
 import "./Study.css";
 
@@ -223,7 +224,6 @@ export default function StudyPane({
       }} />;
   }
   const summary = sameEdition && (paper.manualSummary || paper.aiSummary?.text);
-  const opportunities = docs?.analysis.match(/^#{1,4}\s+.*(?:研究机会|研究启发|选题建议|研究方向|潜在选题)[^\n]*\n([\s\S]*?)(?=^#{1,2} |(?![\s\S]))/m)?.[1]?.trim();
   const locked = !docs || docs.offline || working;
   const exportText = editing ? draft : docs?.[section];
 
@@ -294,9 +294,7 @@ export default function StudyPane({
             </>}
             <button className="study-primary" onClick={onRead}>阅读论文解析 <ArrowRight /></button>
           </> : mode === "topics" ? <>
-            <h1>选题与笔记</h1>
-            {opportunities ? show(opportunities) :
-              <p>从论文的实验条件、未验证的假设或失败案例开始，记录一个值得研究的问题。可在右侧笔记栏保存想法。</p>}
+            <ResearchNotes key={hash} {...{ws,paper,libraryId,hash,change,notify,onCite}} analysis={docs?.analysis || ""}/>
             <button onClick={onRead} className="study-primary">查看完整解析 <ArrowRight /></button>
           </> : docs?.analysis ? show(docs.analysis) : !working && (
             <div className="study-empty">

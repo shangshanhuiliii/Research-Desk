@@ -64,6 +64,7 @@ export interface Cell {
   sources: string[];
 }
 export interface Workspace {
+  research?:import("./researchTypes").ResearchQuestion[];
   atlas?: {questions:Record<string,string>[];osu:Record<string,string>[];fingerprint:string;complete:boolean};
   version: 1;
   librarySort?: "自动" | "最近添加" | "标题顺序";

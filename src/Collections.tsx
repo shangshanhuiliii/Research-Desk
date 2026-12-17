@@ -36,6 +36,7 @@ interface Props {
   ws: Workspace;
   change: Change;
   openPaper: (id: string, target?: Jump) => void;
+  openTopics?: (id:string) => void;
   notify: (message: string) => void;
   projectId: string | null;
   setProjectId: (id: string | null) => void;
@@ -423,6 +424,13 @@ function ProjectDetail(props: Props & { project: Project }) {
               )}
             </div>
             <div className="coll-panel">
+              {!!ws.research?.some(q=>q.projectIds.includes(project.id)) && <>
+                <h2>研究问题</h2>
+                {ws.research.filter(q=>q.projectIds.includes(project.id)).map(q=>
+                  <button key={q.id} className="coll-item" onClick={()=>props.openTopics?.(q.paperIds[0])}>
+                    <span className="coll-name">{q.question}</span><ArrowUpRight size={16}/>
+                  </button>)}
+              </>}
               <h2>最近笔记</h2>
               {notes.length ? (
                 [...notes]
@@ -1128,6 +1136,9 @@ function normalTitle(title: string) {
 
 function mergeAttachment(draft: Workspace, source: Paper, target: Paper) {
   target.files = [...new Set([...target.files, ...source.files])];
+  if(source.labelReviews)target.labelReviews={...source.labelReviews,...target.labelReviews};
+  if(source.atlas && !target.atlas)target.atlas=source.atlas;
+  for(const q of draft.research??[])q.paperIds=[...new Set(q.paperIds.map(id=>id===source.id?target.id:id))];
   target.tags = uniqueLabels([...target.tags, ...source.tags]);
   if (!cleanLabel(target.category ?? "") && source.category)
     target.category = source.category;

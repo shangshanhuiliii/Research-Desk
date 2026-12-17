@@ -1,3 +1,4 @@
+import {validateResearch} from "./researchTypes";
 import { Zip, ZipPassThrough } from "fflate";
 import { diskPaperId } from "./localFiles";
 import { readingEntries, readingEntry, restoreReadingEntry } from "./readingFiles";
@@ -190,6 +191,7 @@ function validateWorkspace(raw: unknown): Workspace {
     );
     validJump(state, id);
   }
+  requireValue(validateResearch(ws),"研究问题或来源无效。");
   return ws;
 }
 

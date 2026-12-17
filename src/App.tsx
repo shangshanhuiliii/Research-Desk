@@ -292,6 +292,9 @@ export default function App() {
   };
   const common = {
     ws,
+    openTopics:(id:string)=>{
+      if(!openReaderTab(libraryId,id,undefined,true,true))notify("请允许研读台打开新标签页。");
+    },
     change,
     openPaper,
     notify,

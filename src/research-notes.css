@@ -1,0 +1,78 @@
+.rq { font-size: 14px; line-height: 1.7; overflow-wrap: anywhere; }
+.rq h3 { margin: 24px 0 9px; font-size: 16px; }
+.rq-heading, .rq-inline, .rq-actions, .rq-related {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.rq-heading h2 { margin: 0 auto 0 0; font-size: 21px; }
+.rq-heading { margin-bottom: 16px; }
+.rq button {
+  max-width: 100%;
+  min-height: 32px;
+  gap: 5px;
+  font-size: 13px;
+  text-align: left;
+  padding: 5px 10px;
+}
+.rq button svg { width: 16px; flex: none; }
+.rq .rq-source, .rq .rq-related button:first-child {
+  color: var(--accent);
+  font-weight: 600;
+  background: transparent;
+  padding-left: 0;
+  border: 0;
+}
+.rq .rq-source { justify-content: flex-start; }
+.rq .rq-related {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.rq-related button:first-child { flex: 1 1 250px; justify-content: start; }
+.rq .rq-idea {
+  padding: 18px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+.rq .rq-idea h3 { color: var(--accent); margin-top: 0; }
+.rq small { color: var(--muted); font-size: 13px; }
+.rq details { padding: 10px 14px; margin: 10px 0; border-radius: 8px; border: 1px solid var(--line); }
+.rq summary { cursor: pointer; font-weight: 600; line-height: 1.7; }
+.rq details[open] > summary { color: var(--accent); margin-bottom: 10px; }
+.rq details label { display: flex; align-items: flex-start; gap: 8px; padding: 6px 0; }
+.rq details input[type=checkbox] { margin: 5px 0 0; }
+.rq details > button { margin: 8px 8px 0 0; }
+.rq .rq-field {
+  display: grid;
+  gap: 4px;
+  color: var(--ink);
+  font-weight: 600;
+  margin: 13px 0;
+}
+.rq .rq-field textarea, .rq .rq-field select, .rq details input[type=search], .rq .rq-inline select {
+  font-size: 14px;
+  line-height: 1.7;
+  font-weight: 400;
+  resize: vertical;
+  width: 100%;
+  min-width: 0;
+}
+.rq .rq-inline select { flex: 1 1 180px; }
+.rq fieldset { margin: 0; padding: 0; min-width: 0; border: 0; }
+.rq-list { max-height: 220px; overflow: auto; overscroll-behavior: contain; margin-top: 8px; }
+.rq-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  padding: 10px 0;
+  justify-content: flex-end;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+.rq [role=alert] { padding: 8px 12px; background: var(--accent-soft); color: var(--ink); }
+@media(max-width: 520px) {
+  .rq-heading h2 { width: 100%; }
+  .rq .rq-idea, .rq details { padding: 10px; }
+}
