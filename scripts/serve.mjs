@@ -1,3 +1,4 @@
+import { handleReadings } from "./readings.mjs";
 import { createServer } from "node:http";
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
@@ -53,9 +54,9 @@ async function serveAssets(req, res) {
   }
 }
 const server = createServer((req, res) => {
-  void handleLocalPdfs(req, res, () =>
+  void handleReadings(req,res,()=>handleLocalPdfs(req, res, () =>
     handleRag(req, res, () => handleLocalAi(req, res, () => serveAssets(req, res))),
-  );
+  ));
 });
 server.on("error", (e) => {
   console.error(

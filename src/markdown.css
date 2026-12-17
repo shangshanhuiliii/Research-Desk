@@ -1,0 +1,22 @@
+.rd-markdown{font-size:15px;line-height:1.88;overflow-wrap:anywhere;min-width:0;text-align:left;color:var(--ink)}
+.rd-markdown h1,.rd-markdown h2,.rd-markdown h3,.rd-markdown h4{scroll-margin:18px;line-height:1.45;margin:1.5em 0 .6em;font-weight:650}
+.rd-markdown h1{font-size:1.55em}.rd-markdown h2{font-size:1.26em;border-bottom:1px solid var(--line);padding-bottom:8px}.rd-markdown h3{font-size:1.12em}
+.rd-markdown p{margin:.85em 0;white-space:normal;line-height:inherit;color:inherit}
+.rd-markdown ul,.rd-markdown ol{padding-left:1.6em}
+.rd-markdown blockquote{border-left:3px solid var(--accent);margin:1em 0;padding:.18em 1em;background:var(--soft)}
+.rd-markdown code{background:var(--soft);border-radius:3px;padding:1px 4px;font-size:.92em}
+.rd-markdown pre,.rd-markdown .katex-display,.md-table{overflow-x:auto;max-width:100%;scrollbar-width:thin}
+.rd-markdown pre{padding:15px;border-radius:8px;background:var(--soft)}
+.rd-markdown .katex-display{padding:6px}
+.md-table table{font-size:14px;width:100%;border-collapse:collapse;white-space:nowrap}
+.md-table td,.md-table th{padding:8px 13px;border:1px solid var(--line)}
+.md-table th{background:var(--soft)}
+.md-contents{border-radius:9px;background:var(--soft);padding:10px 14px}
+.md-contents summary{font-size:13px;cursor:pointer;color:var(--accent)}
+.md-contents button{display:block;white-space:normal;text-align:left;font-size:14px;padding:6px;line-height:1.45}
+.md-contents button:hover,.rd-markdown a{color:var(--accent)}
+.rd-markdown .md-cite{display:inline;padding:2px 7px;border-radius:4px;color:var(--accent);font-size:.86em;line-height:1.6;background:var(--accent-soft)}
+.md-cite:hover{text-decoration:underline}.md-figure{display:block;padding:0;background:none;cursor:zoom-in}
+.md-figure img{max-width:100%;border-radius:7px}
+.md-lightbox{max-width:96vw;max-height:94vh;padding:16px;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:12px}
+.md-lightbox img{display:block;max-height:80vh;max-width:90vw}.md-lightbox::backdrop{background:#11162299}

@@ -1,0 +1,72 @@
+// Standalone integration check. All disk writes go to an isolated temporary root.
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { createServer } from "vite";
+import { chromium } from "playwright-core";
+
+const temp = await mkdtemp(join(tmpdir(), "rd-files-"));
+process.env.YDT_PDF_ROOT = temp;
+const server = await createServer({logLevel: "error", server: {host: "127.0.0.1", hmr: false, port: 0, watch: null}});
+let browser;
+try {
+  await server.listen();
+  browser = await chromium.launch({channel: process.env.YDT_BROWSER || "msedge"});
+  const page = await browser.newPage();
+  await page.route("**/__test", r => r.fulfill({contentType: "text/html", body: '<input type="file">'}));
+  await page.goto("http://127.0.0.1:" + server.httpServer.address().port + "/__test");
+  const { id, hash, paper, rev } = await page.evaluate(async () => {
+    const s = await import("/src/storage.ts"), r = await import("/src/readingFiles.ts");
+    window.b = await import("/src/backup.ts");
+    const id = await s.currentId(), paper = crypto.randomUUID();
+    const blob = new Blob(["PDF attachment for backup"]);
+    const hash = await s.digest(blob);
+    await s.verifyAndStoreFile(id, hash, blob);
+    await s.updateWorkspace(ws => {
+      ws.files[hash] = {hash, name:"sample.pdf", pages:1, texts:["page"], indexing:"ready"};
+      ws.papers.push({id:paper, title:"sample", authors:"",year:"",abstract:"",tags:[],status:"待读",favorite:false,added:1,inbox:false,files:[hash]});
+    });
+    const args = [id,paper,hash];
+    const docs = await r.readReading(...args);
+    const initial = await r.writeReading(...args, {...docs, analysis:"# Initial",raw:"Original"});
+    await r.saveFigure(...args, "图1.png", new Blob(["image"]));
+    Object.assign(window,{r,s,args,initial});
+    return {id, hash, paper, rev: initial.revision};
+  });
+  const folder = join(temp,id,paper,"readings",hash);
+  assert.equal(await readFile(join(folder,"analysis.md"),"utf8"),"# Initial");
+  await writeFile(join(folder,"analysis.md"), "# External");
+  const result = await page.evaluate(async () => {
+    const message = await r.writeReading(...args,initial).then(()=>"unexpected", e=>e.message);
+    const docs = await r.readReading(...args);
+    const updated = await r.writeReading(...args,{...docs,analysis:"# Final"});
+    return [message,docs.revision,updated.revision];
+  });
+  assert.match(result[0], /重新载入/);
+  assert.notEqual(result[1], rev);
+  assert.equal(await readFile(join(folder,"history",result[1],"analysis.md"),"utf8"),"# External");
+  await page.context().setOffline(true);
+  assert.deepEqual(await page.evaluate(async () => {
+    const cached = await r.readReading(...args);
+    return [cached.offline,cached.analysis];
+  }),[true,"# Final"]);
+  await page.context().setOffline(false);
+  const download = page.waitForEvent("download");
+  await page.evaluate(()=>b.exportBackup());
+  await page.locator("input").setInputFiles(await (await download).path());
+  const restored = await page.evaluate(async () => {
+    await b.restoreBackup(document.querySelector("input").files[0]);
+    return s.currentId();
+  });
+  assert.notEqual(restored,id);
+  const newFolder = join(temp,restored,paper,"readings",hash);
+  for (const name of ["analysis.md","raw.md","history/"+result[1]+"/analysis.md","figures/图1.png"])
+    assert.deepEqual(await readFile(join(folder,name)), await readFile(join(newFolder,name)));
+  console.log("OK: external conflict, offline cache, history, figures, isolated ZIP restore");
+} finally {
+  await browser?.close();
+  await server.close();
+  await rm(temp,{recursive:true,force:true});
+}
+

@@ -1,3 +1,4 @@
+import { handleReadings } from "./scripts/readings.mjs";
 import { defineConfig } from "vite";
 import { createReadStream, existsSync } from "node:fs";
 import { resolve } from "node:path";
@@ -11,11 +12,13 @@ export default defineConfig({
     {
       name: "local-workspace-services",
       configureServer(server) {
+        server.middlewares.use(handleReadings);
         server.middlewares.use(handleLocalPdfs);
         server.middlewares.use(handleRag);
         server.middlewares.use(handleLocalAi);
       },
       configurePreviewServer(server) {
+        server.middlewares.use(handleReadings);
         server.middlewares.use(handleLocalPdfs);
         server.middlewares.use(handleRag);
         server.middlewares.use(handleLocalAi);

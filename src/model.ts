@@ -6,6 +6,7 @@ export interface Paper {
   authors: string;
   year: string;
   abstract: string;
+  readings?: Record<string, {overview:string;analysis:string;abstract:string;revision:string}>;
   manualSummary?: string;
   aiSummary?: { text: string; model: string };
   category?: string;

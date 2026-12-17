@@ -1,4 +1,6 @@
-import { strFromU8, unzipSync, Zip, ZipPassThrough } from "fflate";
+import { Zip, ZipPassThrough } from "fflate";
+import { diskPaperId } from "./localFiles";
+import { readingEntries, readingEntry, restoreReadingEntry } from "./readingFiles";
 import type { Jump, Workspace } from "./model";
 import {
   addRestoredLibrary,
@@ -196,24 +198,49 @@ async function addEntry(zip: Zip, name: string, blob: Blob) {
   }
 }
 
+async function versionPaths(workspace: Workspace) {
+  const versions = new Set<string>();
+  for (const paper of workspace.papers) {
+    const id = await diskPaperId(paper.id);
+    for (const hash of paper.files) versions.add(id + "/" + hash);
+  }
+  return versions;
+}
+
+function validReading(name: string, versions: Set<string>) {
+  const [paper, hash, ...parts] = name.split("/");
+  if (!versions.has(paper + "/" + hash)) return false;
+  return /^(?:history\/[0-9a-f]{64}\/)?(?:abstract|analysis|overview|raw)\.md$/.test(parts.join("/")) ||
+    /^figures\/[\p{L}\p{N}_-][\p{L}\p{N}._ -]{0,115}\.(?:png|jpe?g|webp|gif)$/iu.test(parts.join("/"));
+}
+
 export async function exportBackup(): Promise<void> {
-  const { workspace, readFile } = await backupSnapshot();
+  const { id, workspace, readFile } = await backupSnapshot();
   validateWorkspace(workspace);
-  const metadata = new Blob([JSON.stringify(workspace)], {
-    type: "application/json",
-  });
-  const manifest = {
-    format: signature,
-    version: 1,
-    created: new Date().toISOString(),
-    workspaceSha256: await digest(metadata),
-  };
+  const metadata = new Blob([JSON.stringify(workspace)], { type: "application/json" });
+  const versions = await versionPaths(workspace);
+  const readings: Record<string, string> = {};
   const parts: Blob[] = [];
+  let bytesWritten = 0;
   const zip = new Zip((error, bytes) => {
     if (error) throw error;
+    bytesWritten += bytes.length;
+    if (bytesWritten >= 0xffffffff) throw new Error("整库备份超出 4 GB，请分库后导出。");
     parts.push(new Blob([new Uint8Array(bytes)]));
   });
+  const created = new Date().toISOString();
   try {
+    const entries = (await readingEntries(id)).filter(name => validReading(name, versions));
+    requireValue(entries.length + Object.keys(workspace.files).length + 2 < 65535, "备份文件数量超过 ZIP 限制。");
+    for (const name of entries) {
+      const blob = await readingEntry(id, name);
+      readings[name] = await digest(blob);
+      await addEntry(zip, "readings/" + name, blob);
+    }
+    const manifest = {
+      format: signature, created, workspaceSha256: await digest(metadata),
+      ...(entries.length ? { version: 2, readings } : { version: 1 }),
+    };
     await addEntry(zip, "manifest.json", new Blob([JSON.stringify(manifest)]));
     await addEntry(zip, "workspace.json", metadata);
     for (const hash of Object.keys(workspace.files)) {
@@ -232,85 +259,96 @@ export async function exportBackup(): Promise<void> {
   const url = URL.createObjectURL(new Blob(parts, { type: "application/zip" }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = "研读台-" + manifest.created.slice(0, 10) + ".zip";
+  link.download = "研读台-" + created.slice(0, 10) + ".zip";
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
-export async function restoreBackup(file: File): Promise<Workspace> {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const names = new Set<string>();
-  // Version 1 stores each member verbatim. PDFs are already compressed. Inspect the
-  // entire directory before allocating buffers or creating any persistent files.
-  try {
-    unzipSync(bytes, {
-      filter(member) {
-        requireValue(
-          !names.has(member.name) &&
-            member.compression === 0 &&
-            member.originalSize === member.size &&
-            member.size <= file.size,
-          "ZIP 条目重复或格式不符。",
-        );
-        requireValue(
-          ["manifest.json", "workspace.json"].includes(member.name) ||
-            /^files\/[a-f0-9]{64}\.pdf$/.test(member.name),
-          "ZIP 含未知条目。",
-        );
-        names.add(member.name);
-        return false;
-      },
-    });
-  } catch (error) {
-    throw new Error(
-      error instanceof Error && error.message.startsWith("备份校验失败")
-        ? error.message
-        : "无法读取 ZIP 文件。请使用研读台导出的完整备份。",
-    );
-  }
-  function extract(name: string) {
-    requireValue(names.has(name), "缺少 " + name);
-    const contents = unzipSync(bytes, {
-      filter: (entry) => entry.name === name,
-    })[name];
-    requireValue(contents, "无法读取 " + name);
-    return contents;
-  }
-  function json(data: Uint8Array): unknown {
-    try {
-      return JSON.parse(strFromU8(data));
-    } catch {
-      throw new Error("备份校验失败：JSON 文件内容损坏。");
-    }
-  }
-  const manifest = json(extract("manifest.json"));
+// Both backup versions use plain, uncompressed ZIP entries. Read the directory
+// once and return bounded slices instead of allocating a multi-GB ArrayBuffer.
+async function zipDirectory(file: File) {
+  const invalid = "ZIP 目录损坏或格式不符。";
+  requireValue(file.size >= 22 && file.size < 0xffffffff, invalid);
+  const end = new DataView(await file.slice(-22).arrayBuffer());
+  const count = end.getUint16(10, true);
+  const size = end.getUint32(12, true);
+  const start = end.getUint32(16, true);
   requireValue(
-    record(manifest) &&
-      manifest.format === signature &&
-      manifest.version === 1 &&
+    end.getUint32(0, true) === 0x06054b50 && !end.getUint32(4, true) &&
+    end.getUint16(8, true) === count && !end.getUint16(20, true) &&
+    start + size === file.size - 22 && size <= count * 1024, invalid,
+  );
+  const directory = new DataView(await file.slice(start, start + size).arrayBuffer());
+  const files = new Map<string, Blob>();
+  let at = 0;
+  for (let i = 0; i < count; ++i) {
+    requireValue(at + 46 <= size && directory.getUint32(at, true) === 0x02014b50, invalid);
+    const flags = directory.getUint16(at + 8, true);
+    const length = directory.getUint32(at + 20, true);
+    const nameSize = directory.getUint16(at + 28, true);
+    const position = directory.getUint32(at + 42, true);
+    requireValue(
+      !(flags & ~0x808) && !directory.getUint16(at + 10, true) &&
+      directory.getUint32(at + 24, true) === length && at + 46 + nameSize <= size &&
+      position + 30 + nameSize <= start, invalid,
+    );
+    const name = new TextDecoder().decode(new Uint8Array(directory.buffer, at + 46, nameSize));
+    requireValue(!files.has(name), "ZIP 条目重复。");
+    const local = new DataView(await file.slice(position, position + 30 + nameSize).arrayBuffer());
+    const from = position + 30 + nameSize + local.getUint16(28, true);
+    requireValue(
+      local.getUint32(0, true) === 0x04034b50 && local.getUint16(6, true) === flags &&
+      !local.getUint16(8, true) && local.getUint16(26, true) === nameSize &&
+      new TextDecoder().decode(new Uint8Array(local.buffer, 30)) === name && from + length <= start,
+      invalid,
+    );
+    files.set(name, file.slice(from, from + length, name.endsWith(".pdf") ? "application/pdf" : ""));
+    at += 46 + nameSize + directory.getUint16(at + 30, true) + directory.getUint16(at + 32, true);
+  }
+  requireValue(at === size, invalid);
+  return files;
+}
+
+async function json(data?: Blob): Promise<unknown> {
+  requireValue(data, "备份缺少必要的元数据。");
+  try { return JSON.parse(await data.text()); }
+  catch { throw new Error("备份校验失败：JSON 文件内容损坏。"); }
+}
+
+export async function restoreBackup(file: File): Promise<Workspace> {
+  const files = await zipDirectory(file);
+  const manifest = await json(files.get("manifest.json"));
+  requireValue(
+    record(manifest) && manifest.format === signature &&
+      (manifest.version === 1 || (manifest.version === 2 && record(manifest.readings))) &&
       typeof manifest.workspaceSha256 === "string",
     "备份格式版本不受支持。",
   );
-  const metadata = extract("workspace.json");
-  requireValue(
-    (await digest(new Blob([new Uint8Array(metadata)]))) ===
-      manifest.workspaceSha256,
-    "文献库数据指纹不符。",
-  );
-  const workspace = validateWorkspace(json(metadata));
+  const metadata = files.get("workspace.json");
+  requireValue(metadata && await digest(metadata) === manifest.workspaceSha256, "文献库数据指纹不符。");
+  const workspace = validateWorkspace(await json(metadata));
   const hashes = Object.keys(workspace.files);
+  const versions = await versionPaths(workspace);
+  const readings = manifest.version === 2 ? Object.entries(manifest.readings as Record<string,string>) : [];
   requireValue(
-    names.size === hashes.length + 2 &&
-      hashes.every((h) => names.has(attachmentName(h))),
+    files.size === hashes.length + 2 + readings.length &&
+      hashes.every((h) => files.has(attachmentName(h))) &&
+      readings.every(([path, sha]) => validReading(path, versions) && hashPattern.test(sha)
+        && files.has("readings/" + path)),
     "附件清单与元数据不一致。",
   );
+  for (const [path, sha] of readings) {
+    requireValue(await digest(files.get("readings/" + path)!) === sha, "研读文件与备份指纹不一致。");
+  }
   const id = crypto.randomUUID();
   try {
-    for (const hash of hashes) {
-      const blob = new Blob([new Uint8Array(extract(attachmentName(hash)))], {
-        type: "application/pdf",
-      });
-      await verifyAndStoreFile(id, hash, blob);
+    for (const hash of hashes)
+      await verifyAndStoreFile(id, hash, files.get(attachmentName(hash))!);
+    for (const [path, sha] of readings) {
+      requireValue(
+        await restoreReadingEntry(id, path, files.get("readings/" + path)!) === sha,
+        "研读文件写入失败。",
+      );
     }
     const name = "恢复的文献库 · " + new Date().toLocaleString("zh-CN");
     return await addRestoredLibrary(id, workspace, name);

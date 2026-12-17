@@ -47,6 +47,19 @@ self.addEventListener('activate',event=>event.waitUntil((async()=>{
 })()));
 self.addEventListener('fetch',event=>{
   if(event.request.method!=='GET'||new URL(event.request.url).origin!==self.location.origin)return;
+  if(new URL(event.request.url).pathname.startsWith('/api/')){
+    if(event.request.destination==='image' && new URL(event.request.url).pathname.startsWith('/api/readings/')){
+      event.respondWith((async()=>{
+        const cache=await caches.open('yandutai-readings');
+        try {
+          const response=await fetch(event.request);
+          if(response.ok)await cache.put(event.request,response.clone());
+          return response;
+        } catch {return (await cache.match(event.request))||Response.error();}
+      })());
+    }
+    return;
+  }
   event.respondWith((async()=>{
     const cache=await caches.open(cacheName);
     const stored=await cache.match(event.request.mode==='navigate'?'/index.html':event.request);

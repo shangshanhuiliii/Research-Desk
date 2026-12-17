@@ -1134,6 +1134,7 @@ function mergeAttachment(draft: Workspace, source: Paper, target: Paper) {
   target.authors ||= source.authors;
   target.year ||= source.year;
   target.abstract ||= source.abstract;
+  if (source.readings) target.readings = {...source.readings,...target.readings};
   if (
     source.manualSummary?.trim() &&
     source.manualSummary !== target.manualSummary

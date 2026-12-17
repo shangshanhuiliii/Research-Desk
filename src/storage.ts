@@ -145,6 +145,7 @@ export async function openWorkspace() {
 export async function backupSnapshot() {
   const id = await currentId();
   return {
+    id,
     workspace: await readLibrary(id),
     readFile: (hash: string) => getLibraryFile(id, hash),
   };

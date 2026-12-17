@@ -1,3 +1,4 @@
+import { moveReading } from "./readings.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
 import { createReadStream, createWriteStream } from "node:fs";
@@ -171,6 +172,7 @@ async function movePdf(folder, payload) {
     const destination = await paperFolder(folder, to, true);
     await attach(source, join(destination, managedName(name, hash)), hash);
   }
+  await moveReading(sourceFolder, await paperFolder(folder, to, true), hash);
   await unlink(source).catch((error) => {
     if (error.code !== "ENOENT") throw error;
   });
