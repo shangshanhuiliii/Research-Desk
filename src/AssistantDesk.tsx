@@ -24,9 +24,10 @@ export default function AssistantDesk(props:Props) {
   const [query,find]=useState("");
   const [scope,setScope]=useState(""),[extra,show]=useState(false);
   const [cat,category]=useState(""),[tag,label]=useState(""),[status,state]=useState(filters[0]);
-  const [selection,pick]=useState<string[]|null>(initial?.ids??null);
+  const [selection,pick]=useState<string[]>(initial?.ids??[]);
+  const [reviewPicks,showPicks]=useState(!!initial?.ids.length);
   const [starter,prepare]=useState<Starter>(),[chat,load]=useState("");
-  const [tab,see]=useState("tools"),[mobile,pane]=useState("");
+  const [tab,see]=useState("tools"),[mobile,pane]=useState(initial?.ids.length?"":"sources");
   const [task,launch]=useState<string[]>(),[review,check]=useState(false),[creating,create]=useState(false);
   const [custom,edit]=useState(""),[batchText,setBatchText]=useState("");
   const [busy,wait]=useState(false);
@@ -42,16 +43,29 @@ export default function AssistantDesk(props:Props) {
       return words.every(w=>hay.includes(w));
     });
   },[ws,query,scope,cat,tag,status]);
-  const ids=useMemo(()=>selection===null?list.map(p=>p.id):validateScope(ws,selection),[selection,list,ws]);
+  const ids=useMemo(()=>validateScope(ws,selection),[selection,ws]);
   const selected=useMemo(()=>new Set(ids),[ids]);
-  const visible=list.map(p=>p.id);
-  const all=!!visible.length&&visible.every(id=>selected.has(id));
+  const onlyPicked=reviewPicks&&ids.length>0;
+  const shown=onlyPicked?ws.papers.filter(p=>selected.has(p.id)):list;
+  const visible=new Set(shown.map(p=>p.id));
+  const outside=ids.filter(id=>!visible.has(id));
+  const matched=ids.length-outside.length;
+  const all=visible.size>0&&matched===visible.size;
   const docs=ws.papers.filter(p=>selected.has(p.id)&&p.files.some(h=>p.readings?.[h]?.analysis.trim()));
   const pending=ws.papers.filter(p=>selected.has(p.id)&&pendingLabels(p));
-  const select=(v:string[]|null)=>{pick(v);load("")};
+  function select(v:string[]){
+    pick(v);
+    if(!v.length)showPicks(false);
+    load("");
+  }
+  function toggleResults(invert=false){
+    if(all)return select(outside);
+    const add=[...visible].filter(id=>!selected.has(id));
+    select([...(invert?outside:ids),...add]);
+  }
   function start(text:string){prepare({text,time:Date.now(),balanced:true});pane("")}
   function batch(text=""){
-    const scope=ids.map(id=>ws.papers.find(p=>p.id===id)!).filter(Boolean);
+    const scope=ws.papers.filter(p=>selected.has(p.id));
     const subset=scope.filter(p=>
       (!/今日|今天/.test(text)||new Date(p.added).toDateString()===new Date().toDateString())
       && (!/未解析|未精读/.test(text)||!Object.values(p.readings??{}).some(r=>r.analysis.trim())));
@@ -59,54 +73,72 @@ export default function AssistantDesk(props:Props) {
     const count=Number(text.match(/(?:最近|最新|前)\s*(\d+)\s*篇/)?.[1]);
     const planned=count?subset.sort((a,b)=>b.added-a.added).slice(0,count):subset;
     const targets=planned.map(p=>p.id);
-    if(JSON.stringify(targets)!==JSON.stringify(ids))select(targets);
     setBatchText(text);launch(targets);
   }
   function reset(){
-    find("");category("");label("");setScope("");state(filters[0]);select(null);
+    find("");category("");label("");setScope("");state(filters[0]);showPicks(false);
   }
   function resume(id:string){
     const c=ws.chats?.find(v=>v.id===id);
-    reset();if(c)pick(c.ids);load(id);prepare(undefined);pane("");
+    reset();pick(c?.ids??[]);showPicks(!!c);load(id);prepare(undefined);pane(c?"":"sources");
   }
-  const editScope=(fn:(s:string)=>void,v:string)=>{fn(v);select(null)};
   return <main className="ai-desk" aria-label="AI 助手" data-pane={mobile}>
     <div className="ai-mobile">
-      <button onClick={()=>pane(mobile==="sources"?"":"sources")}><ListChecks/>来源 · {ids.length}</button>
+      <button aria-pressed={mobile==="sources"} onClick={()=>pane(mobile==="sources"?"":"sources")}><ListChecks/>来源 · {ids.length}</button>
       <button aria-pressed={!mobile} onClick={()=>pane("")}><MessagesSquare/>对话</button>
-      <button onClick={()=>pane(mobile==="tools"?"":"tools")}><Boxes/>研究工具</button>
+      <button aria-pressed={mobile==="tools"} onClick={()=>pane(mobile==="tools"?"":"tools")}><Boxes/>研究工具</button>
     </div>
     <section className="ai-sources">
       <header><strong><BookOpen/>文献来源</strong><button onClick={props.onImport} className="ai-mini" title="批量导入 PDF" aria-label="批量导入 PDF"><Plus/></button></header>
       <fieldset disabled={busy}>
+        {onlyPicked?<div className="ai-pick-head"><strong>已选文献 · {ids.length}</strong>
+          <button onClick={()=>showPicks(false)}>返回来源列表</button></div>:<>
         <div className="ai-filter">
-          <label><Search size={16}/><input type="search" placeholder="论文、作者、标签" value={query} aria-label="搜索文献来源" onChange={e=>editScope(find,e.target.value)}/></label>
+          <label><Search size={16}/><input type="search" placeholder="论文、作者、标签" value={query} aria-label="搜索文献来源" onChange={e=>find(e.target.value)}/></label>
           <button aria-label="更多范围" title="按方向、标签或项目选择" aria-pressed={extra} onClick={()=>show(!extra)}><SlidersHorizontal/></button>
         </div>
-        <select aria-label="处理状态" value={status} onChange={e=>editScope(state,e.target.value)}>
+        <select aria-label="处理状态" value={status} onChange={e=>state(e.target.value)}>
           {filters.map(k=><option key={k} value={k}>{k==="最近导入"?"最近导入 · 30 篇":k}</option>)}</select>
         {extra && <>
-          <select aria-label="项目或专题" value={scope} onChange={e=>editScope(setScope,e.target.value)}><option value="">全部项目与专题</option>
+          <select aria-label="项目或专题" value={scope} onChange={e=>setScope(e.target.value)}><option value="">全部项目与专题</option>
             {ws.projects.map(p=><option key={p.id} value={"project:"+p.id}>项目 · {p.name}</option>)}
             {ws.atlasSpaces?.map(s=><option key={s.id} value={"atlas:"+s.id}>Atlas · {s.name}</option>)}</select>
-          <select aria-label="按研究方向选择" value={cat} onChange={e=>editScope(category,e.target.value)}><option value="">全部研究方向</option>
+          <select aria-label="按研究方向选择" value={cat} onChange={e=>category(e.target.value)}><option value="">全部研究方向</option>
             {unique(ws.papers.map(p=>p.category??"")).map(v=><option key={v}>{v}</option>)}</select>
-          <select aria-label="按标签选择" value={tag} onChange={e=>editScope(label,e.target.value)}><option value="">全部标签</option>
+          <select aria-label="按标签选择" value={tag} onChange={e=>label(e.target.value)}><option value="">全部标签</option>
             {unique(ws.papers.flatMap(p=>p.tags)).sort().map(v=><option key={v}>{v}</option>)}</select>
         </>}
-        <div className="ai-pick-head"><label><input type="checkbox" aria-label="选中全部筛选文献" checked={all} disabled={!list.length}
-          onChange={()=>select(all?ids.filter(id=>!visible.includes(id)):unique([...ids,...visible]))}/>当前结果 · {list.length}</label>
-          <button onClick={reset}>重置</button></div>
+        <div className="ai-pick-head">
+          <label title="只切换当前筛选结果，不影响其他已选文献">
+            <input type="checkbox" aria-label="选中全部筛选文献" checked={all} disabled={!visible.size}
+              ref={el=>{if(el)el.indeterminate=matched>0&&!all}} onChange={()=>toggleResults()}/>
+            全选结果 · {visible.size}
+          </label>
+          <button disabled={!visible.size} title="反选当前筛选结果" onClick={()=>toggleResults(true)}>反选</button>
+          <button title="重置筛选并保留勾选" onClick={reset}>重置筛选</button>
+        </div>
+        {outside.length>0&&<div className="ai-pick-head ai-outside">
+          <span>筛选外已选 {outside.length} 篇</span>
+          <button title="只保留筛选内已勾选的文献" onClick={()=>select(ids.filter(id=>visible.has(id)))}>取消这部分勾选</button>
+        </div>}
+        </>}
         <div className="ai-papers">
-          {list.map(p=><label key={p.id} title={p.title}>
-            <input type="checkbox" aria-label={"选择来源 "+shortName(p)} checked={selected.has(p.id)}
-              onChange={()=>select(selected.has(p.id)?ids.filter(id=>id!==p.id):[...ids,p.id])}/>
-            <span><b>{shortName(p)}</b><small>{[p.year,p.category||(!p.inbox&&p.authors.split(",")[0]),p.inbox?"待整理":"",docs.some(d=>d.id===p.id)?"已精读":""].filter(Boolean).join(" · ")||"待解析"}</small></span>
-          </label>)}
-          {!list.length&&<p>{ws.papers.length?"当前筛选没有结果。":"选择 PDF 或整个文件夹开始。"}</p>}
+          {shown.map(p=><div key={p.id} className="ai-paper" data-picked={selected.has(p.id)}>
+            <label title={p.title}>
+              <input type="checkbox" aria-label={"选择来源 "+shortName(p)} checked={selected.has(p.id)}
+                onChange={()=>select(selected.has(p.id)?ids.filter(id=>id!==p.id):[...ids,p.id])}/>
+              <span><b>{shortName(p)}</b><small>{[p.year,p.category||(!p.inbox&&p.authors.split(",")[0]),p.inbox?"待整理":"",p.files.some(h=>p.readings?.[h]?.analysis.trim())?"已精读":""].filter(Boolean).join(" · ")||"待解析"}</small></span>
+            </label>
+            <button aria-label={"只选 "+shortName(p)} title="只选这一篇，取消其他勾选" onClick={()=>select([p.id])}>只选</button>
+          </div>)}
+          {!shown.length&&<p>{ws.papers.length?"当前筛选没有结果。":"选择 PDF 或整个文件夹开始。"}</p>}
         </div>
       </fieldset>
-      <footer><span><Check size={16}/>已选择 {ids.length} 篇</span><button disabled={busy||!ids.length} onClick={()=>select([])}>清空</button></footer>
+      <footer>
+        <span aria-live="polite"><Check size={16}/>已选择 {ids.length} 篇</span>
+        {!onlyPicked&&<button disabled={busy||!ids.length} onClick={()=>showPicks(true)}>只看已选</button>}
+        <button disabled={busy||!ids.length} onClick={()=>select([])}>清空</button>
+      </footer>
     </section>
     <AssistantChat {...props} question={initial?.question} context={initial?.context} ids={ids} chatId={chat} starter={starter} selectChat={load} busy={wait} batch={batch} pick={select}/>
     <section className="ai-tools">
@@ -116,7 +148,7 @@ export default function AssistantDesk(props:Props) {
       <section className="ai-tools-body">
         {tab==="tools"&&<>
           <button className="ai-tool-main" disabled={!ids.length||busy} onClick={()=>batch()}>
-            <ScanText/><span>论文深度解析<small>逐篇精读 · 生成 Markdown</small></span><ChevronRight/></button>
+            <ScanText/><span>论文深度解析<small>{ids.length?"已选 "+ids.length+" 篇 · 生成 Markdown":"请先勾选文献"}</small></span><ChevronRight/></button>
           <div className="ai-tools-meta"><span>{docs.length} / {ids.length} 已精读</span><button onClick={()=>launch([])}><History/>任务记录</button></div>
           <progress max={Math.max(ids.length,1)} value={docs.length}/>
           {pending.length>0&&<button onClick={()=>check(true)} className="ai-review"><Tags/>审核分类建议 · {pending.length}</button>}

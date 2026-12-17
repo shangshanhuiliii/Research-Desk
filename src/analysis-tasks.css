@@ -48,6 +48,7 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scroll-padding-top: 58px;
   padding: 18px 24px;
 }
 .analysis-tasks fieldset { border: 0; padding: 0; min-width: 0; margin: 0; }
@@ -65,7 +66,6 @@
   border-top: 1px solid var(--line);
 }
 .analysis-tasks .at-entry > div { flex: 1; min-width: 0; }
-.analysis-tasks .at-entry > svg { width: 20px; flex: none; color: var(--muted); }
 .analysis-tasks .at-entry span {
   display: inline-flex;
   align-items: center;
@@ -113,14 +113,46 @@
 .analysis-tasks .at-inspect > p, .analysis-tasks .at-quiet { margin-top: 10px; }
 .analysis-tasks .at-inspect details { margin: 8px 0 0; padding: 0; border: 0; }
 
+.analysis-tasks .at-pick,
+.analysis-tasks .at-pick label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.analysis-tasks .at-pick {
+  position: sticky;
+  top: -18px;
+  z-index: 1;
+  margin-top: 12px;
+  background: var(--surface);
+  border-block: 1px solid var(--line);
+  padding: 10px 0;
+}
+.analysis-tasks .at-pick + article { margin-top: 0; border: 0; }
+.analysis-tasks .at-pick strong { margin-left: auto; color: var(--accent); }
+.analysis-tasks .at-pick button,
+.analysis-tasks .at-only { padding: 4px 8px; font-size: 13px; }
+.analysis-tasks .at-pick label,
+.analysis-tasks .at-paper label { cursor: pointer; }
+.analysis-tasks .at-pick input,
+.analysis-tasks .at-paper input { width: 17px; height: 17px; flex: none; }
+.analysis-tasks .at-paper[data-selected=false] > span {
+  color: var(--muted);
+  background: var(--bg);
+}
 @media (max-width: 710px) {
+  .analysis-tasks .at-pick { top: -12px; }
+  .analysis-tasks .at-entry.at-paper > div { flex-basis: calc(100% - 24px); }
+  .analysis-tasks .at-paper > input { align-self: flex-start; }
+  .analysis-tasks .at-paper > span { margin-left: auto; }
+  .analysis-tasks .at-paper .at-only { margin-left: 23px; }
   .analysis-tasks .at-grid { grid-template-columns: 1fr; }
   .analysis-tasks > header,
   .analysis-tasks > footer,
   .analysis-tasks .at-scroll { padding: 12px; gap: 6px; }
   .analysis-tasks .at-entry { gap: 6px; flex-wrap: wrap; }
   .analysis-tasks .at-entry > div { flex-basis: 55%; }
-  .analysis-tasks .at-entry > svg,
   .analysis-tasks > header button[aria-pressed] svg { display: none; }
   .analysis-tasks h2 { margin-right: 0; font-size: 16px; }
   .analysis-tasks > header { flex-wrap: wrap; }

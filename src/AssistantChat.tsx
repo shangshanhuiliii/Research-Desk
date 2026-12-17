@@ -168,7 +168,7 @@ export default function AssistantChat(props:Props){
       {!turns.length&&!unsaved&&!plan&&!waiting&&<div className="ai-welcome">
         <div className="ai-mark"><Sparkles size={29}/></div>
         <h2>{compact?"围绕当前材料提问":"从文献里找答案"}</h2>
-        <p>{ids.length?"先查找研究证据，再核对来源、追问和整理专题。":"请先在文献来源中选择论文。"}</p>
+        <p>{ids.length?"先查找研究证据，再核对来源、追问和整理专题。":"在文献来源中勾选一篇或多篇论文，也可以全选当前筛选结果。"}</p>
         {(compact?["详细解释这段内容的技术原理。","核对这段结论的原文与实验条件。","哪些假设值得做一个最小实验？"]:suggestions)
           .map((s,i)=><button key={s} disabled={!ids.length} onClick={()=>{setQ(s);balance(i!==1);input.current?.focus()}}><span>{s}</span><ArrowUp/></button>)}
       </div>}

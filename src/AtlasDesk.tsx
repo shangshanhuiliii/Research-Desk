@@ -25,6 +25,7 @@ import "./atlas-desk.css";
 interface Props {
   initialReport?:string;
   ws: Workspace; libraryId: string; change: Change;
+  analyzeSelection:(ids:string[])=>void;
   assist:(ids:string[], question?:string, context?:string)=>void;
   notify:(s:string)=>void; pdf:(id:string,target?:Jump)=>void;
   addPdf:()=>void; onImport:()=>void; inbox:()=>void;
@@ -67,7 +68,7 @@ export default function AtlasDesk(props:Props) {
   return <AtlasWorkspace key={props.libraryId} {...props}/>;
 }
 
-function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImport,inbox,switchLibrary,assist,initialReport}:Props) {
+function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImport,inbox,switchLibrary,assist,analyzeSelection,initialReport}:Props) {
   const [scopeId, setScopeId] = useState(()=>initialReport ? "" : previousSpace(libraryId));
   const spaces = source.atlasSpaces ?? [];
   const space = spaces.find(s=>s.id===scopeId);
@@ -309,9 +310,10 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
           <button aria-label="对比已选文献" disabled={picked.length>4} title="最多同时对比 4 篇论文"
             onClick={()=>compare(picked,true)}><Columns2/>对比</button>
         </>}
-        <button className="ga-bulk-ai" disabled={!targets.length} onClick={()=>assist(targets)}
-          title={"在助手中分析"+targetName+"的 "+targets.length+" 篇文献"}>
-          <Sparkles/>AI 分析{targetName} · {targets.length}</button>
+        {hasResults?<button className="ga-bulk-ai" disabled={!picked.length} onClick={()=>analyzeSelection(picked)}
+          title={picked.length?"在 AI 助手中核对已选文献并分析":"请先勾选文献，或全选当前筛选结果"}>
+          <Sparkles/>AI 分析所选 · {picked.length}</button>:
+          <button className="ga-bulk-ai" onClick={()=>navMode("library")}><Sparkles/>选择文献分析</button>}
       </div>
     </div>
     {mode==="reports" && <AtlasReports initialReport={initialReport} key={scopeId} {...{ws,libraryId,change,notify,open,assist}}/>}
@@ -358,7 +360,7 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
           <label title="全选或取消当前筛选结果">
             <input type="checkbox" aria-label="全选筛选结果" checked={allChecked}
               ref={el=>{if(el)el.indeterminate=!allChecked && results.some(id=>pickedSet.has(id))}}
-              disabled={!results.length} onChange={e=>mark(results,e.target.checked)}/>
+              disabled={!results.length} onChange={e=>mark(results,e.target.checked)}/><span>全选</span>
             <strong>{f.cat||f.only||(space?"专题文献":"全部文献")} <small>{shown.length}</small></strong>
           </label>
           <select aria-label="Atlas 排序" value={sort} onChange={e=>setSort(e.target.value)}>

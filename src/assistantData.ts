@@ -62,5 +62,6 @@ export function topicDraft(turn:Turn) {
 }
 export function showError(e:unknown) {return e instanceof Error?e.message:"操作未完成，请稍后再试。"}
 export function validateScope(ws:Workspace,ids:string[]) {
-  return ids.filter(id=>ws.papers.some(p=>p.id===id));
+  const available=new Set(ws.papers.map(p=>p.id));
+  return [...new Set(ids)].filter(id=>available.has(id));
 }

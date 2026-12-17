@@ -186,6 +186,11 @@ export default function App() {
     setModal(null);
     if (innerWidth < 800 || ((a==="atlas" || a==="assistant") && innerWidth<1320)) setSidebar(false);
   };
+  const analyzeSelection = (ids:string[]) => {
+    if (!ids.length) return;
+    go("assistant");
+    startAI({library:libraryId,ids,key:Date.now()});
+  };
   const openPaper = (id: string, target?: Jump) => {
     if (openReaderTab(libraryId, id, target)) setModal(null);
     else notify("浏览器阻止了新标签页。请允许研读台打开新标签页后重试。");
@@ -546,7 +551,7 @@ export default function App() {
                 close={()=>showDrawer(undefined)} expand={()=>{
                   go("assistant"); startAI({...drawer,key:Date.now()});
                 }}/>}
-              {area === "atlas" && <AtlasDesk initialReport={reportId} assist={(ids,question,context)=>showDrawer({library:libraryId,ids,question,context,key:Date.now()})} ws={ws} libraryId={libraryId} change={change} notify={notify}
+              {area === "atlas" && <AtlasDesk analyzeSelection={analyzeSelection} initialReport={reportId} assist={(ids,question,context)=>showDrawer({library:libraryId,ids,question,context,key:Date.now()})} ws={ws} libraryId={libraryId} change={change} notify={notify}
                 pdf={openPaper} busy={busy || settingsBusy} addPdf={()=>selectFiles(pick.current)}
                 onImport={onImport} inbox={()=>go("inbox")}
                 switchLibrary={id=>void dataAction(async()=>{
@@ -596,7 +601,7 @@ export default function App() {
               </div>
               <div hidden={area !== "library"}>
                 <Library
-                  assist={ids=>{go("assistant");startAI({library:libraryId,ids,key:Date.now()})}}
+                  assist={analyzeSelection}
                   {...common}
                   libraryId={libraryId}
                   query={query}

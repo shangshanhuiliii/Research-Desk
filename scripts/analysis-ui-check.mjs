@@ -23,7 +23,7 @@ const harness = `
     ws.papers.push({id:String(i),title:"Example "+i, abstract:"Author abstract "+i, files:[hash]});
     ws.files[hash]={name:"sample-"+i+".pdf",hash,pages:1};
   }
-  const versionTest = !!location.search;
+  const versionTest = location.search === "?version";
   if(versionTest){
     const paper=ws.papers[1], selected=paper.files[0];
     paper.files.unshift(ws.papers[0].files[0]);
@@ -33,7 +33,7 @@ const harness = `
   createRoot(document.querySelector("main")).render(
     <AnalysisTasks libraryId={libraryId} ws={ws} initialPrompt={versionTest?"比较所有对照实验":undefined}
       initialHash={versionTest?ws.papers[1].files[1]:undefined}
-      ids={versionTest?["1"]:["0","1","2"]} change={f=>f(ws)}
+      ids={versionTest?["1"]:location.search==="?history"?[]:["0","1","2"]} change={f=>f(ws)}
       notify={()=>{}} onClose={()=>{}}/>);
 `;
 const root = await mkdtemp(join(tmpdir(), "ydt-analysis-ui-"));
@@ -75,11 +75,43 @@ try {
   page.setDefaultTimeout(7000);
   page.on("pageerror", err=>console.error(err));
   const button = name=>page.getByRole("button",{name});
+  const paper = i=>page.getByRole("checkbox",{name:"选择文献 Example "+i,exact:true});
+  const all = page.getByRole("checkbox",{name:"全选本次文献"});
+  const plans=[], runs=[];
+  page.on("request", req=>{
+    if(req.url().endsWith("/api/analysis/preview")) plans.push(req.postDataJSON());
+    if(req.url().includes("/api/analysis/run/")) runs.push(req.url().split("/").at(-1));
+  });
   await page.goto(origin+"fixture");
   await page.getByLabel("本轮请求上限").fill("3");
+  assert.ok(await all.isChecked());
+  await button("清空").click();
+  assert.ok(await button("预览发送内容").isDisabled());
+  await paper(2).check();
+  await paper(0).check();
+  assert.ok(await all.evaluate(el=>el.indeterminate));
+  await button("预览发送内容").click();
+  await button("确认发送 2 份").waitFor();
+  const hashes = await page.evaluate(()=>window.ws.papers.map(p=>p.files[0]));
+  assert.deepEqual(plans.at(-1).files.map(f=>f.hash),[hashes[0],hashes[2]]);
+  assert.equal(plans.at(-1).limit,2);
+  await paper(0).uncheck();
+  assert.equal(await button("确认发送").count(),0);
+  await button("仅选 Example 1").click();
+  assert.ok(await paper(1).isChecked());
+  assert.ok(!await paper(2).isChecked());
+  await button("预览发送内容").click();
+  await button("确认发送 1 份").waitFor();
+  assert.deepEqual(plans.at(-1).files.map(f=>f.hash),[hashes[1]]);
+  await all.check();
+  assert.equal(await button("确认发送").count(),0);
+  assert.equal(calls,0);
   await button("预览发送内容").click();
   await button("确认发送 3 份").click();
   await button("暂停队列").click();
+  assert.ok(await all.isDisabled());
+  assert.ok(await paper(0).isDisabled());
+  assert.ok(await button("仅选 Example 1").isDisabled());
   for(let i=0; !release && i<50; i++) await page.waitForTimeout(50);
   assert.equal(calls,1);
   release();
@@ -99,12 +131,27 @@ try {
   await page.getByText(/本轮结束。已保存 2 篇/).waitFor();
   assert.equal(calls,3);
   await page.setViewportSize({width:390,height:800});
+  assert.ok(await page.locator(".at-scroll").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   await button("调用记录").click();
   await page.getByText(/当前库共 3 次/).waitFor();
+  assert.ok(await page.locator(".at-scroll").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await page.goto(origin+"fixture?history");
+  await page.getByText(/当前库共 3 次/).waitFor();
+  assert.equal(await button("预览发送内容").count(),0);
+  await button("继续上次的列表").click();
+  assert.ok(await all.isChecked());
+  await paper(0).uncheck();
+  await page.getByLabel("跳过已有解析").uncheck();
+  await button("预览发送内容").click();
+  await button("确认发送 0 份").waitFor();
+  assert.deepEqual(plans.at(-1).files.map(f=>f.hash),hashes.slice(1));
+  assert.equal(await button("允许此篇重新计费").count(),2);
   assert.ok(await page.locator(".at-scroll").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   await page.goto(origin+"fixture?version");
   assert.equal(await page.getByLabel("附件版本 Example 1").inputValue(),
     await page.evaluate(()=>window.ws.papers[1].files[1]));
+  assert.equal(await button("继续上次的列表").count(),0);
+  assert.equal(await page.getByRole("checkbox",{name:/选择文献/}).count(),1);
   assert.equal(await page.getByLabel("每篇附加任务").inputValue(),"比较所有对照实验");
   assert.ok(await page.getByLabel("跳过已有解析").isChecked());
   await button("预览发送内容").click();
@@ -142,7 +189,20 @@ try {
   await page.getByText(/本轮结束。已保存 1 篇/).waitFor();
   assert.equal(calls,4);
   assert.equal(sent[3],body);
-  console.log("OK: isolated UI, manual start, pause, parallel resume, templates, extra task, edition, skip, repeat guard, prompt parity, reader link");
+  await page.goto(origin+"fixture");
+  await page.getByLabel("跳过已有解析").uncheck();
+  await page.getByLabel("每篇附加任务").fill("只核对勾选的论文");
+  await button("仅选 Example 2").click();
+  await button("预览发送内容").click();
+  await button("确认发送 1 份").click();
+  await page.getByText(/本轮结束。已保存 1 篇/).waitFor();
+  assert.equal(calls,5);
+  assert.equal(runs.at(-1),hashes[2]);
+  await page.goto(origin+"fixture?history");
+  await button("继续上次的列表").click();
+  assert.ok(await paper(2).isChecked());
+  assert.equal(await page.getByRole("checkbox",{name:/选择文献/}).count(),1);
+  console.log("OK: isolated UI, selection, preview invalidation, explicit resume, manual start, pause, parallel resume, templates, extra task, edition, skip, repeat guard, prompt parity, reader link");
 } finally {
   release?.();
   globalThis.fetch=original;

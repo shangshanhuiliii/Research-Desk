@@ -122,7 +122,7 @@ export default function Library({
     if(!openReaderTab(libraryId,id,undefined,reading ?? true))notify("请允许研读台打开新标签页。");
   };
   const [selected, setSelected] = useState(""),
-    [multi, setMulti] = useState<string[]>([]),
+    [selection, setSelection] = useState<string[]>([]),
     [panel, setPanel] = useState(true);
   const [expanded, setExpanded] = useState("");
   const [openingFolder, setOpeningFolder] = useState(false);
@@ -205,6 +205,19 @@ export default function Library({
           return priority || titleCollator.compare(a.initial, b.initial) || titleCollator.compare(a.p.title, b.p.title);
         });
   }, [ideaMode, ideaQuery, idea.rows, candidates, ws, query, sort, onlyRecent]);
+  // Selection is a snapshot. Narrowing the results drops hidden papers and
+  // widening the search later never adds papers to an existing selection.
+  const checked = useMemo(() => new Set(selection), [selection]);
+  const multi = useMemo(
+    () => rows.filter(({ p }) => checked.has(p.id)).map(({ p }) => p.id),
+    [rows, checked],
+  );
+  useEffect(() => {
+    if (multi.length < selection.length) setSelection(multi);
+  }, [multi, selection.length]);
+  function togglePaper(id: string, enabled: boolean) {
+    setSelection(enabled ? [...multi, id] : multi.filter((value) => value !== id));
+  }
   async function showFolder(paper: Paper) {
     setFolderError(undefined);
     setOpeningFolder(true);
@@ -230,19 +243,11 @@ export default function Library({
     setExpanded("");
   }
   function startAnswer() {
-    const chosen = rows.filter(({ p }) => !multi.length || multi.includes(p.id));
+    const chosen = rows.filter(({ p }) => !multi.length || checked.has(p.id));
     setAnswer({ scope, session: performance.now(), useAll: multi.length > 0,
       papers: chosen.map(({ p, hits }) => ({ paper: p, sources: hits })) });
     requestAnimationFrame(() => answerRegion.current?.scrollIntoView({ block: "start" }));
   }
-  useEffect(() => {
-    const visible = new Set(rows.map(({ p }) => p.id));
-    setMulti((previous) =>
-      previous.every((id) => visible.has(id))
-        ? previous
-        : previous.filter((id) => visible.has(id)),
-    );
-  }, [rows]);
   const item = rows.find((r) => r.p.id === selected)?.p ?? rows[0]?.p;
   const browseCategory = (name: string) =>
     setCategoryFilter(labelKey(name) || missingLabel);
@@ -322,10 +327,8 @@ export default function Library({
           </p>
         </div>
         <div className="paper-operations">
-        {rows.some(({p})=>pendingLabels(p)) && <button onClick={()=>review(rows.filter(({p})=>!multi.length||multi.includes(p.id)).map(({p})=>p.id))}>审核分类建议</button>}
+        {rows.some(({p})=>pendingLabels(p)) && <button onClick={()=>review(rows.filter(({p})=>!multi.length||checked.has(p.id)).map(({p})=>p.id))}>审核分类建议</button>}
         <button onClick={()=>setTaskIds([])}>解析记录</button>
-        <button disabled={!rows.length} onClick={()=>setTaskIds(rows.filter(({p})=>!multi.length||multi.includes(p.id)).map(({p})=>p.id))}>
-          {multi.length?"解析所选":"解析筛选结果"}</button>
         <button className="primary" onClick={onImport}>
           <Plus />
           导入 PDF
@@ -423,6 +426,30 @@ export default function Library({
             清除筛选
           </button>
         )}
+        <div className="library-selection" role="group" aria-label="选择文献">
+          <label>
+            <input
+              type="checkbox"
+              aria-label="全选当前结果"
+              disabled={!rows.length}
+              checked={rows.length > 0 && multi.length === rows.length}
+              ref={(input) => {
+                if (input) input.indeterminate = multi.length > 0 && multi.length < rows.length;
+              }}
+              onChange={(e) => setSelection(e.currentTarget.checked ? rows.map(({ p }) => p.id) : [])}
+            />
+            <span>全选当前结果<span className="selection-total">（{rows.length}）</span></span>
+          </label>
+          <button disabled={!multi.length} onClick={() => setSelection([])}>取消选择</button>
+          <button
+            className="selection-analyze"
+            disabled={!multi.length}
+            title={multi.length ? "核对所选文献和解析设置" : "请先勾选文献或全选当前结果"}
+            onClick={() => setTaskIds(multi)}
+          >
+            AI 解析所选（{multi.length} 篇）
+          </button>
+        </div>
       </div>
       {filters && (
         <div className="inline-tools">
@@ -458,7 +485,7 @@ export default function Library({
             {idea.models.map((m) => <option key={m.name} value={m.name}>{m.name}</option>)}
           </select>}
           <button onClick={idea.retry}>重新检查本机模型</button>
-          {ideaQuery && <button className="rag-answer-action" disabled={!rows.some(({ p, hits }) => hits.length && (!multi.length || multi.includes(p.id)))} onClick={startAnswer}>
+          {ideaQuery && <button className="rag-answer-action" disabled={!rows.some(({ p, hits }) => hits.length && (!multi.length || checked.has(p.id)))} onClick={startAnswer}>
             综合回答{multi.length ? `（已选 ${multi.length} 篇）` : ""}
           </button>}
         </div>
@@ -469,7 +496,6 @@ export default function Library({
       </div>}
       {multi.length > 0 && (
         <div className="inline-tools bulk">
-          <b>已选 {multi.length} 篇</b>
           <button onClick={()=>assist(multi)}>交给 AI 助手</button>
           <button onClick={() => setOrganizeIds([...multi])}>
             <Tags />
@@ -488,7 +514,6 @@ export default function Library({
             <Tag />
             添加
           </button>
-          <button onClick={() => setMulti([])}>取消选择</button>
         </div>
       )}
       {pending && (
@@ -539,12 +564,8 @@ export default function Library({
                 ws={ws}
                 onFolder={() => void showFolder(p)}
                 openingFolder={openingFolder}
-                checked={multi.includes(p.id)}
-                onCheck={(checked) =>
-                  setMulti((ids) =>
-                    checked ? [...ids, p.id] : ids.filter((id) => id !== p.id),
-                  )
-                }
+                checked={checked.has(p.id)}
+                onCheck={(enabled) => togglePaper(p.id, enabled)}
                 onFavorite={() => {
                   void edit([p.id], (paper) => {
                     paper.favorite = !paper.favorite;
@@ -591,15 +612,9 @@ export default function Library({
                 <input
                   type="checkbox"
                   aria-label={"选择 " + p.title}
-                  checked={multi.includes(p.id)}
+                  checked={checked.has(p.id)}
                   onClick={(e) => e.stopPropagation()}
-                  onChange={(e) =>
-                    setMulti(
-                      e.target.checked
-                        ? [...multi, p.id]
-                        : multi.filter((id) => id !== p.id),
-                    )
-                  }
+                  onChange={(e) => togglePaper(p.id, e.currentTarget.checked)}
                 />
                 <div className="row-text">
                   <strong>{p.title}</strong>

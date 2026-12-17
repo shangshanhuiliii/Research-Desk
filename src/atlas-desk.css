@@ -78,9 +78,10 @@
 .ga-scope .ga-bulk-ai {
   background:var(--accent-soft);color:var(--accent);font-weight:600;padding-inline:12px;border-color:transparent;
 }
-.ga-scope .ga-bulk-ai:hover {background:var(--accent);color:#fff}
+.ga-scope .ga-bulk-ai:hover:not(:disabled) {background:var(--accent);color:#fff}
 .ga-scope .ga-bulk-clear {color:var(--accent)}
-.ga-results-head label {cursor:pointer;gap:10px}
+.ga-results-head label {cursor:pointer;gap:7px}
+.ga-results-head label>span {white-space:nowrap;font-size:12px;color:var(--muted)}
 .ga-results-head input,.ga-card input[type=checkbox] {
   cursor:pointer;accent-color:var(--accent);width:15px;height:15px;flex:none;margin:0;
 }

@@ -144,6 +144,40 @@ try {
   const cards = ".paper-card .card-title", list = ".paper-row strong";
   await waitOrder(page, cards, ordered);
   assert.equal(await page.locator(".paper-card [draggable=true]").count(), 0);
+  const selectAll = page.getByRole("checkbox", { name: "全选当前结果", exact: true });
+  const analyze = (count) => button(page, `AI 解析所选（${count} 篇）`);
+  assert(await analyze(0).isDisabled());
+  assert(!(await selectAll.isChecked()));
+  await first.getByRole("checkbox").check();
+  assert(await analyze(1).isEnabled());
+  assert(await selectAll.evaluate((box) => box.indeterminate));
+  await button(page, "列表视图").click();
+  await page.getByRole("checkbox", { name: "选择 Metadata survey" }).check();
+  assert(await analyze(2).isEnabled());
+  await button(page, "卡片视图").click();
+  await search.fill("agent");
+  assert(await analyze(1).isEnabled());
+  await selectAll.check();
+  assert(await analyze(2).isEnabled());
+  await search.clear();
+  assert(await selectAll.evaluate((box) => box.indeterminate));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await selectAll.click({ trial: true });
+  await button(page, "取消选择").click({ trial: true });
+  await analyze(2).click();
+  const taskDialog = page.getByRole("dialog", { name: "解析任务" });
+  await taskDialog.waitFor();
+  assert.deepEqual(
+    await taskDialog.locator(".at-entry strong").allTextContents(),
+    ["Agent 2", "agent 10"],
+  );
+  await button(taskDialog, "关闭解析任务").click();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await selectAll.check();
+  assert(await analyze(4).isEnabled());
+  await button(page, "取消选择").click();
+  assert(await analyze(0).isDisabled());
+  assert.equal(await page.locator(".paper-card input:checked").count(), 0);
   const folders = [];
   const fallbackPath = "D:\\测试文献库\\论文";
   let folderUnavailable = false;
@@ -329,7 +363,7 @@ try {
     .getByText(abstract, { exact: true })
     .waitFor();
   assert.deepEqual(errors, []);
-  console.log("PASS: reader tabs, folder actions, alphabetical cards/lists and filters, legacy backup restore, summaries and search.");
+  console.log("PASS: reader tabs, folder actions, explicit AI selection, alphabetical cards/lists and filters, legacy backup restore, summaries and search.");
 } finally {
   await browser?.close();
   await new Promise((resolve, reject) =>
