@@ -4,6 +4,11 @@
 
 研读台是面向个人科研者的中文桌面 Web 应用。一篇 PDF 从收集箱进入文献库后，用户可以在阅读器里把某段原文存为批注，再从项目矩阵引用这条批注。点击矩阵中的出处，会打开当时引用的 PDF 版本和原段。
 
+## AI 助手与 Atlas
+
+- [AssistantDesk](src/AssistantDesk.tsx) 选择论文和任务。[AssistantChat](src/AssistantChat.tsx) 在主页面及阅读侧栏共用问答预览、历史与来源。取材和服务端请求见 [AI 解析流程](docs/architecture/AI解析流程.md)。
+- [AtlasDesk](src/AtlasDesk.tsx) 是当前库的工作区。[AtlasSpaceEditor](src/AtlasSpaceEditor.tsx) 管理专题成员和方向。[AtlasReports](src/AtlasReports.tsx) 展示可外部编辑的 Markdown。详见 [专题与迁移](docs/architecture/跨论文研究与迁移.md)。
+
 ## 程序在哪里运行
 
 | 位置 | 职责 | 源码入口 |
