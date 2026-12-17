@@ -252,7 +252,7 @@ try {
   await restored.getByRole("heading", { name: "工作概览" }).waitFor();
   async function restore(bytes) {
     const closeToast = restored.locator(".toast button");
-    if (await closeToast.isVisible()) await closeToast.click();
+    await closeToast.evaluateAll(buttons => buttons.forEach(button => button.click()));
     await restored.locator('input[type=file][accept=".zip"]').setInputFiles({
       name: "fixture.zip",
       mimeType: "application/zip",

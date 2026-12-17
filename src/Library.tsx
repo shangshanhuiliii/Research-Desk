@@ -20,6 +20,8 @@ import {
 } from "lucide-react";
 import type { Workspace, Change, Jump, Paper, Status } from "./model";
 import { locate, type Hit } from "./search";
+import {openReaderTab} from "./ReaderWindow";
+import {originalAbstract} from "./summaryPreview";
 import PaperCard from "./PaperCard";
 import { useIdeaSearch } from "./ragSearch";
 import RagAnswer from "./RagAnswer";
@@ -109,6 +111,9 @@ export default function Library({
   onlyRecent: boolean;
   notify: (s: string) => void;
 }) {
+  const study = (id:string) => {
+    if(!openReaderTab(libraryId,id,undefined,true))notify("请允许研读台打开新标签页。");
+  };
   const [selected, setSelected] = useState(""),
     [multi, setMulti] = useState<string[]>([]),
     [panel, setPanel] = useState(true);
@@ -518,6 +523,7 @@ export default function Library({
                     paper.favorite = !paper.favorite;
                   }).catch(() => {});
                 }}
+                onStudy={() => study(p.id)}
                 onRead={() => openPaper(p.id)}
                 onEdit={() => setEditingId(p.id)}
                 onOrganize={() => setOrganizeIds([p.id])}
@@ -599,6 +605,7 @@ export default function Library({
             <h2>{item.title}</h2>
             <p>{[item.authors, item.year].filter(Boolean).join(" · ")}</p>
             <div className="inline-tools">
+              <button onClick={() => study(item.id)}>论文研读</button>
               <button className="primary" onClick={() => openPaper(item.id)}>
                 <BookOpen />
                 阅读
@@ -659,7 +666,7 @@ export default function Library({
               </button>
             </div>
             <h4>摘要</h4>
-            <p>{item.abstract || "尚未填写摘要"}</p>
+            <p>{originalAbstract(item,ws) || "尚未识别摘要，请核对原文"}</p>
             <h4>论文总结</h4>
             {(item.manualSummary || item.aiSummary) && (
               <p>{item.manualSummary || item.aiSummary?.text}</p>

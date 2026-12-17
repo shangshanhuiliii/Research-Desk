@@ -12,6 +12,7 @@ interface Props {
   onCheck: (checked: boolean) => void;
   onFavorite: () => void;
   onRead: () => void;
+  onStudy: () => void;
   onFolder: () => void;
   openingFolder: boolean;
   onEdit: () => void;
@@ -28,6 +29,7 @@ export default function PaperCard({
   onCheck,
   onFavorite,
   onRead,
+  onStudy,
   onFolder,
   openingFolder,
   onEdit,
@@ -133,6 +135,7 @@ export default function PaperCard({
           <PencilLine />
           {hasSavedSummary ? "编辑总结" : "写总结"}
         </button>
+        <button className="card-read" onClick={onStudy} title={Object.values(paper.readings??{}).some(r=>r.analysis)?"已有论文解析":"打开研读工作区"}>论文研读</button>
         <button className="card-read" onClick={onRead}>
           <BookOpen />
           阅读论文

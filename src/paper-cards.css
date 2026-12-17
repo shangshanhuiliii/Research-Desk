@@ -293,6 +293,7 @@
   margin-top: 8px;
 }
 .paper-card footer {
+  flex-wrap: wrap;
   margin-top: auto;
   padding: 16px 0 12px;
   justify-content: space-between;

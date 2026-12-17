@@ -38,6 +38,7 @@ import { normalizedRects, PageEvidence, quoteTarget, type Box, type Mark, type T
 import "pdfjs-dist/web/pdf_viewer.css";
 import type { Change, Jump, Workspace } from "./model";
 import "./reader.css";
+import StudyPane, { StudyNav, type StudyMode } from "./StudyPane";
 
 type OutlineItem = { title: string; page: number; depth: number };
 
@@ -103,6 +104,7 @@ type ReaderProps = {
   ws: Workspace;
   paperId: string;
   target?: Jump;
+  study?: boolean;
   change: Change;
   onBack: () => void;
   notify: (msg: string) => void;
@@ -230,6 +232,7 @@ function ReadingSession({
   ws,
   paperId,
   target,
+  study = false,
   change,
   onBack,
   notify,
@@ -250,8 +253,12 @@ function ReadingSession({
     [inputPage, setInputPage] = useState("1");
   const [zoom, setZoom] = useState(saved?.zoom ?? 1);
   const [laneWidth, setLaneWidth] = useState(0);
-  const [left, setLeft] = useState(() => window.innerWidth > 820);
-  const [right, setRight] = useState(() => window.innerWidth > 1100);
+  const [workspace, setWorkspace] = useState(study);
+  const [mode, setMode] = useState<StudyMode>(study && !target ? "overview" : "pdf");
+  const showPdf = mode === "pdf" || mode === "compare";
+  const [left, setLeft] = useState(() => !study && window.innerWidth > 820);
+  const [right, setRight] = useState(() => !study && window.innerWidth > 1100);
+  const [dirty, setDirty] = useState(false);
   const [lw, setLw] = useState(214),
     [rw, setRw] = useState(276);
   const [tab, setTab] = useState<Tab>("outline"),
@@ -273,6 +280,17 @@ function ReadingSession({
   const [activeNotesTab, setActiveNotesTab] = useState<"notes" | "marks">(
     "notes",
   );
+  const selectMode = (next: StudyMode) => {
+    if (!workspace) setWorkspace(true);
+    setMode(next);
+    setLeft(false);
+    setRight(next === "topics" && window.innerWidth > 820);
+    setSelection(undefined);
+  };
+  const toggleNotes = () => {
+    if (mode === "compare" && !right) setMode("analysis");
+    setRight(!right);
+  };
   const pendingJump = useRef<Jump | undefined>(target ?? saved);
   const repair = useRef<HTMLInputElement>(null),
     searchBox = useRef<HTMLInputElement>(null);
@@ -352,7 +370,7 @@ function ReadingSession({
   }, [savePosition]);
   const track = useCallback(() => {
     const s = scroll.current, viewer = current.current.book?.viewer;
-    if (!s || !viewer?.pagesCount || pendingJump.current) return;
+    if (!s || !viewer?.pagesCount || pendingJump.current || s.closest("[inert]")) return;
     const top = s.getBoundingClientRect().top;
     let low = 0,
       high = viewer.pagesCount - 1;
@@ -530,6 +548,7 @@ function ReadingSession({
         setFocus(false);
         return;
       }
+      if (!showPdf || (e.target as HTMLElement).closest(".study-pane, .study-nav, [role=separator]")) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
         e.preventDefault();
         setFocus(false);
@@ -548,7 +567,7 @@ function ReadingSession({
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [go, page, pageCount]);
+  }, [go, page, pageCount, showPdf]);
   const capture = () => {
     const sel = window.getSelection();
     if (!sel?.rangeCount || sel.isCollapsed) {
@@ -626,6 +645,7 @@ function ReadingSession({
       setSelectedId(id);
       setExternalSource(undefined);
       setActiveNotesTab(kind === "note" ? "notes" : "marks");
+      if (mode === "compare") setMode("pdf");
       setRight(true);
       setFocus(false);
       notify(kind === "note" ? "已建立笔记" : "批注已保存");
@@ -644,6 +664,7 @@ function ReadingSession({
     setRight(true);
     setFocus(false);
     setActiveNotesTab("marks");
+    if (mode === "compare") setMode("pdf");
     const mark = notes.find((n) => n.id === id);
     if (mark?.source) openJump(mark.source);
     requestAnimationFrame(() =>
@@ -697,11 +718,12 @@ function ReadingSession({
     await savePosition();
     onBack();
   };
-  const leftVisible = left && !focus,
+  const leftVisible = left && !focus && showPdf,
     rightVisible = right && !focus;
   return (
     <section
-      className={"rd" + (focus ? " rd-focus" : "")}
+      className={"rd" + (focus ? " rd-focus" : "") + (workspace ? " rd-study" : "")}
+      data-layout={mode}
       style={
         { "--rd-left": lw + "px", "--rd-right": rw + "px" } as CSSProperties
       }
@@ -712,7 +734,7 @@ function ReadingSession({
             <ArrowLeft />
           </Tool>
           <div className="rd-title">
-            <small>论文阅读</small>
+            <small>{workspace ? "论文研读" : "论文阅读"}</small>
             <strong title={paper?.title}>{paper?.title ?? "文献不存在"}</strong>
           </div>
           <div className="rd-header-tools">
@@ -721,6 +743,7 @@ function ReadingSession({
                 aria-label="选择附件版本"
                 value={hash}
                 onChange={(e) => {
+                  if (dirty && !window.confirm("研读稿有未保存的编辑。放弃修改并切换版本？")) return;
                   setActiveHit(undefined);
                   openJump({ hash: e.target.value, page: 1 });
                 }}
@@ -732,17 +755,18 @@ function ReadingSession({
                 ))}
               </select>
             )}
-            <Tool
+            {!workspace && <Tool label="论文研读" action={() => selectMode("overview")}><BookOpen /></Tool>}
+            {showPdf && <Tool
               label="显示或隐藏导航栏"
               active={left}
               action={() => setLeft(!left)}
             >
               {left ? <PanelLeftClose /> : <PanelLeftOpen />}
-            </Tool>
+            </Tool>}
             <Tool
               label="显示或隐藏笔记栏"
               active={right}
-              action={() => setRight(!right)}
+              action={toggleNotes}
             >
               {right ? <PanelRightClose /> : <PanelRightOpen />}
             </Tool>
@@ -756,7 +780,25 @@ function ReadingSession({
           <X size={14} /> 退出沉浸 <kbd>Esc</kbd>
         </button>
       )}
+      {!focus && workspace && (
+        <StudyNav mode={mode} selectMode={selectMode} />
+      )}
       <div className="rd-work">
+        {workspace && paper && hash && (
+          <StudyPane key={hash} {...{ mode, ws, paper, libraryId, hash, change, notify }}
+            onDirty={setDirty}
+            onCite={(number, quote) => {
+              if (!Number.isInteger(number) || number < 1 || number > pageCount) {
+                notify("当前版本没有这一页，请核对页码。");
+                return;
+              }
+              selectMode(window.innerWidth > 740 ? "compare" : "pdf");
+              openJump({ hash, page: number, quote });
+            }}
+            onSaveSource={source => add("note", source)}
+            onRead={() => selectMode("analysis")}
+          />
+        )}
         {leftVisible && (
           <>
             <aside className="rd-left">
@@ -899,7 +941,7 @@ function ReadingSession({
             <ResizeBar side="left" resize={setLw} />
           </>
         )}
-        <main className={"rd-stage rd-theme-" + theme}>
+        <main inert={!showPdf} className={"rd-stage rd-theme-" + theme + (showPdf ? "" : " rd-parked")}>
           {!focus && (
             <div className="rd-toolbar">
               <div className="rd-tool-group">
@@ -1122,7 +1164,12 @@ function ReadingSession({
                           className="rd-note-jump"
                           onClick={() => {
                             setSelectedId(n.id);
-                            if (n.source) openJump(n.source);
+                            if (n.source) {
+                              if (n.source.hash !== hash && dirty && !window.confirm("研读稿有未保存的编辑。放弃修改并打开引用版本？")) return;
+                              if (!showPdf) setMode("pdf");
+                              if (window.innerWidth < 821) setRight(false);
+                              openJump(n.source);
+                            }
                           }}
                         >
                           {n.kind === "highlight" ? (

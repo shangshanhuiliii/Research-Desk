@@ -45,6 +45,9 @@ export function getSummaryPreview(
 ): { label: string; text: string } {
   if (paper.manualSummary?.trim())
     return { label: "手写总结", text: paper.manualSummary.trim() };
+  const current = ws.reading[paper.id]?.hash || paper.files[0];
+  const overview = paper.readings?.[current]?.overview;
+  if(overview?.trim())return {label:"论文概览",text:overview.replace(/^#+.*$/gm,"").replace(/[*_`]/g,"").trim()};
   if (paper.aiSummary?.text.trim())
     return { label: "AI 总结", text: paper.aiSummary.text.trim() };
   const text = originalAbstract(paper, ws);

@@ -27,6 +27,7 @@ import {
   Keyboard,
 } from "lucide-react";
 import { Projects, Notes, Inbox } from "./Collections";
+import {version} from "./version";
 import Library from "./Library";
 import { RagSettings } from "./RagSettings";
 import { openReaderTab } from "./ReaderWindow";
@@ -425,7 +426,7 @@ export default function App() {
               <img src="/mark.svg" alt="" />
               <div>
                 <b>研读台</b>
-                <small>个人科研工作台</small>
+                <small>个人科研工作台 · v{version}</small>
               </div>
             </div>
             <button
