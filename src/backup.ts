@@ -57,6 +57,10 @@ function validateWorkspace(raw: unknown): Workspace {
       "已完成的索引缺少页文本。",
     );
   }
+  const textRow=(r:unknown)=> record(r) && Object.values(r).every(v=>typeof v==="string");
+  if(ws.atlas!==undefined)requireValue(record(ws.atlas) && hashPattern.test(ws.atlas.fingerprint)
+    && ws.atlas.complete===true && [ws.atlas.questions,ws.atlas.osu].every(a=>Array.isArray(a)&&a.every(textRow)),
+    "研究库扩展题录损坏。");
   const paperIds = new Set<string>(),
     projectIds = new Set<string>(),
     noteIds = new Set<string>();
@@ -70,6 +74,7 @@ function validateWorkspace(raw: unknown): Workspace {
   for (const p of ws.papers) {
     requireValue(record(p), "论文记录损坏。");
     addId(paperIds, p.id);
+    if(p.atlas!==undefined)requireValue(textRow(p.atlas),"原始手册记录错误。");
     requireValue(
       optionalText(p.manualSummary) &&
         (p.aiSummary === undefined ||

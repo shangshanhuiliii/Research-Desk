@@ -5,6 +5,7 @@ import { currentId, syncLibraryFiles } from "./storage";
 import "./import-pdfs.css";
 
 interface Props {
+  children?:import("react").ReactNode;
   busy: boolean;
   drag: boolean;
   result: string;
@@ -17,6 +18,7 @@ interface Props {
 }
 
 export default function ImportPdfs({
+  children,
   busy,
   drag,
   result,
@@ -125,6 +127,7 @@ export default function ImportPdfs({
           <p>{busy ? "正在导入和提取正文，已导入的论文可以先去收集箱整理。" : result}</p>
         </div>
       )}
+      {children}
     </main>
   );
 }

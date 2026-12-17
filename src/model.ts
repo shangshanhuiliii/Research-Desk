@@ -1,6 +1,7 @@
 export type Status = "待读" | "在读" | "已读";
 export type Area = "home" | "import" | "inbox" | "library" | "projects" | "notes";
 export interface Paper {
+  atlas?:Record<string,string>;
   id: string;
   title: string;
   authors: string;
@@ -63,6 +64,7 @@ export interface Cell {
   sources: string[];
 }
 export interface Workspace {
+  atlas?: {questions:Record<string,string>[];osu:Record<string,string>[];fingerprint:string;complete:boolean};
   version: 1;
   librarySort?: "自动" | "最近添加" | "标题顺序";
   papers: Paper[];

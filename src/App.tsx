@@ -33,6 +33,7 @@ import { RagSettings } from "./RagSettings";
 import { openReaderTab } from "./ReaderWindow";
 import { useAppTheme, useNotice, workspaceShortcut } from "./windowUi";
 import Home from "./Home";
+import AtlasImport from "./AtlasImport";
 import ImportPdfs from "./ImportPdfs";
 import {
   emptyWorkspace,
@@ -549,7 +550,19 @@ export default function App() {
                   onFolder={() => selectFiles(folder.current)}
                   onInbox={() => go("inbox")}
                   onDismissInterrupted={dismissInterruptedImport}
-                />
+                >
+                  <AtlasImport disabled={busy||settingsBusy} notify={notify} osu={ws.atlas?.osu}
+                    onBusy={setSettingsBusy}
+                    onDone={id=>{void dataAction(async()=>{
+                      setWs(await readLibrary(id));
+                      setLibraryId(id);
+                      setImportResult("");
+                      setQuery("");
+                      setProjectId(null);
+                      go("library");
+                      void resumeIndexing(setWs).catch(e=>notify(label(e)));
+                    })}}/>
+                </ImportPdfs>
               </div>
               <div hidden={area !== "library"}>
                 <Library
