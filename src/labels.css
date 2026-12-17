@@ -1,0 +1,13 @@
+.label-review{width:min(740px,95vw);margin:auto;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:14px;padding:20px;max-height:92dvh}
+.label-review[open]{display:flex;flex-direction:column}.label-review::backdrop{background:#17183566}
+.label-review header,.label-review footer,.lr-row,.label-review label{display:flex;align-items:center;gap:9px}
+.label-review header,.label-review footer{justify-content:space-between}
+.label-review section{min-height:0;overflow:auto;margin-block:14px;overscroll-behavior:contain}
+.label-review h2{margin:0;font-size:20px}.label-review p,.label-review small{font-size:13px;color:var(--muted)}
+.label-review fieldset{border:1px solid var(--line);min-width:0;border-radius:9px;margin-bottom:15px}
+.label-review legend{max-width:100%;font-weight:600;font-size:14px}
+.lr-row{margin-top:7px;font-size:13px}.lr-row>label{min-width:84px}
+.lr-row>input{flex:1;min-width:0;padding:6px}
+.lib-refine{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.lib-refine input{width:min(240px,100%)}
+.paper-operations{margin-left:auto}.paper-operations button:not(.primary){background:var(--surface);border:1px solid var(--line);border-radius:7px;padding:7px 10px}
+@media(max-width:830px){.library-page .page-title{flex-wrap:wrap}.paper-operations{justify-content:flex-start;margin-left:0}}

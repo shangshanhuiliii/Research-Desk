@@ -20,6 +20,8 @@ import {
 } from "lucide-react";
 import type { Workspace, Change, Jump, Paper, Status } from "./model";
 import { locate, type Hit } from "./search";
+import LabelReview, {canonical,pendingLabels} from "./LabelReview";
+import {splitTags as extraTags} from "./organization";
 import AnalysisTasks from "./AnalysisTasks";
 import {openReaderTab} from "./ReaderWindow";
 import {originalAbstract} from "./summaryPreview";
@@ -112,6 +114,8 @@ export default function Library({
   onlyRecent: boolean;
   notify: (s: string) => void;
 }) {
+  const [additionalTags,refine] = useState("");
+  const [reviewIds,review]=useState<string[]>();
   const [taskIds,setTaskIds]=useState<string[]>();
   const study = (id:string) => {
     if(!openReaderTab(libraryId,id,undefined,true))notify("请允许研读台打开新标签页。");
@@ -158,7 +162,7 @@ export default function Library({
     papers: { paper: Paper; sources: Jump[] }[];
   }>();
   const answerRegion = useRef<HTMLDivElement>(null);
-  const scope = JSON.stringify([ideaMode, ideaQuery, categoryFilter, tagFilter, status, onlyFavorites, onlyRecent]);
+  const scope = JSON.stringify([ideaMode, ideaQuery, categoryFilter, tagFilter, additionalTags, status, onlyFavorites, onlyRecent]);
   const inboxCount = ws.papers.filter((p) => p.inbox).length;
   const papers = useMemo(
     () => ws.papers.filter((p) => (!ideaMode && includeInbox) || !p.inbox),
@@ -175,6 +179,7 @@ export default function Library({
   const candidates = useMemo(
     () => papers.filter((p) =>
       (!onlyFavorites || p.favorite) &&
+      extraTags(additionalTags).every(t=>p.tags.some(label=>labelKey(canonical(t))===labelKey(canonical(label)))) &&
       (!onlyRecent || ws.reading[p.id]) &&
       (status === "全部状态" || p.status === status) &&
       (!categoryFilter || (labelKey(p.category ?? "") || missingLabel) === categoryFilter) &&
@@ -182,7 +187,7 @@ export default function Library({
         ? !p.tags.some((t) => labelKey(t))
         : p.tags.some((t) => labelKey(t) === tagFilter)))
     ),
-    [papers, onlyFavorites, onlyRecent, ws.reading, status, categoryFilter, tagFilter],
+    [papers, onlyFavorites, onlyRecent, ws.reading, status, categoryFilter, tagFilter, additionalTags],
   );
   const idea = useIdeaSearch(ws, candidates, ideaQuery, ideaMode);
   const rows = useMemo(() => {
@@ -297,6 +302,7 @@ export default function Library({
   }
   return (
     <main className="page library-page">
+      {reviewIds && <LabelReview ids={reviewIds} ws={ws} change={change} notify={notify} close={()=>review(undefined)}/>}
       {taskIds && <AnalysisTasks libraryId={libraryId} ws={ws} ids={taskIds} change={change} notify={notify} onClose={()=>setTaskIds(undefined)}/>}
       <header className="page-title">
         <div>
@@ -309,6 +315,7 @@ export default function Library({
           </p>
         </div>
         <div className="paper-operations">
+        {rows.some(({p})=>pendingLabels(p)) && <button onClick={()=>review(rows.filter(({p})=>!multi.length||multi.includes(p.id)).map(({p})=>p.id))}>审核分类建议</button>}
         <button onClick={()=>setTaskIds([])}>解析记录</button>
         <button disabled={!rows.length} onClick={()=>setTaskIds(rows.filter(({p})=>!multi.length||multi.includes(p.id)).map(({p})=>p.id))}>
           {multi.length?"解析所选":"解析筛选结果"}</button>
@@ -396,12 +403,13 @@ export default function Library({
           value={tagFilter}
           onChange={setTagFilter}
         />
-        {(categoryFilter || tagFilter || status !== "全部状态") && (
+        {(categoryFilter || tagFilter || additionalTags || status !== "全部状态") && (
           <button
             className="clear-browse"
             onClick={() => {
               setCategoryFilter("");
               setTagFilter("");
+              refine("");
               setStatus("全部状态");
             }}
           >
@@ -420,6 +428,10 @@ export default function Library({
               <option key={s}>{s}</option>
             ))}
           </select>
+          <label className="lib-refine">同时包含
+            <input list="ydt-existing-tags" placeholder="标签之间用顿号分隔" value={additionalTags} onChange={e=>refine(e.target.value)}/>
+            <datalist id="ydt-existing-tags">{tags.map(t=><option key={t} value={t}/>)}</datalist>
+          </label>
           {!ideaMode && inboxCount > 0 && (
             <label className="card-inbox-filter">
               <input

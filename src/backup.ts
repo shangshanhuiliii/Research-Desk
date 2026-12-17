@@ -92,6 +92,12 @@ function validateWorkspace(raw: unknown): Workspace {
         p.files.every((h) => Object.hasOwn(ws.files, h)),
       "论文元数据或附件引用损坏。",
     );
+    if(p.readings!==undefined)requireValue(record(p.readings) && Object.entries(p.readings).every(([hash,r])=>
+      p.files.includes(hash) && record(r) && [r.abstract,r.overview,r.analysis,r.revision].every(s=>typeof s==="string")
+    ),"论文研读稿索引错误。");
+    if(p.labelReviews!==undefined)requireValue(record(p.labelReviews) && Object.entries(p.labelReviews).every(([hash,r])=>
+      p.files.includes(hash) && record(r) && typeof r.revision==="string" && record(r.applied) && Object.values(r.applied).every(strings)
+    ),"分类审核信息错误。");
   }
   for (const project of ws.projects) {
     requireValue(record(project), "项目记录损坏。");
