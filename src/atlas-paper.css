@@ -75,6 +75,9 @@
 }
 .ga-paper-hero h2[data-long=true] { font-size: clamp(20px, 3.3cqi, 28px); letter-spacing: -.02em; line-height: 1.35; }
 .ga-paper-subtitle { font-size: 15px; line-height: 1.58; color: color-mix(in srgb, var(--muted) 68%, var(--ink)); }
+.ga-paper .ga-subtopics {margin-top:12px;gap:7px}
+.ga-paper .ga-subtopics button {padding:3px 8px;font-size:13px}
+.ga-paper .ga-subtopics + .ga-paper-authors {margin-top:12px}
 .ga-paper-authors, .ga-paper-meta {
   color: var(--muted);
   line-height: 1.5;

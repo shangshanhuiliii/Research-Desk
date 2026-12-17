@@ -1,10 +1,11 @@
 import type { Paper, Workspace } from "./model";
+import { directionCatalog, directionName } from "./directions";
+import { seedDirections } from "./directionRules.mjs";
 import { originalAbstract } from "./summaryPreview";
 import { readingChapters } from "./search";
 import { atlasLabels, labelFields } from "./atlasLabels";
 
 export const shortName = (p:Paper) => p.atlas?.简称 || p.title;
-export const category = (p:Paper) => p.category?.trim() || "未分类";
 export const guideOrder = [44,50,116,281,74,283,120,243,200,54,89,37,241,165,181,129,45,10,39,55,83,257,286,110,65,75,134,249,41,16,8,9,5];
 export const unique = (a:string[])=>[...new Set(a.filter(Boolean))];
 
@@ -23,15 +24,24 @@ export function atlasHash(p:Paper, ws:Workspace) {
   return p.files.find(h=>h===ws.reading[p.id]?.hash) || p.atlas?.SHA256 || p.files[0];
 }
 
-export function metadata(p:Paper, hash=p.atlas?.SHA256 || p.files[0]) {
+export function metadata(p:Paper, hash=p.atlas?.SHA256 || p.files[0], catalog=seedDirections, override?:string) {
   const row = hash === (p.atlas?.SHA256 || p.files[0]) ? p.atlas : undefined;
   const labels = atlasLabels(p,hash);
   const fields = labels.fields;
+  labels.primary=override?.trim() || directionName(labels.primary,catalog);
+  if (override?.trim()) labels.preview=false;
+  fields.主类=labels.primary==="未分类" ? [] : [labels.primary];
+  if(labels.suggested.主类)labels.suggested.主类=labels.suggested.主类.map(v=>directionName(v,catalog));
   // A list of variables is useful for filtering but should not hide a full research question.
   const questions = fields.核心问题;
   const question = questions.find(t=>/[？?]$/.test(t)) || row?.问题 ||
     overviewQuestion(p.readings?.[hash]?.overview) || questions.join("、");
   return {hash,labels,sub:fields.细分方向,env:fields.研究环境,question,related:fields.关联方向};
+}
+
+export function libraryClassifications(ws:Workspace, overrides?:Record<string,string>) {
+  const catalog=directionCatalog(ws);
+  return new Map(ws.papers.map(p=>[p.id,metadata(p,atlasHash(p,ws),catalog,overrides?.[p.id]).labels]));
 }
 
 export function searchText(p:Paper, ws:Workspace) {
@@ -82,15 +92,15 @@ function readingComparison(p:Paper, hash:string) {
   };
 }
 
-export function comparison(p:Paper, ws:Workspace) {
+export function comparison(p:Paper, ws:Workspace, override?:string) {
   const hash = atlasHash(p,ws);
   const main = hash === (p.atlas?.SHA256 || p.files[0]);
   const row = main ? p.atlas : undefined;
   const draft = readingComparison(p,hash);
-  const {labels,question} = metadata(p,hash);
+  const {labels,question} = metadata(p,hash,directionCatalog(ws),override);
   const summary = plain(p.readings?.[hash]?.overview?.replace(/^# .*\n/,"") || "");
   return {
-    "研究主题":labels.primary+(labels.preview?"（AI 待审）":""),
+    "研究方向":labels.primary+(labels.preview?"（AI 待审）":""),
     "研究问题":question || draft.question,
     "概览与摘要": summary.slice(0,350) || (main && (p.manualSummary || p.aiSummary?.text)) ||
       originalAbstract({...p,files:[hash],abstract:main?p.abstract:""},ws),
@@ -104,16 +114,16 @@ export function comparison(p:Paper, ws:Workspace) {
     "原文定位": [row?.原文定位,row?.核读范围].filter(Boolean).join(" · ") || draft.location,
     "分类与标签":p.tags.join(" · "),
     "AI 分类建议（待审）":labelFields.filter(k=>labels.suggested[k]?.length)
-      .map(k=>k+" · "+labels.suggested[k]!.join("、")).join("\n"),
+      .map(k=>(k==="细分方向"?"研究主题":k)+" · "+labels.suggested[k]!.join("、")).join("\n"),
     "个人记录":ws.notes.filter(n=>n.paperId===p.id && n.kind!=="bookmark" && (!n.source || n.source.hash===hash))
       .map(n=>[n.source && "第 "+n.source.page+" 页",n.body||n.source?.quote].filter(Boolean).join(" · ")).join("\n\n"),
   };
 }
-export function exportAtlas(papers:Paper[], ws:Workspace) {
+export function exportAtlas(papers:Paper[], ws:Workspace, overrides?:Record<string,string>) {
   const md = papers.map(p=>[
     "## " + shortName(p),p.atlas?.简称 && p.title,
     [p.year,p.authors,p.atlas?.原文入口].filter(Boolean).join(" · "),
-    ...Object.entries(comparison(p,ws)).filter(([,text])=>text).map(([title,text])=>"### "+title+"\n\n"+text),
+    ...Object.entries(comparison(p,ws,overrides?.[p.id])).filter(([,text])=>text).map(([title,text])=>"### "+title+"\n\n"+text),
   ].filter(Boolean).join("\n\n")).join("\n\n---\n\n");
   const link = document.createElement("a");
   link.href=URL.createObjectURL(new Blob(["# GUI Atlas · 文献笔记\n\n"+md],{type:"text/markdown;charset=utf-8"}));

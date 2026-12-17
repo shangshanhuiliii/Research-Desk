@@ -3,6 +3,7 @@ import { originalAbstract } from "./summaryPreview";
 import { getLibraryFile } from "./storage";
 import { indexReading } from "./readingIndex";
 import { readReading, writeReading } from "./readingFiles";
+import { proposedDirection } from "./directionRules.mjs";
 import { splitAnalysis } from "./analysisMarkdown.mjs";
 
 export type FilePlan = {
@@ -10,12 +11,14 @@ export type FilePlan = {
   blocked: boolean; status?: Receipt["status"];
 };
 export type Preview = {
+  directions?:string[];
   ticket: string; endpoint: string; model: string; prompt: string;
   version: string; limit: number; files: FilePlan[];
 };
 export type Receipt = {
   id: string; started: number; hash: string; model: string; version: string;
   status: "completed" | "review" | "failed"; hasText?: boolean;
+  addedDirection?:string; directions?:string[];
   error?: string; seconds: number; text?: string;
   usage?: { input_tokens?: number; output_tokens?: number };
 };
@@ -65,8 +68,10 @@ export async function saveAnalysis(
     ...data, revision: previous.revision,
     abstract: data.abstract || previous.abstract,
   });
-  await indexReading(change, paperId, hash, docs);
-  return { status: "已完成", reason: "" };
+  // A prior request may have proposed this name but failed to save its Markdown.
+  const enroll=record.directions && proposedDirection(data.analysis,[]);
+  await indexReading(change, paperId, hash, docs, enroll);
+  return { status: "已完成", reason: record.addedDirection ? "新增研究方向 · "+record.addedDirection : "" };
 }
 
 // Use a shared cursor. A pause stops dispatch but lets already paid calls settle.

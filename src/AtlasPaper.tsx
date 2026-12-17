@@ -8,7 +8,7 @@ import type { Change, Jump, Paper, Workspace } from "./model";
 import { openReaderTab } from "./ReaderWindow";
 import { originalAbstract } from "./summaryPreview";
 import { type metadata, shortName } from "./atlasView";
-import { facetKeys, facetTitles, facetValues, isProposal } from "./AtlasFacets";
+import { facetKeys, facetTitles, facetValues, isProposal, TopicTags } from "./AtlasFacets";
 import { figureUrl, readReading } from "./readingFiles";
 import { indexReading } from "./readingIndex";
 import { readingChapters, type ReadingHit } from "./search";
@@ -20,6 +20,8 @@ import "./atlas-paper.css";
 type Props = {
   paper: Paper;
   labels: ReturnType<typeof metadata>;
+  activeTopic: string;
+  chooseTopic: (name:string)=>void;
   setEdition: (hash:string)=>void;
   browse: (key:"cat"|keyof typeof facetTitles, value:string)=>void;
   ws: Workspace;
@@ -82,7 +84,7 @@ export default function AtlasPaper(props: Props) {
 
 function PaperDetail({
   ws, libraryId, paper, change, notify, open, pdf, prev, next, compared, toggleCompare,
-  favorite, organize, analyze, assist, labels, setEdition, browse,
+  favorite, organize, analyze, assist, labels, setEdition, browse, activeTopic, chooseTopic,
 }: Props) {
   const [tab, setTab] = useState<Tab>("论文概览");
   const [expanded,expand] = useState(false);
@@ -92,7 +94,7 @@ function PaperDetail({
   const panel = useRef<HTMLElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   const {hash,labels:classification}=labels;
-  const groups=facetKeys.filter(k=>facetValues(classification,k).length>0);
+  const groups=facetKeys.filter(k=>k!=="sub" && facetValues(classification,k).length>0);
   const file = ws.files[hash];
   const row = paper.atlas;
   // The hand-edited claims describe the main PDF only, not every linked preprint.
@@ -238,6 +240,7 @@ function PaperDetail({
         <h2 data-long={title.length > 36}>{title}</h2>
       </div>
       {longTitle !== title && <p className="ga-paper-subtitle">{longTitle}</p>}
+      <TopicTags topics={labels.sub} labels={classification} active={activeTopic} choose={chooseTopic}/>
       {paper.authors && <button className="ga-paper-authors" title={paper.authors}
         onClick={() => setShowAuthors(!showAuthors)} aria-expanded={showAuthors}>
         <Users/>{!showAuthors && authors.length > 3 ? authors.slice(0, 2).join(", ") + " 等 " + authors.length + " 人" : paper.authors}
@@ -246,7 +249,7 @@ function PaperDetail({
       {expanded && !!groups.length && <section className="ga-classification" aria-label="论文分类详情">
         <p>点击标签查找同类论文。{classification.pending&&"星标是待审核的 AI 建议。"}</p>
         <dl>
-          {classification.fields.主类.length>0&&<div><dt>主类</dt><dd>
+          {classification.fields.主类.length>0&&<div><dt>研究方向</dt><dd>
             <button onClick={()=>browse("cat",classification.primary)}>
               {classification.preview&&<Sparkles/>}{classification.primary}
             </button>

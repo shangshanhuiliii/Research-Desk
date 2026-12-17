@@ -2,6 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, lstat, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { splitAnalysis } from "../src/analysisMarkdown.mjs";
+import { directionPrompt, proposedDirection, directionKey, validDirection } from "../src/directionRules.mjs";
 import { ApiError, isWorkspaceRequest, readJson, send } from "./local-ai.mjs";
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -53,12 +55,21 @@ async function receipt(path, id) {
   return JSON.parse(await readFile(name, "utf8"));
 }
 
-async function history(path) {
+// A ticket checks for new receipts before every dispatch. Existing receipts
+// keep their id, hash, model and version, so don't re-read hundreds of essays.
+// Public history and subsequent previews always read fresh statuses.
+async function history(path, cache) {
   const records = [];
   for (const item of await readdir(path)) {
     if (!item.endsWith(".json") || !uuid.test(item.slice(0, -5))) continue;
-    const { text, ...summary } = await receipt(path, item.slice(0, -5));
-    records.push({ ...summary, hasText: Boolean(text) });
+    const id = item.slice(0, -5);
+    let row = cache?.get(id);
+    if (!row) {
+      const { text, directions, ...summary } = await receipt(path, id);
+      row = { ...summary, hasText: Boolean(text) };
+      cache?.set(id, row);
+    }
+    records.push(row);
   }
   return records.sort((a, b) => b.started - a.started);
 }
@@ -70,6 +81,35 @@ async function persist(path, record) {
   await rename(temp, name);
 }
 
+function directionList(names, allowEmpty = false) {
+  if (names === undefined) return;
+  if (!Array.isArray(names) || (!allowEmpty && !names.length) || names.some(name =>
+    typeof name !== "string" || /[\r\n\u2028\u2029]/.test(name) || !validDirection(name)))
+    throw invalid("研究方向列表无效，请使用简短、单行的方向名称。");
+  const unique = new Map();
+  for (const name of names) {
+    const key = directionKey(name);
+    if (!unique.has(key)) unique.set(key, name.trim());
+  }
+  return [...unique.values()];
+}
+
+function requestPrompt(prompt, directions) {
+  const text = directions ? directionPrompt(prompt, directions) : prompt;
+  if (text.length > 50000) throw invalid("加入研究方向后的提示词超过 50,000 字符，请缩短后重新预览。");
+  return text;
+}
+
+function extendDirections(plan, record) {
+  const { overview, analysis } = splitAnalysis(record.text);
+  if (!overview || !analysis) return;
+  const name = proposedDirection(analysis, plan.directions);
+  if (!name || !validDirection(name) || plan.aliasKeys.has(directionKey(name))) return;
+  // Replace the list so every in-flight receipt retains exactly the names sent.
+  plan.directions = [...plan.directions, name];
+  record.addedDirection = name;
+}
+
 async function preview(input) {
   const { files, libraryId, prompt, model, limit } = input;
   const base = gateway(input.baseUrl);
@@ -78,10 +118,15 @@ async function preview(input) {
       typeof prompt !== "string" || !prompt.trim() || prompt.length > 50000 ||
       typeof model !== "string" || !model.trim() || model.length > 400)
     throw invalid("请核对模型、提示词、附件和请求上限。");
+  const directions = directionList(input.directions);
+  // Keep merged and renamed labels local. Only current names reach the gateway.
+  const aliasKeys = new Set(directionList(input.directionAliases, true)?.map(directionKey));
+  const initialPrompt = requestPrompt(prompt, directions);
   const path = await ledger(libraryId);
+  // Growing the vocabulary alone must never unlock a repeat request.
   const version = hashOf(prompt);
-  const list = new Map();
-  const past = await history(path);
+  const list = new Map(), cache = new Map();
+  const past = await history(path, cache);
   for (const file of files) {
     if (!sha.test(file?.hash) || !Number.isInteger(file.pages) || file.pages < 1 ||
         list.has(file.hash)) throw invalid("PDF 指纹、页数无效或同一列表中有重复附件。");
@@ -92,9 +137,12 @@ async function preview(input) {
     });
   }
   const ticket = randomUUID();
-  const plan = { path, base, prompt, model, version, limit, files: list, expires: Date.now() + ttl };
+  const plan = {
+    path, base, prompt, directions, aliasKeys, model, version, limit,
+    files: list, cache, expires: Date.now() + ttl,
+  };
   tickets.set(ticket, plan);
-  return { ticket, endpoint: base + "/responses", model, version, prompt, limit, files: [...list.values()] };
+  return { ticket, endpoint: base + "/responses", model, version, prompt: initialPrompt, directions, limit, files: [...list.values()] };
 }
 
 async function bytes(req) {
@@ -121,16 +169,20 @@ async function run(req, ticket, hash) {
     const pdf = await bytes(req);
     if (hashOf(pdf) !== hash || !pdf.subarray(0, 1024).includes("%PDF-"))
       throw invalid("附件内容与预览不符，请核对 PDF 版本。");
-    const { base, model, version, path, prompt } = plan;
-    const last = (await history(path)).find(r => r.hash === hash && r.model === model && r.version === version);
+    const { base, model, version, path } = plan;
+    const last = (await history(path, plan.cache)).find(r => r.hash === hash && r.model === model && r.version === version);
     if (last?.id !== file.previous || !plan.limit || plan.expires < Date.now())
       throw new ApiError(409, "额度或记录已更新，请重新预览。");
-    // Reserve this exact slot before the first await. Parallel clients cannot overspend.
+    const { directions } = plan;
+    const prompt = requestPrompt(plan.prompt, directions);
+    // Reserve this exact slot before the next await. Parallel clients cannot overspend.
     plan.files.delete(hash);
     plan.limit--;
+    // The ticket timeout limits inactivity, not the total duration of a queue.
     plan.expires = Date.now() + ttl;
     const record = {
       id: randomUUID(), started: Date.now(), version, model, hash, pages: file.pages,
+      ...(directions && { directions, promptHash: hashOf(prompt) }),
       status: "review", error: "发送结果待核查，请先核对网关。", seconds: 0,
     };
     const body = JSON.stringify({
@@ -169,6 +221,7 @@ async function run(req, ticket, hash) {
         else {
           record.status = "completed";
           record.error = "";
+          if (directions) extendDirections(plan, record);
         }
       }
     } catch {
@@ -189,7 +242,7 @@ export async function handleAnalysis(req, res, next) {
   const [action, id, hash] = req.url.slice(route.length).split("/");
   try {
     if (req.method === "GET" && action === "prompt")
-      return send(res, 200, { prompt: await readFile(template, "utf8") });
+      return send(res, 200, { prompt: await readFile(template, "utf8"), dynamicDirections: true });
     if (req.method === "GET" && action === "history") {
       const path = await ledger(id);
       return send(res, 200, hash ? await receipt(path, hash) : await history(path));

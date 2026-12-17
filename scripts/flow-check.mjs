@@ -444,7 +444,7 @@ async function checkLiveAtlas(page, nav, chapter) {
   await button(page,"保存整理").click();
   await desk.getByTitle("New topic",{exact:true}).first().waitFor();
   await menu("主题图谱");
-  await desk.getByLabel("研究主题",{exact:true}).selectOption({value:"New topic"});
+  await desk.getByLabel("研究方向",{exact:true}).selectOption({value:"New topic"});
   await desk.locator(".ga-graph-papers button").filter({hasText:"Newly added GUI study"}).click();
   await button(desk,"待整理 · 去收集箱").click();
   await page.getByText("1 篇文献待整理",{exact:true}).waitFor();

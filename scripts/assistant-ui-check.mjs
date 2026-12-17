@@ -22,7 +22,7 @@ globalThis.fetch=async(url,init)=>{
   const pdf=input[0].content.some(item=>item.type==="input_file");
   requests.push({pdf,input});
   return Response.json({model,status:"completed",usage:{input_tokens:23,output_tokens:12},output_text:pdf?
-    "## 摘要中译\n测试摘要\n## 论文概览\n研究失败任务的恢复。\n## 论文解析\n### 失败恢复\n示例操作 [第 1 页](#page=1)\n### 分类建议\n主类：错误恢复\n细分方向：任务重试、状态还原\n核心问题：发生中断，如何恢复？\n技术机制：任务回退\n研究环境：浏览器\n评测平台：ExampleBench\n关联方向：状态追踪\n研究类型：消融实验":
+    "## 摘要中译\n测试摘要\n## 论文概览\n研究失败任务的恢复。\n## 论文解析\n### 失败恢复\n示例操作 [第 1 页](#page=1)\n### 分类建议\n主类：机器人运动控制\n研究主题：任务重试、状态还原\n核心问题：发生中断，如何恢复？\n技术机制：任务回退\n研究环境：浏览器\n评测平台：ExampleBench\n关联方向：状态追踪\n研究类型：消融实验":
     "### 对比结果\n模拟分析。证据来自第一份材料 [1]，需要进一步验证。"});
 };
 try {
@@ -107,23 +107,45 @@ try {
   const facet=value=>page.locator('.ga-topics button[title="'+value+'"]');
   const cards=page.locator(".ga-card");
   const pending=cards.filter({hasText:"AI 待审"});
-  await facet("错误恢复").waitFor();
+  await facet("机器人运动控制").waitFor();
   assert.equal(await cards.count(),6);
   assert.equal(await pending.count(),1);
-  await facet("错误恢复").click();
+  await facet("机器人运动控制").click();
   assert.equal(await cards.count(),1);
   assert.match(await cards.innerText(),/Action Repair/);
-  assert.match(await page.locator(".ga-paper-kicker").innerText(),/错误恢复/);
+  assert.match(await page.locator(".ga-paper-kicker").innerText(),/机器人运动控制/);
   await shot("atlas-pending");
   await button("重置",page.locator(".ga-tags")).click();
   assert.equal(await cards.count(),6);
-  await facet("任务回退").click();
-  await facet("ExampleBench").click();
-  for(const value of ["任务回退","ExampleBench"])
-    assert.equal(await facet(value).getAttribute("aria-pressed"),"true");
+  assert.equal(await facet("任务重试").count(),0);
+  await page.locator('.ga-card .ga-subtopics button[title="任务重试"]').click();
+  assert.equal(await cards.count(),1);
+  await button("重置",page.locator(".ga-tags")).click();
+  await button("筛选条件").click();
+  for(const [key,value] of [["技术机制","任务回退"],["评测平台","ExampleBench"]]){
+    const filter=page.locator('.ga-filters select[aria-label="'+key+'"]');
+    await filter.selectOption(value);
+    assert.equal(await filter.inputValue(),value);
+  }
   assert.equal(await cards.count(),1);
   await button("重置",page.locator(".ga-tags")).click();
   assert.equal(await cards.count(),6);
+  await button("管理研究方向").click();
+  const dialog=page.locator(".direction-manager");
+  await dialog.getByText("研究方向 · 13").waitFor();
+  const entry=dialog.getByLabel("方向名称");
+  await entry.fill("测试方向");
+  await button("添加方向",dialog).click();
+  await dialog.getByText("研究方向 · 14").waitFor();
+  const manageRow=name=>dialog.locator("section .lr-row").filter({hasText:name});
+  await button("改名",manageRow("测试方向")).click();
+  await entry.fill("新名称");
+  await button("保存名称",dialog).click();
+  await button("合并",manageRow("新名称")).click();
+  await dialog.getByLabel("合并到").selectOption({label:"机器人运动控制"});
+  await button("确认合并",dialog).click();
+  await dialog.getByText("研究方向 · 13").waitFor();
+  await button("关闭",dialog).click();
   const original=await page.evaluate(async()=>(await (await import("/src/storage.ts")).openWorkspace()).papers.find(p=>p.title==="Action Repair"));
   assert(!original.category&&!original.tags.length);
   await nav("AI 助手");
@@ -131,7 +153,7 @@ try {
   await desk.locator(".ai-review").click();
   await button("勾选全部建议").click();
   await page.locator(".label-review button.primary").click();
-  await desk.locator(".ai-papers").getByText(/错误恢复/).waitFor();
+  await desk.locator(".ai-papers").getByText(/机器人运动控制/).waitFor();
   const tags=await page.evaluate(async()=>(await (await import("/src/storage.ts")).openWorkspace()).papers.find(p=>p.title==="Action Repair").tags);
   assert(tags.includes("发生中断，如何恢复？"));
   await find.fill("");
@@ -196,8 +218,8 @@ try {
   await nav("Atlas");
   await button("编辑专题").waitFor();
   assert.equal(await cards.count(),2);
-  await facet("错误恢复").waitFor();
-  await facet("ExampleBench").waitFor();
+  await facet("机器人运动控制").waitFor();
+  await page.locator('.ga-card .ga-subtopics button[title="任务重试"]').waitFor();
   assert.equal(await pending.count(),0);
   assert(await page.locator(".ga-bulk-ai").isDisabled());
   await page.getByLabel("全选筛选结果").check();
@@ -238,8 +260,8 @@ try {
   await restored.getByText("备份已在独立的新库中恢复").waitFor();
   assert.deepEqual(await restored.evaluate(async()=>{
     const ws=await (await import("/src/storage.ts")).openWorkspace();
-    return [ws.reports.length,ws.atlasSpaces.length,ws.chats[0].turns.length];
-  }),[1,1,2]);
+    return [ws.reports.length,ws.atlasSpaces.length,ws.chats[0].turns.length,ws.directions.length,ws.directions.at(-1).aliases];
+  }),[1,1,2,13,["测试方向","新名称"]]);
   const other=await restored.evaluate(async()=> (await import("/src/storage.ts")).currentId());
   assert.notEqual(other,record[0]);
   assert.match(await readFile(join(root,other,"research",record[1]+".md"),"utf8"),/外部补注/);

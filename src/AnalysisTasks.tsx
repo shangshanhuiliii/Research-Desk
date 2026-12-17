@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { BookOpen, Check, CirclePause, History, ScanText, Send, X } from "lucide-react";
 import type { Change, Workspace } from "./model";
 import { analysisApi, dispatchAnalysis, saveAnalysis, type Preview, type Receipt } from "./analysisClient";
+import { directionCatalog } from "./directions";
 import { readReading } from "./readingFiles";
 import { openReaderTab } from "./ReaderWindow";
 import "./analysis-tasks.css";
@@ -98,6 +99,8 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
   const [pausing, setPausing] = useState(false);
   const { model, baseUrl, concurrency, limit } = config;
   const { body, prompt } = compose(template,config,extra);
+  const catalog=directionCatalog(ws);
+  const classify=config.outputs.includes("分类建议");
   const papers = useMemo(() => {
     const byId = new Map(ws.papers.map(p => [p.id, p]));
     return [...sources].flatMap(id => {
@@ -194,9 +197,11 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
     }
     const plan = await analysisApi<Preview>("preview", {
       libraryId, baseUrl, model, prompt,
+      ...(classify && {directions:catalog.map(d=>d.name),directionAliases:catalog.flatMap(d=>d.aliases)}),
       files: pending.map(({ hash, pages, repeat }) => ({ hash, pages, repeat })),
       limit: Math.min(limit, pending.length),
     });
+    if (classify && !plan.directions) throw Error("本机服务尚未支持动态研究方向，请重新启动研读台再预览。");
     localStorage.setItem(storageKey, JSON.stringify(next));
     setConfig(next);
     setHashes({ ...hashes, ...selection });
@@ -328,6 +333,11 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
                   {name}
                 </label>)}
               </div>
+              {classify && <details className="at-directions">
+                <summary>优先使用本库的 {catalog.length} 个研究方向 · 研究主题作为标签</summary>
+                <small>{catalog.map(d=>d.name).join("　/　")}</small>
+                <small>只在已有方向均不匹配时新增方向。改名、合并请前往 Atlas 的「管理研究方向」。</small>
+              </details>}
               <label>每篇附加任务
                 <textarea rows={2} value={extra} placeholder="可选，例如逐篇核对最强基线与失败案例，并注明原文页码"
                   onChange={e=>{setExtra(e.target.value); reset();}}/>
@@ -353,6 +363,7 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
             <small>{preview.endpoint} · 模板 {preview.version.slice(0, 10)}</small>
             <div className="at-totals">请求上限 {preview.limit} · 并发 {Math.min(concurrency,ready.length)} · 跳过已有稿 {files.length-preview.files.length} · 记录拦截 {blocked} · 下轮待处理 {queued}</div>
             <p>本次仅发送下方标为「将发送」的 {ready.length} 份 PDF 及下列提示词。每份单独请求，文件名统一为 paper.pdf。不附带个人笔记或旧稿。网关可能转发并计费。</p>
+            {preview.directions && <small>首篇附带 {preview.directions.length} 个一级方向名。新方向自动加入本库，随同批后续请求发送。{concurrency>1 ? "并发中已发出的请求不会更新。" : "下一篇即可使用新方向。"}</small>}
             <details><summary>完整提示词 · {preview.prompt.length.toLocaleString()} 字符</summary><pre>{preview.prompt}</pre></details>
           </div>}
         </fieldset>

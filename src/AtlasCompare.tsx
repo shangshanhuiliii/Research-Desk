@@ -4,19 +4,19 @@ import type { Paper, Workspace } from "./model";
 import { comparison, exportAtlas, shortName } from "./atlasView";
 
 interface Props {
-  papers: Paper[]; ws:Workspace;
+  papers: Paper[]; ws:Workspace; overrides?:Record<string,string>;
   close:()=>void; open:(id:string)=>void; pdf:(id:string)=>void;
   remove:(id:string)=>void;
 }
 
-export default function AtlasCompare({papers,ws,close,open,pdf,remove}:Props) {
+export default function AtlasCompare({papers,ws,overrides,close,open,pdf,remove}:Props) {
   const ref=useRef<HTMLDialogElement>(null);
   useEffect(()=>{
     const dialog=ref.current!;
     dialog.showModal();
     return ()=>dialog.close();
   },[]);
-  const data = papers.map(p=>comparison(p,ws));
+  const data = papers.map(p=>comparison(p,ws,overrides?.[p.id]));
   const fields = Object.keys(data[0]??{}) as (keyof ReturnType<typeof comparison>)[];
   return <dialog className="ga-compare" ref={ref} onCancel={close} aria-label="文献对比">
     <header><div><h2>文献对比 · {papers.length} / 4</h2>
@@ -32,7 +32,7 @@ export default function AtlasCompare({papers,ws,close,open,pdf,remove}:Props) {
         {papers.map((p,i)=><td key={p.id}>{data[i][k] || "—"}</td>)}</tr>)}
         <tr><th>核对原文</th>{papers.map(p=><td key={p.id}><button onClick={()=>pdf(p.id)}><BookOpen/>阅读 PDF</button></td>)}</tr>
       </tbody></table></div> : <p>从论文详情选择「加入对比」，即可在此逐项查看最多 4 篇文献。</p>}
-    <footer><button disabled={!papers.length} onClick={()=>exportAtlas(papers,ws)}><Download/>导出对比笔记</button>
+    <footer><button disabled={!papers.length} onClick={()=>exportAtlas(papers,ws,overrides)}><Download/>导出对比笔记</button>
       <button className="primary" onClick={close}>继续浏览</button></footer>
   </dialog>;
 }

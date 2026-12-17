@@ -2,6 +2,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Check, Plus, Undo2, X } from "lucide-react";
 import type { Change, Workspace } from "./model";
 import { cleanLabel, labelKey, splitTags, uniqueLabels } from "./organization";
+import { directionCatalog, directionName, registerDirection } from "./directions";
+import { validDirection } from "./directionRules.mjs";
 import "./organize-editor.css";
 
 interface Props {
@@ -30,7 +32,9 @@ export default function OrganizePapers({
     return ws.papers.filter((paper) => chosen.has(paper.id));
   });
   const batch = selection.length > 1;
-  const initialCategory = batch ? "" : (selection[0]?.category ?? "");
+  const catalog=directionCatalog(ws);
+  const initialCategory = batch ? "" : directionName(selection[0]?.category ?? "",catalog);
+  const [shareDirection,share]=useState(false);
   const [category, setCategory] = useState(initialCategory);
   const [action, setAction] = useState<CategoryAction>(batch ? "keep" : "set");
   const [input, setInput] = useState("");
@@ -50,7 +54,7 @@ export default function OrganizePapers({
   }, []);
 
   const categories = uniqueLabels(
-    ws.papers.map((paper) => paper.category ?? ""),
+    [...catalog.map(d=>d.name),...ws.papers.map(p=>directionName(p.category??"",catalog))],
   ).sort((a, b) => a.localeCompare(b));
   const libraryTags = uniqueLabels(ws.papers.flatMap((paper) => paper.tags));
   const selectedTags = uniqueLabels(selection.flatMap((paper) => paper.tags));
@@ -80,11 +84,13 @@ export default function OrganizePapers({
     ? suggestions.filter((tag) => labelKey(tag).includes(lastTerm))
     : suggestions;
   const conflict = removed.some((key) => addedKeys.has(key));
-  const newCategory = action === "clear" ? "" : cleanLabel(category);
+  const newCategory = action === "clear" ? "" : directionName(cleanLabel(category),catalog);
+  const canEnroll = action==="set" && validDirection(newCategory) && !catalog.some(d=>d.name===newCategory);
+  const enroll=canEnroll && shareDirection;
   const categoryChanged =
     action !== "keep" &&
     selection.some(
-      (paper) => labelKey(paper.category ?? "") !== labelKey(newCategory),
+      (paper) => labelKey(directionName(paper.category ?? "",catalog)) !== labelKey(newCategory),
     );
   const tagChanged =
     removed.length > 0 ||
@@ -103,7 +109,7 @@ export default function OrganizePapers({
       saving ||
       conflict ||
       needsCategory ||
-      (!categoryChanged && !tagChanged)
+      (!categoryChanged && !tagChanged && !enroll)
     )
       return;
     setError("");
@@ -116,6 +122,7 @@ export default function OrganizePapers({
         );
         if (papers.length !== selectedIds.size)
           throw new Error("选中的文献已变化，请重新选择后整理。");
+        if(enroll)registerDirection(draft,newCategory);
         // Reuse the spelling already stored in this workspace, including concurrent additions.
         const categoryName = draft.papers
           .map((paper) => paper.category)
@@ -203,13 +210,15 @@ export default function OrganizePapers({
                 placeholder="选择或输入分类"
                 list={categoryList}
                 value={category}
-                onChange={(e) => setCategory(e.currentTarget.value)}
+                onChange={(e) => {setCategory(e.currentTarget.value);share(false)}}
               />
               <datalist id={categoryList}>
                 {categories.map((name) => (
                   <option key={name} value={name} />
                 ))}
               </datalist>
+              {canEnroll && <label><input type="checkbox" style={{width:"auto"}} checked={shareDirection}
+                onChange={e=>share(e.target.checked)}/> 加入研究方向，供后续 AI 分类使用</label>}
             </>
           )}
           {!batch && category.trim() && (
@@ -301,7 +310,7 @@ export default function OrganizePapers({
               conflict ||
               needsCategory ||
               !selection.length ||
-              (!categoryChanged && !tagChanged)
+              (!categoryChanged && !tagChanged && !enroll)
             }
           >
             <Check />

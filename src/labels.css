@@ -11,3 +11,11 @@
 .lib-refine{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.lib-refine input{width:min(240px,100%)}
 .paper-operations{margin-left:auto}.paper-operations button:not(.primary){background:var(--surface);border:1px solid var(--line);border-radius:7px;padding:7px 10px}
 @media(max-width:830px){.library-page .page-title{flex-wrap:wrap}.paper-operations{justify-content:flex-start;margin-left:0}}
+
+.direction-manager form {padding:12px;background:var(--surface);border:1px solid var(--line);border-radius:10px;font-size:14px}
+.direction-manager section .lr-row {margin:0;padding:10px 4px;border-bottom:1px solid var(--line)}
+.direction-manager .lr-row>div,.direction-manager select {min-width:0;flex:1;overflow-wrap:anywhere}
+.direction-manager small {display:block;font-size:12px;margin-top:4px}
+.direction-manager button {white-space:nowrap;border:1px solid var(--line);border-radius:7px;padding:6px 10px}
+.direction-manager input,.direction-manager select {border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink);padding:6px}
+.direction-manager [role=alert] {color:var(--danger,#b03c37)}

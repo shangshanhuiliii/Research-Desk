@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, FolderOpen, Search, Trash2, X } from "lucide-react";
 import type { Workspace, Change } from "./model";
-import { category, searchText, shortName, unique } from "./atlasView";
+import { directionCatalog } from "./directions";
+import { libraryClassifications, searchText, shortName, unique } from "./atlasView";
 import { rememberSpace, saveSpace, type AtlasSpace } from "./atlasSpaces";
 import "./AtlasSpaceEditor.css";
 
@@ -30,23 +31,26 @@ export default function AtlasSpaceEditor({
     el.showModal();
     return () => el.close();
   }, []);
-  const topics = useMemo(() => unique(ws.papers.map(category)), [ws.papers]);
-  const tags = useMemo(() => unique(ws.papers.flatMap(p => p.tags)).sort(), [ws.papers]);
-  const directions = unique([...Object.values(overrides), ...topics]);
+  const classified=useMemo(()=>libraryClassifications(ws),[ws]);
+  const topics=unique(ws.papers.map(p=>overrides[p.id]||classified.get(p.id)!.primary));
+  const tags=useMemo(()=>unique([...classified.values()].flatMap(v=>v.tags)).sort(),[classified]);
+  const directions=unique([...directionCatalog(ws).map(d=>d.name),...topics]);
   const matched = useMemo(() => {
     const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
     const projectIds = new Set(ws.projects.find(p => p.id === project)?.paperIds);
     return ws.papers.filter(p => {
       if (focused && p.id!==focused) return false;
-      if ((topic && topic !== category(p)) || (tag && !p.tags.includes(tag)) ||
+      const info=classified.get(p.id)!;
+      const direction=overrides[p.id]||info.primary;
+      if ((topic && topic !== direction) || (tag && !info.tags.includes(tag)) ||
           (project && !projectIds.has(p.id))) return false;
       if (!terms.length) return true;
-      const text = searchText(p,ws);
+      const text = searchText(p,ws)+"\n"+[direction,...info.tags].join("\n").toLowerCase();
       return terms.every(t => /^#\d+$/.test(t)
         ? Number(t.slice(1)) === Number(p.atlas?.编号)
         : text.includes(t));
     });
-  }, [ws,query,topic,tag,project,focused]);
+  }, [ws,classified,overrides,query,topic,tag,project,focused]);
   const rows = only ? matched.filter(p => chosen.has(p.id)) : matched;
   const target = rows.filter(p => chosen.has(p.id));
   const all = rows.length > 0 && rows.length === target.length;
@@ -100,8 +104,8 @@ export default function AtlasSpaceEditor({
       </div> : <div className="ga-space-filters">
         <label><Search/><input type="search" aria-label="专题关键词" placeholder="搜索全库关键词或 #编号"
           value={query} onChange={e=>setQuery(e.target.value)}/></label>
-        <select aria-label="按研究主题筛选" value={topic} onChange={e=>setTopic(e.target.value)}>
-          <option value="">全部研究主题</option>
+        <select aria-label="按研究方向筛选" value={topic} onChange={e=>setTopic(e.target.value)}>
+          <option value="">全部研究方向</option>
           {topics.map(t=><option key={t}>{t}</option>)}
         </select>
         <select aria-label="按项目筛选" value={project} onChange={e=>setProject(e.target.value)}>
@@ -135,10 +139,10 @@ export default function AtlasSpaceEditor({
           <label title={p.title}>
             {!focused && <input type="checkbox" checked={chosen.has(p.id)} aria-label={"纳入专题 "+shortName(p)}
               onChange={e=>setMembership([p.id], e.target.checked)}/>}
-            <span><b>{shortName(p)}</b><small>{[p.year,category(p),p.authors].filter(Boolean).join(" · ")}</small></span>
+            <span><b>{shortName(p)}</b><small>{[p.year,classified.get(p.id)!.primary,p.authors].filter(Boolean).join(" · ")}</small></span>
           </label>
           {chosen.has(p.id) && <input autoFocus={!!focused} aria-label={"专题方向 "+shortName(p)} list="ga-space-directions"
-            value={overrides[p.id] || ""} placeholder={category(p)}
+            value={overrides[p.id] || ""} placeholder={classified.get(p.id)!.primary}
             onChange={e=>setOverrides({...overrides,[p.id]:e.target.value})}/>}
         </div>)}
         {!rows.length && <p>{only?"当前范围没有已选文献。":"没有匹配的论文。"}

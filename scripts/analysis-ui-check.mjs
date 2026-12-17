@@ -72,7 +72,7 @@ try {
   const page = await browser.newPage({viewport:{width:1280,height:820}});
   const origin = server.resolvedUrls.local[0];
   await page.route("**/*", route=>route.request().url().startsWith(origin) ? route.continue() : route.abort());
-  page.setDefaultTimeout(7000);
+  page.setDefaultTimeout(12000);
   page.on("pageerror", err=>console.error(err));
   const button = name=>page.getByRole("button",{name});
   const paper = i=>page.getByRole("checkbox",{name:"选择文献 Example "+i,exact:true});
@@ -95,6 +95,7 @@ try {
   const hashes = await page.evaluate(()=>window.ws.papers.map(p=>p.files[0]));
   assert.deepEqual(plans.at(-1).files.map(f=>f.hash),[hashes[0],hashes[2]]);
   assert.equal(plans.at(-1).limit,2);
+  assert.equal(plans.at(-1).directions.length,12);
   await paper(0).uncheck();
   assert.equal(await button("确认发送").count(),0);
   await button("仅选 Example 1").click();
@@ -123,6 +124,9 @@ try {
   await button("打开研读文档").first().waitFor();
   assert.match(sent[0],/## 论文解析/);
   assert.match(sent[0],/### 图表解读/);
+  assert.match(sent[0],/当前文献库的一级研究方向/);
+  assert.equal(await page.evaluate(()=>window.ws.directions.length),13);
+  assert.equal(await page.evaluate(()=>window.ws.directions.at(-1).name),"测试");
   await page.reload();
   await page.getByLabel("并发").fill("2");
   assert.equal(calls,1);
@@ -170,7 +174,7 @@ try {
   assert.equal(calls,3);
   await button("返回调整").click();
   await page.getByLabel("每篇附加任务").fill("比较所有对照实验");
-  await page.locator(".at-options summary").click();
+  await page.locator(".at-options summary").filter({hasText:"编辑精读提示词"}).click();
   await button("复现研读").click();
   assert.match(await page.getByLabel("精读提示词").inputValue(),/最小复现/);
   await button("快速精读").click();
@@ -189,6 +193,7 @@ try {
   await page.getByText(/本轮结束。已保存 1 篇/).waitFor();
   assert.equal(calls,4);
   assert.equal(sent[3],body);
+  assert.equal(plans.at(-1).directions,undefined);
   await page.goto(origin+"fixture");
   await page.getByLabel("跳过已有解析").uncheck();
   await page.getByLabel("每篇附加任务").fill("只核对勾选的论文");

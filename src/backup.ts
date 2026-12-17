@@ -2,6 +2,7 @@ import {validateResearch} from "./researchTypes";
 import { Zip, ZipPassThrough } from "fflate";
 import { diskPaperId } from "./localFiles";
 import { readingEntries, readingEntry, restoreReadingEntry } from "./readingFiles";
+import { validCatalog } from "./directions";
 import type { Jump, Workspace } from "./model";
 import {
   addRestoredLibrary,
@@ -36,6 +37,7 @@ function validateWorkspace(raw: unknown): Workspace {
     "缺少文献库数据表。",
   );
   const ws = raw as unknown as Workspace;
+  if(ws.directions!==undefined)requireValue(validCatalog(ws.directions),"研究方向清单无效。");
   if (raw.librarySort === "手动排序") delete ws.librarySort;
   requireValue(ws.librarySort === undefined || ["自动", "最近添加", "标题顺序"].includes(ws.librarySort),
     "文献库排序设置无效。");

@@ -1,3 +1,4 @@
+import { labelLines, validDirection } from "./directionRules.mjs";
 import type { Paper } from "./model";
 import { cleanLabel, labelKey, splitTags, uniqueLabels } from "./organization";
 
@@ -20,28 +21,10 @@ export function fieldValues(key:LabelField, value:string) {
 
 function parseLabels(markdown:string) {
   const fields:Partial<Labels> = {};
-  let inSection=false, fence="";
-  for (const raw of markdown.split(/\r?\n/)) {
-    const line = raw.trim().replace(/\\+$/, "").trim();
-    const marker = /^(\x60{3,}|~{3,})/.exec(line)?.[1];
-    if (fence) {
-      if (marker?.startsWith(fence)) fence="";
-      continue;
-    }
-    if (marker) {fence=marker;continue}
-    const text = line.replace(/\*\*|__|\x60/g,"");
-    const heading = /^#{1,6}\s*(.*)$/.exec(text);
-    if (heading || /^(?:分类|标签)建议[：:]?$/.test(text)) {
-      if (inSection) break;
-      inSection = /^(?:[\d.、]+\s*)?(?:分类(?:与标签)?|标签)建议/.test(heading?.[1] ?? text);
-      continue;
-    }
-    if (!inSection) continue;
-    const pair = /^([^：:]+)[：:]\s*(.+)$/.exec(text.replace(/^(?:[-*+•]|\d+[.、])\s*/,""));
-    if (!pair) continue;
-    const key = labelFields.find(k=>k===pair[1].trim());
-    if (!key) continue;
-    const names = fieldValues(key,pair[2]).filter(v=>v && !/^(?:无|未提及|暂无|无依据|不适用|N\/A|[-—]+)$/i.test(v));
+  for (const [field,value] of labelLines(markdown)) {
+    const key = labelFields.find(k=>k===field);
+    if (!key || (key==="主类" && !validDirection(value))) continue;
+    const names = fieldValues(key,value).filter(v=>v && !/^(?:无|未提及|暂无|无依据|不适用|N\/A|[-—]+)$/i.test(v));
     if (names.length) fields[key] = key==="主类" ? names : uniqueLabels([...(fields[key] ?? []),...names]);
   }
   return fields;
