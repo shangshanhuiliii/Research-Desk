@@ -1,13 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle, ArrowUpRight, BookOpen, Bookmark, CalendarDays, ChartColumn, Check,
-  ChevronLeft, ChevronRight, Columns2, FileText, FlaskConical, Layers, Lightbulb,
+  ChevronDown, ChevronLeft, ChevronRight, Columns2, FileText, FlaskConical, Layers, Lightbulb,
   Link2, Network, PencilLine, ScanText, Sparkles, Target, Users, type LucideIcon,
 } from "lucide-react";
 import type { Change, Jump, Paper, Workspace } from "./model";
 import { openReaderTab } from "./ReaderWindow";
 import { originalAbstract } from "./summaryPreview";
-import { category, metadata, shortName } from "./atlasView";
+import { type metadata, shortName } from "./atlasView";
+import { facetKeys, facetTitles, facetValues, isProposal } from "./AtlasFacets";
 import { figureUrl, readReading } from "./readingFiles";
 import { indexReading } from "./readingIndex";
 import { readingChapters, type ReadingHit } from "./search";
@@ -18,6 +19,9 @@ import "./atlas-paper.css";
 
 type Props = {
   paper: Paper;
+  labels: ReturnType<typeof metadata>;
+  setEdition: (hash:string)=>void;
+  browse: (key:"cat"|keyof typeof facetTitles, value:string)=>void;
   ws: Workspace;
   libraryId: string;
   change: Change;
@@ -78,16 +82,17 @@ export default function AtlasPaper(props: Props) {
 
 function PaperDetail({
   ws, libraryId, paper, change, notify, open, pdf, prev, next, compared, toggleCompare,
-  favorite, organize, analyze, assist,
+  favorite, organize, analyze, assist, labels, setEdition, browse,
 }: Props) {
   const [tab, setTab] = useState<Tab>("论文概览");
-  const [edition, setEdition] = useState(paper.files[0]);
+  const [expanded,expand] = useState(false);
   const [showAuthors, setShowAuthors] = useState(false);
   const [review, setReview] = useState(false);
   const [figuresReady, setFiguresReady] = useState(false);
   const panel = useRef<HTMLElement>(null);
   const bar = useRef<HTMLDivElement>(null);
-  const hash = paper.files.includes(edition) ? edition : paper.files[0];
+  const {hash,labels:classification}=labels;
+  const groups=facetKeys.filter(k=>facetValues(classification,k).length>0);
   const file = ws.files[hash];
   const row = paper.atlas;
   // The hand-edited claims describe the main PDF only, not every linked preprint.
@@ -95,7 +100,6 @@ function PaperDetail({
   const handbook = main ? row : undefined;
   const docs = paper.readings?.[hash];
   const title = shortName(paper);
-  const labels = metadata(paper, hash);
   const longTitle = paper.title.toLowerCase().startsWith(title.toLowerCase() + ":")
     ? paper.title.slice(title.length + 1).trim() : paper.title;
   const authors = paper.authors.split(/,\s*|、/).filter(Boolean);
@@ -224,8 +228,11 @@ function PaperDetail({
       <div className="ga-paper-name">
         <div className="ga-paper-kicker">
           <button title="编辑分类与标签" onClick={organize}>
-            <PencilLine/>{category(paper)}
+            <PencilLine/>{classification.primary}
           </button>
+          {groups.length>0 && <button className="ga-show-labels" aria-expanded={expanded}
+            onClick={()=>expand(!expanded)}>{expanded?"收起分类":"分类详情"}<ChevronDown/></button>}
+          {classification.pending && <span className="ga-label-pending"><Sparkles size={13}/>AI 待审</span>}
           {row?.编号 && <span>#{row.编号}</span>}
         </div>
         <h2 data-long={title.length > 36}>{title}</h2>
@@ -236,8 +243,25 @@ function PaperDetail({
         <Users/>{!showAuthors && authors.length > 3 ? authors.slice(0, 2).join(", ") + " 等 " + authors.length + " 人" : paper.authors}
       </button>}
       {!!meta.length && <p className="ga-paper-meta"><CalendarDays/>{meta.join("  ·  ")}</p>}
+      {expanded && !!groups.length && <section className="ga-classification" aria-label="论文分类详情">
+        <p>点击标签查找同类论文。{classification.pending&&"星标是待审核的 AI 建议。"}</p>
+        <dl>
+          {classification.fields.主类.length>0&&<div><dt>主类</dt><dd>
+            <button onClick={()=>browse("cat",classification.primary)}>
+              {classification.preview&&<Sparkles/>}{classification.primary}
+            </button>
+          </dd></div>}
+          {groups.map(key=>{
+            return <div key={key}><dt>{facetTitles[key]}</dt><dd>
+              {facetValues(classification,key).map(v=><button key={v} onClick={()=>browse(key,v)}>
+                {isProposal(classification,key,v)&&<Sparkles/>}{v}
+              </button>)}
+            </dd></div>;
+          })}
+        </dl>
+      </section>}
       {paper.files.length > 1 && <select aria-label="Atlas 附件版本" value={hash}
-        onChange={e => { setEdition(e.target.value); setReview(false); setTab("论文概览"); }}>
+        onChange={e => { setEdition(e.target.value); expand(false); setReview(false); setTab("论文概览"); }}>
         {paper.files.map((h,i) => <option value={h} key={h}>版本 {i+1} · {ws.files[h]?.name || h}</option>)}
       </select>}
       <div className="ga-paper-actions">

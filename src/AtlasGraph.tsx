@@ -1,11 +1,13 @@
 import { useMemo, useRef, useState } from "react";
 import { ArrowUpRight, ChevronRight, Network, X } from "lucide-react";
 import type { Paper } from "./model";
+import type { atlasLabels } from "./atlasLabels";
 import { labelKey, uniqueLabels } from "./organization";
 import "./atlas-graph.css";
 
 type Props = {
   papers: Paper[];
+  labels: Map<string, ReturnType<typeof atlasLabels>>;
   open: (id: string) => void;
   browse: (category: string, tag?: string) => void;
 };
@@ -14,7 +16,6 @@ const palette = ["#bc4973", "#4773dc", "#8c61cb", "#24858a", "#3860d9", "#118167
   "#af641a", "#7954d6", "#207da9", "#9d559e", "#307d9a", "#c8584d"];
 const captions = ["意图协作", "元素定位", "状态记忆", "规划协作", "工具选择", "验证恢复",
   "数据构造", "策略训练", "环境仿真", "持续适配", "失败诊断", "部署安全"];
-const category = (p: Paper) => p.category?.trim() || "未分类";
 const yearOf = (p: Paper) => p.year.trim() || "未知";
 const topFirst = (a: [string, number], b: [string, number]) => b[1] - a[1];
 function count(values: string[]) {
@@ -25,13 +26,13 @@ function count(values: string[]) {
 
 // Resolve handbook letters from this workspace. Reclassification changes a
 // paper's primary node without relabeling the other papers' imported links.
-function groupPapers(papers: Paper[]) {
+function groupPapers(papers: Paper[], labels: Props["labels"]) {
   const byCode = new Map<string, string>();
   const groups = new Map<string, Paper[]>();
   for (const p of papers) {
     const code = p.atlas?.主题与关联类?.[0];
     if (code && /^[A-L]$/.test(code) && p.atlas?.主类) byCode.set(code, p.atlas.主类);
-    const name = category(p);
+    const name = labels.get(p.id)!.primary;
     if (!groups.has(name)) groups.set(name, []);
     groups.get(name)!.push(p);
   }
@@ -40,14 +41,12 @@ function groupPapers(papers: Paper[]) {
   return [...groups].sort(([a], [b]) => (order.get(a) ?? 99) - (order.get(b) ?? 99))
     .map(([name, group], i) => {
       const rows = group.map(p => {
-        const tags = uniqueLabels(p.tags);
-        const tagKeys = new Set(tags.map(labelKey));
-        const accepted = Object.values(p.labelReviews ?? {}).flatMap(r => r.applied["细分方向"] ?? []);
-        const sub = uniqueLabels([p.atlas?.细分方向 ?? "", ...accepted]).filter(t => tagKeys.has(labelKey(t)));
+        const { fields, pending, preview, tags: values } = labels.get(p.id)!;
+        const tags = uniqueLabels(values);
         const explicit = Array.from(p.atlas?.主题与关联类?.slice(1) ?? "", c => byCode.get(c) ?? "");
         const related = [...new Set([...explicit, ...tags].map(t => names.get(labelKey(t)))
           .filter((t): t is string => !!t && t !== name && t !== "未分类"))];
-        return { p, year: yearOf(p), tags, sub, tagKeys, related };
+        return { p, year: yearOf(p), tags, sub: fields["细分方向"], pending, preview, related };
       });
       const code = order.get(name);
       const short = Array.from(name);
@@ -119,8 +118,8 @@ function Diagram({ groups, active, choose }: {
   </svg>;
 }
 
-export default function AtlasGraph({ papers, open, browse }: Props) {
-  const groups = useMemo(() => groupPapers(papers), [papers]);
+export default function AtlasGraph({ papers, labels, open, browse }: Props) {
+  const groups = useMemo(() => groupPapers(papers, labels), [papers, labels]);
   const [selected, setSelected] = useState("");
   const [year, setYear] = useState("");
   const [cross, setCross] = useState("");
@@ -131,10 +130,24 @@ export default function AtlasGraph({ papers, open, browse }: Props) {
 
   const years = [...new Set(papers.map(yearOf))].sort();
   const max = Math.max(...groups.flatMap(g => [...g.years.values()]));
-  const labels = count(active.rows.flatMap(r => r.sub));
-  const tags = count(active.rows.flatMap(r => r.tags.filter(t => !labels.has(t))));
+  const pendingCount = papers.filter(p => labels.get(p.id)!.pending).length;
+  // A subtopic can also be a regular tag on another paper. Count both as
+  // one filter, using the same case-insensitive match as the results list.
+  const subtopics = new Set(active.rows.flatMap(r => r.sub.map(labelKey)));
+  const names = new Map<string, string>();
+  const sub = new Map<string, number>();
+  const tags = new Map<string, number>();
+  for (const row of active.rows) {
+    for (const value of row.tags) {
+      const key = labelKey(value);
+      const name = names.get(key) ?? value;
+      names.set(key, name);
+      const counts = subtopics.has(key) ? sub : tags;
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+  }
   const results = active.rows.filter(r => (!year || r.year === year) &&
-    (!cross || r.related.includes(cross)) && (!tag || r.tagKeys.has(labelKey(tag))));
+    (!cross || r.related.includes(cross)) && (!tag || r.tags.some(t => labelKey(t) === labelKey(tag))));
   const filter = [year, cross, tag].filter(Boolean);
   const example = results.find(r => r.p.atlas?.问题)?.p;
   function choose(name: string, date = "") {
@@ -160,7 +173,7 @@ export default function AtlasGraph({ papers, open, browse }: Props) {
       <section className="ga-graph-map">
         <header>
           <h2>主题图谱</h2>
-          <span>{groups.length} 个主题 · {papers.length} 篇文献</span>
+          <span>{groups.length} 个主题 · {papers.length} 篇文献{pendingCount > 0 && ` · ${pendingCount} 篇有待审 AI 建议`}</span>
         </header>
         <div className="ga-graph-overflow"><Diagram groups={groups} active={active} choose={choose}/></div>
         <p>圆内数字是主类篇数。彩线越粗，当前主类关联该方向的论文越多。连线来自手册关联类或与主类同名的标签，不代表引用关系。</p>
@@ -176,8 +189,8 @@ export default function AtlasGraph({ papers, open, browse }: Props) {
         {example && <button className="ga-graph-question" onClick={() => open(example.id)}>
           <span><small>{example.atlas?.简称 || example.title} · 研究问题</small>{example.atlas?.问题}</span><ChevronRight/>
         </button>}
-        {labels.size > 0 && <><h3>细分方向</h3>{chips(labels)}</>}
-        {tags.size > 0 && <details key={active.name} open={!labels.size}>
+        {sub.size > 0 && <><h3>细分方向</h3>{chips(sub)}</>}
+        {tags.size > 0 && <details key={active.name} open={!sub.size}>
           <summary>研究标签 · {tags.size}</summary>{chips(tags)}
         </details>}
         <h3>交叉阅读</h3>
@@ -192,8 +205,10 @@ export default function AtlasGraph({ papers, open, browse }: Props) {
         </button>}
         {!results.length && <p>当前组合没有匹配的论文，可取消部分筛选条件。</p>}
         <div className="ga-graph-papers" key={JSON.stringify([active.name, ...filter])}>
-          {results.map(({p,year:date}) => <button key={p.id} onClick={() => open(p.id)} title={p.title}>
-            <span>{p.atlas?.简称 || p.title}</span><small>{date}</small><ChevronRight/>
+          {results.map(({p,year:date,pending,preview}) => <button key={p.id} onClick={() => open(p.id)} title={p.title}>
+            <span>{p.atlas?.简称 || p.title}</span>
+            {pending && <small className="ga-graph-review">{preview ? "AI 主类待审" : "AI 待审"}</small>}
+            <small>{date}</small><ChevronRight/>
           </button>)}
         </div>
       </section>

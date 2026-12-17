@@ -1,45 +1,17 @@
 import { useEffect, useRef, useState } from "react";
-import { cleanLabel, labelKey, splitTags, uniqueLabels } from "./organization";
-import type { Workspace, Change, Paper } from "./model";
+import { cleanLabel, labelKey, uniqueLabels } from "./organization";
+import { canonical, fieldValues, suggestions } from "./atlasLabels";
+import type { Workspace, Change } from "./model";
 import "./labels.css";
 
-const fields = ["主类","细分方向","核心问题","技术机制","研究环境","评测平台","关联方向","研究类型"];
+export { canonical, pendingLabels } from "./atlasLabels";
+
 const topics = ["意图与人机协作","感知与元素定位","状态追踪与记忆","规划与多代理协作","工具发现与动作选择","验证、恢复与终止","数据与任务构造","策略训练与信用分配","环境、仿真与并行","泛化与持续适配","评测与失败诊断","部署、成本与安全"];
-const equivalents = new Map([
-  ["web agent","网页智能体"], ["web agents","网页智能体"], ["human takeover","人工接管"],
-  ["用户接管","人工接管"], ["人类接管","人工接管"], ["web","网页"], ["mobile","移动端"],
-  ["human-agent collaboration","人机协作"], ["grounding","元素定位"],
-]);
-export const canonical = (v:string) => equivalents.get(labelKey(v)) || cleanLabel(v);
 
-// Keep a research question intact, even when it contains a list of variables.
-function fieldValues(key:string, value:string) {
-  if (key==="主类" || (key==="核心问题" && /[？?]$/.test(value.trim()))) return [cleanLabel(value)];
-  return uniqueLabels(splitTags(value).map(canonical));
-}
-
-function suggestions(p:Paper) {
-  return p.files.flatMap(hash=>{
-    const reading=p.readings?.[hash];
-    if(!reading)return [];
-    const body=reading.analysis.split(/^#{1,6}\s*(?:[\d.、]+\s*)?分类建议.*$/m).at(1);
-    if(!body)return [];
-    const rows = body.split("\n").flatMap(line=>{
-      const m=/^([^：:]+)[：:]\s*(.+)$/.exec(line.replace(/^\s*[-*•]\s*/,"").replace(/[*_\x60]/g,"").trim());
-      if(!m || !fields.includes(m[1].trim()) || /^(?:无|未提及|—)$/.test(m[2]))return [];
-      const key=m[1].trim();
-      const names=fieldValues(key,m[2]);
-      return names.length ? [{key,names}] : [];
-    });
-    if(!rows.length || p.labelReviews?.[hash]?.revision===reading.revision)return [];
-    return [{id:p.id,hash,revision:reading.revision,title:p.title,category:p.category,rows}];
-  });
-}
-export function pendingLabels(p:Paper){return suggestions(p).length>0}
-
-type Props={ws:Workspace;ids:string[];change:Change;notify:(message:string)=>void;close:()=>void};
-export default function LabelReview({ws,ids,change,notify,close}:Props) {
-  const [items]=useState(()=>ws.papers.filter(p=>ids.includes(p.id)).flatMap(suggestions));
+type Props={ws:Workspace;ids:string[];hash?:string;change:Change;notify:(message:string)=>void;close:()=>void};
+export default function LabelReview({ws,ids,hash,change,notify,close}:Props) {
+  const [items]=useState(()=>ws.papers.filter(p=>ids.includes(p.id))
+    .flatMap(suggestions).filter(item=>hash===undefined || item.hash===hash));
   const [selected,choose]=useState<Record<string,boolean>>({});
   const [values,update]=useState<Record<string,string>>({});
   const [error,setError]=useState("");

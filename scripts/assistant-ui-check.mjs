@@ -22,7 +22,7 @@ globalThis.fetch=async(url,init)=>{
   const pdf=input[0].content.some(item=>item.type==="input_file");
   requests.push({pdf,input});
   return Response.json({model,status:"completed",usage:{input_tokens:23,output_tokens:12},output_text:pdf?
-    "## 摘要中译\n测试摘要\n## 论文概览\n研究失败任务的恢复。\n## 论文解析\n### 失败恢复\n示例操作 [第 1 页](#page=1)\n### 分类建议\n主类：错误恢复\n核心问题：发生中断，如何恢复？\n技术机制：任务回退":
+    "## 摘要中译\n测试摘要\n## 论文概览\n研究失败任务的恢复。\n## 论文解析\n### 失败恢复\n示例操作 [第 1 页](#page=1)\n### 分类建议\n主类：错误恢复\n细分方向：任务重试、状态还原\n核心问题：发生中断，如何恢复？\n技术机制：任务回退\n研究环境：浏览器\n评测平台：ExampleBench\n关联方向：状态追踪\n研究类型：消融实验":
     "### 对比结果\n模拟分析。证据来自第一份材料 [1]，需要进一步验证。"});
 };
 try {
@@ -103,6 +103,31 @@ try {
   await tasks.getByText(/已保存 1 篇/).first().waitFor();
   await button("关闭解析任务").click();
   assert(requests.length===1&&requests[0].pdf);
+  await nav("Atlas");
+  const facet=value=>page.locator('.ga-topics button[title="'+value+'"]');
+  const cards=page.locator(".ga-card");
+  const pending=cards.filter({hasText:"AI 待审"});
+  await facet("错误恢复").waitFor();
+  assert.equal(await cards.count(),6);
+  assert.equal(await pending.count(),1);
+  await facet("错误恢复").click();
+  assert.equal(await cards.count(),1);
+  assert.match(await cards.innerText(),/Action Repair/);
+  assert.match(await page.locator(".ga-paper-kicker").innerText(),/错误恢复/);
+  await shot("atlas-pending");
+  await button("重置",page.locator(".ga-tags")).click();
+  assert.equal(await cards.count(),6);
+  await facet("任务回退").click();
+  await facet("ExampleBench").click();
+  for(const value of ["任务回退","ExampleBench"])
+    assert.equal(await facet(value).getAttribute("aria-pressed"),"true");
+  assert.equal(await cards.count(),1);
+  await button("重置",page.locator(".ga-tags")).click();
+  assert.equal(await cards.count(),6);
+  const original=await page.evaluate(async()=>(await (await import("/src/storage.ts")).openWorkspace()).papers.find(p=>p.title==="Action Repair"));
+  assert(!original.category&&!original.tags.length);
+  await nav("AI 助手");
+  await pick(0).check();
   await desk.locator(".ai-review").click();
   await button("勾选全部建议").click();
   await page.locator(".label-review button.primary").click();
@@ -170,7 +195,10 @@ try {
   await button("保存专题").click();
   await nav("Atlas");
   await button("编辑专题").waitFor();
-  assert.equal(await page.locator(".ga-card").count(),2);
+  assert.equal(await cards.count(),2);
+  await facet("错误恢复").waitFor();
+  await facet("ExampleBench").waitFor();
+  assert.equal(await pending.count(),0);
   assert(await page.locator(".ga-bulk-ai").isDisabled());
   await page.getByLabel("全选筛选结果").check();
   await page.locator(".ga-bulk-ai").click();
@@ -217,7 +245,7 @@ try {
   assert.match(await readFile(join(root,other,"research",record[1]+".md"),"utf8"),/外部补注/);
   assert.equal(requests.length,3);
   assert.deepEqual(errors,[]);
-  console.log("PASS: synthetic PDFs, scoped preview, batch, labels, sourced multi-turn chat, topic, external Markdown, backup restore, mobile, dark.");
+  console.log("PASS: synthetic PDFs, scoped preview, batch, pending and approved Atlas facets, sourced multi-turn chat, topic, external Markdown, backup restore, mobile, dark.");
 } catch(e){
   await shot("assistant-error").catch(()=>{});
   console.error(errors);

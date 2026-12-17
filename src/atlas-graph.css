@@ -124,6 +124,7 @@
   text-align: left;
 }
 .ga-graph-papers span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ga-graph-papers .ga-graph-review { color: var(--accent); background: var(--accent-soft); padding: 1px 6px; border-radius: 5px; font-size: 12px; white-space: nowrap; }
 .ga-graph-papers svg { color: var(--muted); width: 14px; }
 .ga-graph-matrix { margin-top: 18px; }
 .ga-graph-matrix table {

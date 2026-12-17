@@ -1,6 +1,7 @@
 import type { Paper, Workspace } from "./model";
 import { originalAbstract } from "./summaryPreview";
 import { readingChapters } from "./search";
+import { atlasLabels, labelFields } from "./atlasLabels";
 
 export const shortName = (p:Paper) => p.atlas?.简称 || p.title;
 export const category = (p:Paper) => p.category?.trim() || "未分类";
@@ -18,17 +19,19 @@ function overviewQuestion(overview="") {
   return lead.match(/^(?:.{0,18}(?:研究的是|核心问题|研究问题)[：:]\s*)?([^。！？!?]{4,180}[？?])/)?.[1] || "";
 }
 
+export function atlasHash(p:Paper, ws:Workspace) {
+  return p.files.find(h=>h===ws.reading[p.id]?.hash) || p.atlas?.SHA256 || p.files[0];
+}
+
 export function metadata(p:Paper, hash=p.atlas?.SHA256 || p.files[0]) {
   const row = hash === (p.atlas?.SHA256 || p.files[0]) ? p.atlas : undefined;
-  const applied = p.labelReviews?.[hash]?.applied;
-  const accepted = (field:string)=>(applied?.[field] || []).filter(t=>p.tags.includes(t));
-  const sub = unique([...accepted("细分方向"), row && p.tags.includes(row.细分方向) ? row.细分方向 : ""]);
-  const env = unique([...(row?.环境||"").split("/").map(t=>t.trim()).filter(t=>p.tags.includes(t)),
-    ...accepted("研究环境"), ...p.tags.filter(t=>/^(移动端|桌面端|通用 GUI|网页|邻域研究|Android|iOS|Web|手机端|跨平台)$/i.test(t))]);
-  const reviewed = accepted("核心问题").join("、");
-  const handbook = row?.问题;
-  const question = reviewed || handbook || overviewQuestion(p.readings?.[hash]?.overview);
-  return {sub, env, question, related:accepted("关联方向")};
+  const labels = atlasLabels(p,hash);
+  const fields = labels.fields;
+  // A list of variables is useful for filtering but should not hide a full research question.
+  const questions = fields.核心问题;
+  const question = questions.find(t=>/[？?]$/.test(t)) || row?.问题 ||
+    overviewQuestion(p.readings?.[hash]?.overview) || questions.join("、");
+  return {hash,labels,sub:fields.细分方向,env:fields.研究环境,question,related:fields.关联方向};
 }
 
 export function searchText(p:Paper, ws:Workspace) {
@@ -80,14 +83,15 @@ function readingComparison(p:Paper, hash:string) {
 }
 
 export function comparison(p:Paper, ws:Workspace) {
-  const hash = p.files.find(h=>h===ws.reading[p.id]?.hash) || p.files[0];
+  const hash = atlasHash(p,ws);
   const main = hash === (p.atlas?.SHA256 || p.files[0]);
   const row = main ? p.atlas : undefined;
   const draft = readingComparison(p,hash);
+  const {labels,question} = metadata(p,hash);
   const summary = plain(p.readings?.[hash]?.overview?.replace(/^# .*\n/,"") || "");
   return {
-    "研究主题":category(p),
-    "研究问题":metadata(p,hash).question || draft.question,
+    "研究主题":labels.primary+(labels.preview?"（AI 待审）":""),
+    "研究问题":question || draft.question,
     "概览与摘要": summary.slice(0,350) || (main && (p.manualSummary || p.aiSummary?.text)) ||
       originalAbstract({...p,files:[hash],abstract:main?p.abstract:""},ws),
     "研究背景":row?.背景解读 || draft.background,
@@ -99,6 +103,8 @@ export function comparison(p:Paper, ws:Workspace) {
     "实验设想":row?.["实验设想（待验证）"] || draft.ideas,
     "原文定位": [row?.原文定位,row?.核读范围].filter(Boolean).join(" · ") || draft.location,
     "分类与标签":p.tags.join(" · "),
+    "AI 分类建议（待审）":labelFields.filter(k=>labels.suggested[k]?.length)
+      .map(k=>k+" · "+labels.suggested[k]!.join("、")).join("\n"),
     "个人记录":ws.notes.filter(n=>n.paperId===p.id && n.kind!=="bookmark" && (!n.source || n.source.hash===hash))
       .map(n=>[n.source && "第 "+n.source.page+" 页",n.body||n.source?.quote].filter(Boolean).join(" · ")).join("\n\n"),
   };

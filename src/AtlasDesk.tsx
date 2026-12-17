@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FolderOpen, FolderPlus, NotebookText, PencilLine, Sparkles, ArrowLeft, Bookmark, BookOpen, Boxes, Brain, ChartNoAxesColumn, CheckCircle,
-  ChevronDown, Columns2, Compass, CornerDownRight, Database, Download, Focus, Globe,
-  Import, Layers, LayoutGrid, LibraryBig, Lightbulb, ListFilter, Monitor, MoreHorizontal,
-  Network, PanelLeft, Plus, Search, ShieldCheck, Shuffle, SlidersHorizontal, Smartphone,
+  ChevronDown, Columns2, Compass, CornerDownRight, Database, Download, Focus,
+  Import, Layers, LayoutGrid, LibraryBig, Lightbulb, ListFilter, MoreHorizontal,
+  Network, PanelLeft, Plus, Search, ShieldCheck, Shuffle, SlidersHorizontal,
   Tags, Users, Wrench, X } from "lucide-react";
 import type { Workspace, Paper, Jump, Change } from "./model";
 import { listWorkspaces } from "./storage";
 import { getSummaryPreview } from "./summaryPreview";
-import { metadata, unique, shortName, category, searchText, guideOrder, exportAtlas, restoreAtlasNotes } from "./atlasView";
+import AtlasFacets, { facetCounts, facetKeys, facetTitles, facetValues } from "./AtlasFacets";
+import { labelKey, uniqueLabels } from "./organization";
+import { atlasHash, metadata, unique, shortName, searchText, guideOrder, exportAtlas, restoreAtlasNotes } from "./atlasView";
 import { readAtlasPaths } from "./atlas";
 import AtlasPaper from "./AtlasPaper";
 import AtlasReports from "./AtlasReports";
@@ -19,7 +21,7 @@ import AtlasIdeas from "./AtlasIdeas";
 import AtlasCompare from "./AtlasCompare";
 import OrganizePapers from "./OrganizePapers";
 import AnalysisTasks from "./AnalysisTasks";
-import LabelReview, {pendingLabels} from "./LabelReview";
+import LabelReview from "./LabelReview";
 import "./atlas-desk.css";
 
 interface Props {
@@ -38,11 +40,11 @@ const modes = [
 type Mode = typeof modes[number][0];
 const icons=[Users,Focus,Brain,Network,Wrench,CheckCircle,Database,Layers,Boxes,Shuffle,ChartNoAxesColumn,ShieldCheck];
 const colors=["#ce507b","#4773dc","#8c61cb","#24858a","#3860d9","#118167","#b66214","#7954d6","#207da9","#9d559e","#307d9a","#c8584d"];
-const defaults={q:"",cat:"",env:"",tag:"",year:"",type:"",depth:"",resource:"",only:"",related:"",sub:""};
+const defaults={q:"",cat:"",env:"",tag:"",year:"",type:"",depth:"",resource:"",only:"",related:"",sub:"",problem:"",mechanism:"",benchmark:"",kind:"",proposed:""};
 type Filters=typeof defaults;
 const sorts=["导读顺序","最近添加","最新优先","最早优先","手册编号","名称 A-Z"];
 const resources=["有原文精读","有 PDF 直读","有双模型复核","有代码","有配套资源","有本地 PDF"];
-const scope=["我的收藏","有笔记","待整理","已入库","新增文献"];
+const scope=["我的收藏","有笔记","待整理","已入库","新增文献","AI 待审"];
 const rank=(p:Paper)=>{
   if(!p.atlas) return -1;
   const idx=guideOrder.indexOf(Number(p.atlas.编号));
@@ -72,7 +74,16 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
   const [scopeId, setScopeId] = useState(()=>initialReport ? "" : previousSpace(libraryId));
   const spaces = source.atlasSpaces ?? [];
   const space = spaces.find(s=>s.id===scopeId);
-  const ws = useMemo(()=>atlasView(source,space),[source,space]);
+  const [editions,setEditions]=useState<Record<string,string>>({});
+  // Version changes in Atlas affect this view only. Keep saved PDF positions intact.
+  const ws = useMemo(()=>{
+    const view=atlasView(source,space);
+    const reading={...view.reading};
+    for(const [id,hash] of Object.entries(editions)) {
+      if(reading[id]?.hash!==hash)reading[id]={hash,page:1,updated:0};
+    }
+    return {...view,reading};
+  },[source,space,editions]);
   const [editor, setEditor] = useState<{space?:AtlasSpace; focusId?:string; ids:string[]; initialCategories?:Record<string,string>}>();
   const [checked, setChecked] = useState<string[]>([]);
   const grid = useRef<HTMLDivElement>(null);
@@ -86,7 +97,7 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
   const [compareOpen,showCompare]=useState(false);
   const [editing,edit]=useState<string>();
   const [analysis,analyze]=useState<{id:string;hash:string}>();
-  const [review,setReview]=useState<string[]>();
+  const [review,setReview]=useState<{ids:string[];hash?:string}>();
   const [libraries,updateLibraries]=useState<Awaited<ReturnType<typeof listWorkspaces>>>([]);
   const search=useRef<HTMLInputElement>(null), list=useRef<HTMLDivElement>(null);
   const backup=useRef<HTMLInputElement>(null), paths=useRef<HTMLInputElement>(null);
@@ -101,23 +112,37 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
       if (c && p.atlas?.主类) codes.set(c,p.atlas.主类);
     }
     const keys=new Map([...codes].map(([k,v])=>[v,k.charCodeAt(0)-65]));
-    const rows=ws.papers.map(p=>({p,cat:category(p),info:metadata(p,ws.reading[p.id]?.hash)}));
+    const rows=ws.papers.map(p=>{
+      const info=metadata(p,atlasHash(p,ws));
+      return {p,cat:info.labels.primary,info};
+    });
+    const labels=new Map(rows.map(({p,info})=>[p.id,info.labels]));
+    const awaiting=rows.filter(r=>r.info.labels.pending);
     const categories=unique(rows.map(r=>r.cat)).sort((a,b)=>(keys.get(a)??99)-(keys.get(b)??99));
-    const envs=unique(rows.flatMap(r=>r.info.env));
-    return {codes,keys,rows,categories,envs};
-  },[ws.papers]);
+    return {codes,keys,rows,categories,labels,awaiting};
+  },[ws.papers,ws.reading]);
   const notes=useMemo(()=>new Set(ws.notes.filter(n=>n.paperId && byId.has(n.paperId) && n.kind!=="bookmark").map(n=>n.paperId)),[ws.notes,byId]);
+  const choices=useMemo(()=>known.rows.filter(r=>!f.cat||r.cat===f.cat),[known,f.cat]);
+  const facets=useMemo(()=>{
+    const labels=choices.map(r=>r.info.labels);
+    return facetKeys.map(key=>({key,values:facetCounts(labels,key)}));
+  },[choices]);
   const shown=useMemo(()=>{
     const words=f.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return known.rows.filter(({p,cat,info})=>{
-      if (f.cat && f.cat!==cat || f.env && !info.env.includes(f.env) || f.tag && !p.tags.includes(f.tag) ||
-        f.sub && !info.sub.includes(f.sub) || f.year && f.year!==p.year || f.type && f.type!==p.atlas?.发表类别 ||
+    return choices.filter(({p,info})=>{
+      const {labels}=info;
+      if (f.tag && !labels.tags.some(t=>labelKey(t)===labelKey(f.tag)) ||
+        f.year && f.year!==p.year || f.type && f.type!==p.atlas?.发表类别 ||
         f.depth && f.depth!==p.atlas?.核读范围 || !matchesResource(p,f.resource)) return false;
-      if(f.only && ![p.favorite,notes.has(p.id),p.inbox,!p.inbox,!p.atlas][scope.indexOf(f.only)])return false;
-      if(f.related && !info.related.includes(f.related) && !p.tags.includes(f.related) &&
-        ![...(p.atlas?.主题与关联类||"").slice(1)].some(k=>known.codes.get(k)===f.related))return false;
+      if(f.only && ![p.favorite,notes.has(p.id),p.inbox,!p.inbox,!p.atlas,labels.pending][scope.indexOf(f.only)])return false;
+      for(const key of facetKeys) {
+        if(!f[key] || facetValues(labels,key).some(t=>labelKey(t)===labelKey(f[key])))continue;
+        if(key==="related" && (p.tags.includes(f.related) ||
+          [...(p.atlas?.主题与关联类||"").slice(1)].some(k=>known.codes.get(k)===f.related))) continue;
+        return false;
+      }
       if(!words.length)return true;
-      const content=searchText(p,ws);
+      const content=searchText(p,ws)+"\n"+labels.tags.join("\n").toLowerCase();
       return words.every(w=>/^#\d+$/.test(w)?code(p)===Number(w.slice(1)):content.includes(w));
     }).sort(({p:a},{p:b})=>{
       if (sort===sorts[1])return b.added-a.added;
@@ -127,7 +152,21 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
       if (sort===sorts[5])return shortName(a).localeCompare(shortName(b));
       return rank(a)-rank(b) || (!a.atlas && !b.atlas ? b.added-a.added : date(b).localeCompare(date(a)));
     });
-  },[known,f,ws,sort,notes]);
+  },[known,choices,f,ws,sort,notes]);
+  // A revised or declined suggestion may have been the only source of an active filter.
+  useEffect(()=>{
+    set(current=>{
+      const next={...current};
+      if(current.cat&&!known.categories.includes(current.cat))next.cat="";
+      if(current.only===scope[5]&&!known.awaiting.length)next.only="";
+      if(current.tag&& !known.rows.some(r=>r.info.labels.tags.some(v=>labelKey(v)===labelKey(current.tag))))next.tag="";
+      for(const key of facetKeys){
+        if(!current[key] || (key==="related"&&known.categories.includes(current[key])))continue;
+        if(!known.rows.some(r=>facetValues(r.info.labels,key).some(v=>labelKey(v)===labelKey(current[key]))))next[key]="";
+      }
+      return (Object.keys(next) as (keyof Filters)[]).some(k=>next[k]!==current[k]) ? next : current;
+    });
+  },[known]);
   const picked=checked.filter(id=>byId.has(id));
   const pickedSet=new Set(picked);
   const results=shown.map(r=>r.p.id);
@@ -161,12 +200,16 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
   const item=shown[pos]?.p;
   const starred=ws.papers.filter(p=>p.favorite);
   const pending=ws.papers.filter(p=>p.inbox);
-  const choices=known.rows.filter(r=>!f.cat || f.cat===r.cat);
   const reset=(patch:Partial<Filters>={})=>{
     set({...defaults,...patch});select("");showTopics(false);showReading(false);setMode("library");
   };
   function filter(patch:Partial<Filters>) {
     set(o=>({...o,...patch}));select("");showTopics(false);showReading(false);
+  }
+  function switchEdition(id:string,hash:string) {
+    setEditions(current=>({...current,[id]:hash}));
+    // A different attachment can fall outside the current filters.
+    set(defaults);select(id);showReading(true);
   }
   function open(id:string) {
     if(!byId.has(id)) {
@@ -273,7 +316,7 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
           <div onClick={()=>{if(menu.current)menu.current.open=false}}>
             {space && item && mode==="library" && <button onClick={()=>edit(item.id)}>编辑此文的全库分类与标签</button>}
             <button onClick={inbox}>收集箱 · {pending.length} 篇待整理</button>
-            <button disabled={!targets.length} onClick={()=>setReview(targets)}>审核{targetName}分类建议（全库）</button>
+            <button disabled={!targets.length} onClick={()=>setReview({ids:targets})}>审核{targetName}分类建议（全库）</button>
             <button onClick={()=>exportAtlas(targets.flatMap(id=>byId.get(id)??[]),ws)} disabled={!targets.length}><Download/>导出{targetName}文献 Markdown</button>
             <button onClick={onImport}><Import/>迁移原版 GUI Atlas 目录</button>
             <button disabled={!ws.atlas} onClick={()=>backup.current?.click()}>合并原版收藏和笔记 JSON</button>
@@ -317,24 +360,29 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
       </div>
     </div>
     {mode==="reports" && <AtlasReports initialReport={initialReport} key={scopeId} {...{ws,libraryId,change,notify,open,assist}}/>}
-    {mode==="map" && <AtlasGraph key={scopeId} papers={ws.papers} open={open} browse={(cat,tag)=>reset({cat,tag:tag||""})}/>}
+    {mode==="map" && <AtlasGraph key={scopeId} papers={ws.papers} labels={known.labels} open={open} browse={(cat,tag)=>reset({cat,tag:tag||""})}/>}
     {(mode==="ideas" || mode==="index") && <AtlasIdeas key={mode+scopeId}
       {...{mode,libraryId,change,notify,open,onImport}} ws={mode==="index"?source:ws} scoped={!!space} compare={ids=>compare(ids,true)}/>}
     {mode==="library" && <div className="ga-library" ref={grid} data-reading={reading && !!item} data-topics={topics}>
       {topics && <button className="ga-scrim" aria-label="收起主题菜单" onClick={()=>showTopics(false)}/>}
       <aside className="ga-topics" aria-label="研究主题">
         <h3>研究主题<button className="ga-mobile" onClick={()=>showTopics(false)} aria-label="关闭主题"><X/></button></h3>
-        <button aria-pressed={!f.cat && !f.only} onClick={()=>reset()}><LayoutGrid/>{space?"专题文献":"全部文献"}<small>{ws.papers.length}</small></button>
+        <button aria-pressed={!hasFilters} onClick={()=>reset()}><LayoutGrid/>{space?"专题文献":"全部文献"}<small>{ws.papers.length}</small></button>
+        {known.awaiting.length>0 && <button className="ga-awaiting" aria-pressed={f.only===scope[5]}
+          onClick={()=>filter({only:f.only===scope[5]?"":scope[5]})}>
+          <Sparkles/><span>AI 待审</span><small>{known.awaiting.length}</small></button>}
         {known.categories.map(cat=>{
           const k=known.keys.get(cat)??-1, Icon=icons[k]||Tags;
-          return <button key={cat} title={cat} aria-pressed={f.cat===cat} onClick={()=>filter({cat:f.cat===cat?"":cat,sub:"",tag:""})}>
-            <Icon color={colors[k]||"var(--accent)"}/><span>{cat}</span><small>{known.rows.filter(r=>r.cat===cat).length}</small></button>
+          const members=known.rows.filter(r=>r.cat===cat);
+          const proposed=members.filter(r=>r.info.labels.preview).length;
+          return <button key={cat} title={cat} aria-pressed={f.cat===cat} onClick={()=>filter({cat:f.cat===cat?"":cat})}>
+            <Icon color={colors[k]||"var(--accent)"}/><span>{cat}</span>
+            {proposed>0&&<Sparkles className="ga-suggested" aria-label={proposed+" 篇主类待审"}/>}
+            <small>{members.length}</small></button>
         })}
-        {known.envs.length>0 && <><h3>研究环境</h3>{known.envs.map(env=>{
-          const Icon=env==="网页"?Globe:env==="桌面端"?Monitor:env==="移动端"?Smartphone:Layers;
-          return <button key={env} aria-pressed={f.env===env} onClick={()=>filter({env:f.env===env?"":env})}>
-            <Icon/>{env}<small>{known.rows.filter(r=>r.info.env.includes(env)).length}</small></button>
-        })}</>}
+        {known.awaiting.length>0&&<p className="ga-legend"><Sparkles/>含 AI 建议，审核后写入文献库</p>}
+        {facets.map(({key,values})=><AtlasFacets key={key} field={key} values={values}
+          selected={f[key]} choose={value=>filter({[key]:value})}/>)}
         <h3>文献整理</h3>
         {[scope[4],scope[2],scope[1]].map((k,i)=><button key={k} aria-pressed={f.only===k} onClick={()=>reset({only:f.only===k?"":k})}>
           <ListFilter/>{k}<small>{[ws.papers.filter(p=>!p.atlas).length,pending.length,notes.size][i]}</small></button>)}
@@ -348,20 +396,21 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
           <button aria-label="筛选条件" aria-expanded={advanced} onClick={()=>expand(!advanced)}><SlidersHorizontal/></button>
         </div>
         {advanced && <div className="ga-filters">
-          {field("sub","细分方向",choices.flatMap(r=>r.info.sub))}
-          {field("tag","标签",choices.flatMap(r=>r.p.tags).sort())}
+          {facets.map(({key,values})=>key!=="related" && (values.length>0||f[key]) &&
+            field(key,facetTitles[key],values.map(v=>v.name)))}
+          {field("tag","标签",uniqueLabels(choices.flatMap(r=>r.info.labels.tags)).sort())}
           {field("year","年份",ws.papers.map(p=>p.year).sort().reverse())}
           {field("type","发表类别",ws.papers.map(p=>p.atlas?.发表类别||""))}
           {field("depth","核读范围",ws.papers.map(p=>p.atlas?.核读范围||""))}
           {field("resource","资源",resources)}{field("only","个人标记",scope)}
-          {field("related","关联主题",known.categories)}{field("env","研究环境",known.envs)}
+          {field("related","关联方向",[...known.categories,...choices.flatMap(r=>r.info.related)])}
         </div>}
         <div className="ga-results-head">
           <label title="全选或取消当前筛选结果">
             <input type="checkbox" aria-label="全选筛选结果" checked={allChecked}
               ref={el=>{if(el)el.indeterminate=!allChecked && results.some(id=>pickedSet.has(id))}}
               disabled={!results.length} onChange={e=>mark(results,e.target.checked)}/><span>全选</span>
-            <strong>{f.cat||f.only||(space?"专题文献":"全部文献")} <small>{shown.length}</small></strong>
+            <strong>{f.cat||f.only||(hasFilters?"筛选结果":space?"专题文献":"全部文献")} <small>{shown.length}</small></strong>
           </label>
           <select aria-label="Atlas 排序" value={sort} onChange={e=>setSort(e.target.value)}>
             {sorts.map(s=><option key={s}>{s}</option>)}</select>
@@ -379,10 +428,12 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
               <button className="ga-entry" onClick={()=>{select(p.id);showReading(true)}} aria-label={"阅读 "+shortName(p)}>
                 <strong>{shortName(p)}</strong>
                 <span>{info.question || getSummaryPreview(p,ws).text.slice(0,155) || p.authors || "暂无摘要，可打开原文或添加研读稿。"}</span>
-                <div><b style={{color}}>{space?.categories[p.id]||info.sub.join(" · ")||cat}</b> {p.year}
+                <div><b style={{color}}>{cat}</b>
+                  {info.labels.pending && <em><Sparkles size={12}/>AI 待审</em>} {p.year}
                   {p.inbox ? <em>待整理</em> : p.atlas?.发表类别 ? " · "+p.atlas.发表类别 : ""}
                   {Object.values(p.readings??{}).some(r=>r.analysis) && <em><BookOpen size={12}/>精读</em>}
                 </div>
+                {info.sub.length>0&&<small className="ga-subtopics">{info.sub.join(" · ")}</small>}
               </button>
               <button className="ga-star" title={p.favorite?"取消收藏":"收藏文献"} aria-label={(p.favorite?"取消收藏 ":"收藏 ")+shortName(p)}
                 onClick={()=>toggleStar(p.id)} aria-pressed={p.favorite}><Bookmark fill={p.favorite?"currentColor":"none"}/></button>
@@ -403,10 +454,12 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
           <div className="ga-detail-actions">
             <button className="ga-back" onClick={()=>showReading(false)}><ArrowLeft/>返回列表</button>
             {item.inbox && <button onClick={inbox}><CornerDownRight/>待整理 · 去收集箱</button>}
-            {pendingLabels(item) && <button onClick={()=>setReview([item.id])}>审核分类建议</button>}
+            {shown[pos].info.labels.pending && <button onClick={()=>setReview({ids:[item.id],hash:shown[pos].info.hash})}>
+              <Sparkles size={14}/>审核分类建议</button>}
           </div>
           <div className="ga-paper-wrap">
-            <AtlasPaper key={item.id} paper={item} {...{ws,libraryId,change,notify,open,pdf,assist}}
+            <AtlasPaper key={item.id} paper={item} labels={shown[pos].info} setEdition={hash=>switchEdition(item.id,hash)}
+              browse={(key,value)=>reset({[key]:value})} {...{ws,libraryId,change,notify,open,pdf,assist}}
               prev={pos>0?()=>step(-1):undefined} next={pos<shown.length-1?()=>step(1):undefined}
               favorite={()=>toggleStar(item.id)} compared={compared.includes(item.id)}
               toggleCompare={()=>toggleCompare(item.id)} organize={()=>space ? setEditor({space,ids:[],focusId:item.id}) : edit(item.id)} analyze={(hash)=>analyze({id:item.id,hash})}/>
@@ -419,6 +472,6 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
     {compareOpen && <AtlasCompare papers={selection} ws={ws} close={()=>showCompare(false)} open={open} pdf={pdf} remove={toggleCompare}/>}
     {editing && <OrganizePapers ws={source} ids={[editing]} change={change} notify={notify} onClose={()=>edit(undefined)}/>}
     {analysis && <AnalysisTasks ws={source} ids={[analysis.id]} initialHash={analysis.hash} libraryId={libraryId} change={change} notify={notify} onClose={()=>analyze(undefined)}/>}
-    {review && <LabelReview ws={source} ids={review} change={change} notify={notify} close={()=>setReview(undefined)}/>}
+    {review && <LabelReview ws={source} {...review} change={change} notify={notify} close={()=>setReview(undefined)}/>}
   </main>;
 }

@@ -53,6 +53,19 @@
 .ga-paper-kicker button { font-weight: 600; font-size: 13px; }
 .ga-paper-kicker button:hover, .ga-paper-tags button:hover { text-decoration: underline; }
 .ga-paper-kicker svg, .ga-paper-tags svg { width: 14px; height: 14px; }
+.ga-paper-kicker button {max-width:100%;overflow-wrap:anywhere;text-align:left}
+.ga-paper-kicker .ga-show-labels {color:var(--muted);background:var(--soft);font-weight:500}
+.ga-show-labels[aria-expanded=true] svg {transform:rotate(180deg)}
+.ga-label-pending {display:inline-flex;gap:4px;align-items:center;color:var(--accent)}
+.ga-classification {margin-top:15px;padding-top:14px;border-top:1px solid var(--line);font-size:13px}
+.ga-classification p {font-size:12px;color:var(--muted)}
+.ga-classification dl {margin:10px 0 0;display:grid;gap:9px}
+.ga-classification dl>div {display:flex;gap:6px;flex-wrap:wrap}
+.ga-classification dt {line-height:26px;color:var(--muted);flex:0 0 84px}
+.ga-classification dd {margin:0;display:flex;flex:1 1 160px;flex-wrap:wrap;gap:6px;min-width:0}
+.ga-classification button {font-size:13px;line-height:1.55;gap:5px;padding:3px 8px;max-width:100%;overflow-wrap:anywhere;text-align:left}
+.ga-classification button:hover {background:var(--accent-soft);color:var(--accent)}
+.ga-classification button svg {width:13px;height:13px;color:var(--accent);flex:none}
 .ga-paper-hero h2 {
   font-size: clamp(25px, 4.9cqi, 39px);
   letter-spacing: -.035em;
