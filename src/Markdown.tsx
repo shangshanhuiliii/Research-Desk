@@ -56,7 +56,18 @@ export default function Markdown({text,onCite,imageUrl,onSource}:Props){
           const evidence=/^#source-(\d+)$/.exec(href);
           if (onSource && evidence) return <button type="button" className="md-cite" title="查看来源" onClick={()=>onSource(+evidence[1])}>{children}</button>;
           const page=/^(?:[^:#?]*\.pdf)?#page=(\d+)$/i.exec(href);
-          if(onCite && page)return <button className="md-cite" type="button" title={title||"在原文中查看"} onClick={()=>onCite(Number(page[1]),title||undefined)}>{children}</button>;
+          if(onCite && page){
+            const start=Number(page[1]);
+            const range=typeof children==="string" && /第\s*(\d+)\s*[-~–—至]\s*(\d+)\s*页/.exec(children);
+            // Older drafts can label a range but link only to its first page.
+            // Never reuse the first page's quote when opening a following page.
+            const extra=range && +range[1]===start ? +range[2]-start : 0;
+            return <>
+              <button className="md-cite" type="button" title={title||"在原文中查看"} onClick={()=>onCite(start,title||undefined)}>{children}</button>
+              {extra>0 && extra<=8 && Array.from({length:extra},(_,i)=>
+                <button key={i} type="button" className="md-cite md-next-page" onClick={()=>onCite(start+i+1)}>第 {start+i+1} 页</button>)}
+            </>;
+          }
           return /^https?:\/\//i.test(href)?<a href={href} rel="noopener noreferrer" target="_blank">{children}</a>:<span>{children}</span>;
         }
       }}>{text}</ReactMarkdown>

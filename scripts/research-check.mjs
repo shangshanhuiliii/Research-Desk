@@ -27,7 +27,11 @@ function Test() {
   };
   return <div className="rd"><section className="study-scroll"><div className="study-body">
     <ResearchNotes ws={ws} paper={papers[0]} libraryId="temp" hash={papers[0].files[0]}
-      analysis={"## 研究机会\\n比较恢复能力。"} change={change} notify={()=>{}} onCite={()=>{}}/>
+      analysis={location.hash==="#questions" ?
+        "### 潜在研究机会\\n1. **一次调整有效吗？** 第一项。\\n2. **第二项能复现吗？** 第二项 [第 2–3 页](#page=2)\\n### 分类建议\\n主类：测试" :
+        location.hash==="#detailed" ?
+        "### 研究机会\\n#### 如何验证？\\n**最小实验：先回放。** 使用两组。\\n**强基线**：同一批样本\\n\\n**停止条件：** 差异消失。\\n### 分类建议\\n主类：测试" :
+        "## 研究机会\\n比较恢复能力。"} change={change} notify={()=>{}} onCite={n=>window.cited=n}/>
   </div></section></div>;
 }
 createRoot(document.querySelector("main")).render(<Test/>);`;
@@ -90,6 +94,22 @@ try {
   assert.equal(await page.getByLabel("最小实验").inputValue(),"测试最小样例");
   await page.setViewportSize({width:390,height:800});
   assert.ok(await page.locator(".rq").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await click("取消编辑");
+  await page.goto(origin+"fixture#questions");
+  await page.reload();
+  await page.getByRole("button",{name:/第二项能复现/}).click();
+  await click("第 3 页");
+  assert.equal(await page.evaluate(()=>window.cited),3);
+  await click("由此创建研究问题");
+  assert.equal(await page.getByRole("textbox",{name:"研究问题"}).inputValue(),"第二项能复现吗？");
+  assert.equal(await page.getByLabel("研究动机").inputValue(),"第二项 [第 2–3 页](#page=2)");
+  await click("取消编辑");
+  await page.goto(origin+"fixture#detailed");
+  await page.reload();
+  await click("由此创建研究问题");
+  assert.equal(await page.getByLabel("最小实验").inputValue(),"先回放。 使用两组。");
+  assert.equal(await page.getByLabel("强基线").inputValue(),"同一批样本");
+  assert.equal(await page.getByLabel("停止条件").inputValue(),"差异消失。");
   console.log("OK: isolated research panel, draft recovery, paper and evidence links, notes, Markdown export, Atlas mapping");
 } finally {
   await browser?.close();

@@ -36,6 +36,16 @@
   background: var(--bg);
   border: 1px solid var(--line);
 }
+.rq-choices { display: grid; gap: 6px; margin: 12px 0; }
+.rq .rq-choices button {
+  justify-content: flex-start; align-items: baseline; line-height: 1.6;
+  white-space: normal; padding: 8px 10px; gap: 9px; border: 1px solid var(--line);
+  background: var(--surface); border-radius: 8px; color: var(--ink);
+}
+.rq .rq-choices button[aria-pressed="true"] {
+  color: var(--accent); border-color: var(--accent); background: var(--accent-soft); font-weight: 600;
+}
+.rq-choices span { font-variant-numeric: tabular-nums; }
 .rq .rq-idea h3 { color: var(--accent); margin-top: 0; }
 .rq small { color: var(--muted); font-size: 13px; }
 .rq details { padding: 10px 14px; margin: 10px 0; border-radius: 8px; border: 1px solid var(--line); }

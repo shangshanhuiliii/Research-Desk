@@ -22,7 +22,7 @@ globalThis.fetch=async(url,init)=>{
   const pdf=input[0].content.some(item=>item.type==="input_file");
   requests.push({pdf,input});
   return Response.json({model,status:"completed",usage:{input_tokens:23,output_tokens:12},output_text:pdf?
-    "## 摘要中译\n测试摘要\n## 论文概览\n研究失败任务的恢复。\n## 论文解析\n### 失败恢复\n示例操作 [第 1 页](#page=1)\n### 分类建议\n主类：错误恢复\n技术机制：任务回退":
+    "## 摘要中译\n测试摘要\n## 论文概览\n研究失败任务的恢复。\n## 论文解析\n### 失败恢复\n示例操作 [第 1 页](#page=1)\n### 分类建议\n主类：错误恢复\n核心问题：发生中断，如何恢复？\n技术机制：任务回退":
     "### 对比结果\n模拟分析。证据来自第一份材料 [1]，需要进一步验证。"});
 };
 try {
@@ -64,6 +64,8 @@ try {
   await button("勾选全部建议").click();
   await page.locator(".label-review button.primary").click();
   await desk.locator(".ai-papers").getByText(/错误恢复/).waitFor();
+  const tags=await page.evaluate(async()=>(await (await import("/src/storage.ts")).openWorkspace()).papers.find(p=>p.title==="Action Repair").tags);
+  assert(tags.includes("发生中断，如何恢复？"));
   await find.fill("");
   await button("清空",desk).click();
   for(const title of names.slice(0,2))await page.getByLabel("选择来源 "+title,{exact:true}).check();

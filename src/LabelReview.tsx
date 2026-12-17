@@ -12,6 +12,12 @@ const equivalents = new Map([
 ]);
 export const canonical = (v:string) => equivalents.get(labelKey(v)) || cleanLabel(v);
 
+// Keep a research question intact, even when it contains a list of variables.
+function fieldValues(key:string, value:string) {
+  if (key==="主类" || (key==="核心问题" && /[？?]$/.test(value.trim()))) return [cleanLabel(value)];
+  return uniqueLabels(splitTags(value).map(canonical));
+}
+
 function suggestions(p:Paper) {
   return p.files.flatMap(hash=>{
     const reading=p.readings?.[hash];
@@ -22,7 +28,7 @@ function suggestions(p:Paper) {
       const m=/^([^：:]+)[：:]\s*(.+)$/.exec(line.replace(/^\s*[-*•]\s*/,"").replace(/[*_\x60]/g,"").trim());
       if(!m || !fields.includes(m[1].trim()) || /^(?:无|未提及|—)$/.test(m[2]))return [];
       const key=m[1].trim();
-      const names=key==="主类"?[cleanLabel(m[2])]:uniqueLabels(splitTags(m[2]).map(canonical));
+      const names=fieldValues(key,m[2]);
       return names.length ? [{key,names}] : [];
     });
     if(!rows.length || p.labelReviews?.[hash]?.revision===reading.revision)return [];
@@ -57,7 +63,7 @@ export default function LabelReview({ws,ids,change,notify,close}:Props) {
             if(!value)continue;
             if(row.key==="主类"){p.category=value;applied[row.key]=[value]}
             else {
-              const newTags=uniqueLabels(splitTags(value).map(canonical));
+              const newTags=fieldValues(row.key,value);
               const existing=new Set(p.tags.map(t=>labelKey(canonical(t))));
               p.tags=uniqueLabels([...p.tags,...newTags.filter(t=>!existing.has(labelKey(t)))]);
               applied[row.key]=newTags;

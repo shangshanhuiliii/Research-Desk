@@ -100,7 +100,7 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
       if (c && p.atlas?.主类) codes.set(c,p.atlas.主类);
     }
     const keys=new Map([...codes].map(([k,v])=>[v,k.charCodeAt(0)-65]));
-    const rows=ws.papers.map(p=>({p,cat:category(p),info:metadata(p)}));
+    const rows=ws.papers.map(p=>({p,cat:category(p),info:metadata(p,ws.reading[p.id]?.hash)}));
     const categories=unique(rows.map(r=>r.cat)).sort((a,b)=>(keys.get(a)??99)-(keys.get(b)??99));
     const envs=unique(rows.flatMap(r=>r.info.env));
     return {codes,keys,rows,categories,envs};
@@ -110,7 +110,7 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
     const words=f.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
     return known.rows.filter(({p,cat,info})=>{
       if (f.cat && f.cat!==cat || f.env && !info.env.includes(f.env) || f.tag && !p.tags.includes(f.tag) ||
-        f.sub && f.sub!==info.sub || f.year && f.year!==p.year || f.type && f.type!==p.atlas?.发表类别 ||
+        f.sub && !info.sub.includes(f.sub) || f.year && f.year!==p.year || f.type && f.type!==p.atlas?.发表类别 ||
         f.depth && f.depth!==p.atlas?.核读范围 || !matchesResource(p,f.resource)) return false;
       if(f.only && ![p.favorite,notes.has(p.id),p.inbox,!p.inbox,!p.atlas][scope.indexOf(f.only)])return false;
       if(f.related && !info.related.includes(f.related) && !p.tags.includes(f.related) &&
@@ -346,7 +346,7 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
           <button aria-label="筛选条件" aria-expanded={advanced} onClick={()=>expand(!advanced)}><SlidersHorizontal/></button>
         </div>
         {advanced && <div className="ga-filters">
-          {field("sub","细分方向",choices.map(r=>r.info.sub))}
+          {field("sub","细分方向",choices.flatMap(r=>r.info.sub))}
           {field("tag","标签",choices.flatMap(r=>r.p.tags).sort())}
           {field("year","年份",ws.papers.map(p=>p.year).sort().reverse())}
           {field("type","发表类别",ws.papers.map(p=>p.atlas?.发表类别||""))}
@@ -377,7 +377,7 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
               <button className="ga-entry" onClick={()=>{select(p.id);showReading(true)}} aria-label={"阅读 "+shortName(p)}>
                 <strong>{shortName(p)}</strong>
                 <span>{info.question || getSummaryPreview(p,ws).text.slice(0,155) || p.authors || "暂无摘要，可打开原文或添加研读稿。"}</span>
-                <div><b style={{color}}>{space?.categories[p.id]||info.sub||cat}</b> {p.year}
+                <div><b style={{color}}>{space?.categories[p.id]||info.sub.join(" · ")||cat}</b> {p.year}
                   {p.inbox ? <em>待整理</em> : p.atlas?.发表类别 ? " · "+p.atlas.发表类别 : ""}
                   {Object.values(p.readings??{}).some(r=>r.analysis) && <em><BookOpen size={12}/>精读</em>}
                 </div>

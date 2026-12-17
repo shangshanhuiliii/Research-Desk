@@ -16,6 +16,7 @@
 .md-contents button{display:block;white-space:normal;text-align:left;font-size:14px;padding:6px;line-height:1.45}
 .md-contents button:hover,.rd-markdown a{color:var(--accent)}
 .rd-markdown .md-cite{display:inline;padding:2px 7px;border-radius:4px;color:var(--accent);font-size:.86em;line-height:1.6;background:var(--accent-soft)}
+.rd-markdown .md-next-page{margin-left:3px;white-space:nowrap}
 .md-cite:hover{text-decoration:underline}.md-figure{display:block;padding:0;background:none;cursor:zoom-in}
 .md-figure img{max-width:100%;border-radius:7px}
 .md-lightbox{max-width:96vw;max-height:94vh;padding:16px;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:12px}

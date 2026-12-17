@@ -30,6 +30,7 @@ export function originalAbstract(paper: Paper, ws: Workspace): string {
         .slice(0, stop)
         .replace(/(\p{L})-\r?\n[ \t]*(\p{Ll})/gu, "$1$2")
         .replace(/(\p{Ll})-\s*\n\s*(\p{Ll})/gu, "$1$2")
+        .replace(/(\p{L})-[ \t]*\r?\n[ \t]*(?=\p{Lu})/gu, "$1-")
         .replace(/\s+/g, " ")
         .trim();
       if (paragraph.length < 20) continue;

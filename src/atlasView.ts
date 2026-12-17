@@ -7,14 +7,28 @@ export const category = (p:Paper) => p.category?.trim() || "未分类";
 export const guideOrder = [44,50,116,281,74,283,120,243,200,54,89,37,241,165,181,129,45,10,39,55,83,257,286,110,65,75,134,249,41,16,8,9,5];
 export const unique = (a:string[])=>[...new Set(a.filter(Boolean))];
 
-export function metadata(p:Paper) {
-  const row = p.atlas;
-  const applied = Object.values(p.labelReviews ?? {}).map(r=>r.applied);
-  const accepted = (field:string)=>applied.flatMap(a=>a[field]||[]).filter(t=>p.tags.includes(t));
-  const sub = accepted("细分方向")[0] || (row && p.tags.includes(row.细分方向) ? row.细分方向 : "");
+// Comparison cells and cards display plain text. Keep page labels without
+// printing Markdown navigation targets or the literal quote in a link title.
+function plain(value:string) {
+  return value.replace(/\[([^\]\n]+)\]\(#page=\d+(?:\s+"(?:\\.|[^"\n])*")?\)/g,"$1")
+    .replace(/\*\*|__/g,"").trim();
+}
+function overviewQuestion(overview="") {
+  const lead = plain(overview.replace(/^#+[^\n]*\n?/,"")).split("\n")[0];
+  return lead.match(/^(?:.{0,18}(?:研究的是|核心问题|研究问题)[：:]\s*)?([^。！？!?]{4,180}[？?])/)?.[1] || "";
+}
+
+export function metadata(p:Paper, hash=p.atlas?.SHA256 || p.files[0]) {
+  const row = hash === (p.atlas?.SHA256 || p.files[0]) ? p.atlas : undefined;
+  const applied = p.labelReviews?.[hash]?.applied;
+  const accepted = (field:string)=>(applied?.[field] || []).filter(t=>p.tags.includes(t));
+  const sub = unique([...accepted("细分方向"), row && p.tags.includes(row.细分方向) ? row.细分方向 : ""]);
   const env = unique([...(row?.环境||"").split("/").map(t=>t.trim()).filter(t=>p.tags.includes(t)),
     ...accepted("研究环境"), ...p.tags.filter(t=>/^(移动端|桌面端|通用 GUI|网页|邻域研究|Android|iOS|Web|手机端|跨平台)$/i.test(t))]);
-  return {sub, env, question:accepted("核心问题")[0] || row?.问题 || "", related:accepted("关联方向")};
+  const reviewed = accepted("核心问题").join("、");
+  const handbook = row?.问题;
+  const question = reviewed || handbook || overviewQuestion(p.readings?.[hash]?.overview);
+  return {sub, env, question, related:accepted("关联方向")};
 }
 
 export function searchText(p:Paper, ws:Workspace) {
@@ -24,31 +38,68 @@ export function searchText(p:Paper, ws:Workspace) {
     ...ws.notes.filter(n=>n.paperId===p.id).map(n=>n.body)].join("\n").toLowerCase();
 }
 
-// Preserve the handbook's distinctions. Only use a named reading section when
-// no corresponding field was provided. A generated passage is never a PDF quote.
-export function comparison(p:Paper, ws:Workspace) {
-  const row = p.atlas;
-  const hash = ws.reading[p.id]?.hash || p.files[0];
-  const parts = [...readingChapters(p)].filter(r=>r.hash===hash && r.section==="analysis");
-  const excerpt = (pattern:RegExp) => {
-    const chapter = parts.find(c=>pattern.test(c.heading));
-    return chapter ? "研读稿 · " + chapter.snippet.replace(/^#+[^\n]*\n?/,"").trim().slice(0,640) : "";
+// Extract only text present in the selected reading. A suggestion for a future
+// experiment (including its subheadings) is never a result of the paper.
+function readingComparison(p:Paper, hash:string) {
+  const sections = [...readingChapters({...p,files:[hash]})].filter(c=>c.section==="analysis");
+  const extras = sections.findIndex(c=>/分类建议|标签建议|双模型复核/.test(c.heading));
+  if (extras>=0) sections.splice(extras);
+  const end = sections.findIndex(c=>/研究机会|研究启发|潜在选题|研究设想|选题建议/.test(c.heading));
+  const chapters = (end<0 ? sections : sections.slice(0,end)).map(c=>({
+    title:c.heading, text:plain(c.snippet.replace(/^#+[^\n]*\n?/,"")),
+  })).filter(c=>c.text);
+  const section = (re:RegExp)=>chapters.find(c=>re.test(c.title))?.text || "";
+  const paragraphs = chapters.flatMap(c=>c.text.split(/\n\s*\n/)).filter(t=>!/^(?:[|#]|~~~|\x60{3}|\$\$)/.test(t));
+  const paragraph = (re:RegExp)=>paragraphs.find(t=>re.test(t)) || "";
+  const clause = (re:RegExp)=>paragraph(re).match(re)?.[0] || "";
+  const first = (s:string)=>s.split(/\n\s*\n/)[0];
+  const quote = (s:string)=>{
+    if (!s) return "";
+    const limit = s.lastIndexOf("\n\n",640);
+    return "研读稿 · " + (s.length>640 ? s.slice(0,limit>0 ? limit : 640)+"…" : s);
   };
+
+  // Older free-form drafts often put protocol, table and commentary together.
+  const experiment = section(/主实验|对照设计|实验设计|实验设置|消融实验/);
+  const results = experiment.split(/\n\s*\n/).find(t=>/^\|[^\n]*(?:成功|得分|指标|准确|性能|结果)/.test(t));
+  const ideas = end<0 ? "" : sections.slice(end).map(c=>c.snippet).join("\n\n");
+  const questions = Array.from(plain(ideas).matchAll(/^(?:#{4,6}|\d+[.、])\s+([^？?\n]{4,160}[？?])/gm),m=>m[1]);
+  const overview = p.readings?.[hash]?.overview || "";
+  const pages = unique(Array.from(overview.matchAll(/\[([^\]\n]+)\]\(#page=(\d+)\b/g),m=>m[1]));
+  return {
+    question:quote(section(/研究问题|关键问题|核心问题/) || paragraph(/^.{0,40}(?:研究问题|核心问题)[：:]/)),
+    background:quote(section(/背景|动机|相关工作/) || paragraph(/^.{0,16}(?:相关工作|最接近的工作)/)),
+    method:quote(section(/方法|技术(?:路线|细节|机制|方案)|流程|架构|算法|如何(?:进入|参与|进行)(?:训练|推理)/)),
+    contribution:quote(section(/创新|贡献/) || clause(/本文(?:新增的证据|的贡献|的创新).*/)),
+    setup:quote(first(section(/实验条件|实验设置|实验设计|对照设计|评测协议/) || paragraph(/^训练(?:集|单位|使用)/))),
+    results:quote(section(/关键结果|实验结果|主要结果|主要发现|消融结果/) || results || section(/结果|主实验|消融实验/)),
+    limits:quote(section(/局限|不足/) || clause(/作者.{0,10}(?:局限|边界).*/) || section(/证据边界|适用边界/)),
+    ideas:quote(questions.join("\n") || plain(ideas.replace(/^#+[^\n]*\n?/,""))),
+    location:pages.length ? "概览引用 · "+pages.join("；") : "",
+  };
+}
+
+export function comparison(p:Paper, ws:Workspace) {
+  const hash = p.files.find(h=>h===ws.reading[p.id]?.hash) || p.files[0];
+  const main = hash === (p.atlas?.SHA256 || p.files[0]);
+  const row = main ? p.atlas : undefined;
+  const draft = readingComparison(p,hash);
+  const summary = plain(p.readings?.[hash]?.overview?.replace(/^# .*\n/,"") || "");
   return {
     "研究主题":category(p),
-    "研究问题":metadata(p).question || excerpt(/研究问题|关键问题|核心问题/),
-    "概览与摘要": p.readings?.[hash]?.overview?.replace(/^# .*\n/,"").slice(0,350) ||
-      p.manualSummary || p.aiSummary?.text || originalAbstract(p,ws),
-    "研究背景":row?.背景解读 || excerpt(/背景|动机/),
-    "技术方法":row?.方法 || excerpt(/方法|技术|流程|架构|算法/),
-    "创新点":row?.创新点解读 || excerpt(/创新|贡献/),
-    "实验条件":row?.实验条件 || excerpt(/实验条件|实验设置|实验设计/),
-    "关键结果":row?.作者结果或注明的复算 || excerpt(/结果|实验|消融/),
-    "局限性":row?.局限与解释 || excerpt(/局限|不足/),
-    "实验设想":row?.["实验设想（待验证）"] || excerpt(/研究机会|研究启发|下一步/),
-    "原文定位": [row?.原文定位,row?.核读范围].filter(Boolean).join(" · "),
+    "研究问题":metadata(p,hash).question || draft.question,
+    "概览与摘要": summary.slice(0,350) || (main && (p.manualSummary || p.aiSummary?.text)) ||
+      originalAbstract({...p,files:[hash],abstract:main?p.abstract:""},ws),
+    "研究背景":row?.背景解读 || draft.background,
+    "技术方法":row?.方法 || draft.method,
+    "创新点":row?.创新点解读 || draft.contribution,
+    "实验条件":row?.实验条件 || draft.setup,
+    "关键结果":row?.作者结果或注明的复算 || draft.results,
+    "局限性":row?.局限与解释 || draft.limits,
+    "实验设想":row?.["实验设想（待验证）"] || draft.ideas,
+    "原文定位": [row?.原文定位,row?.核读范围].filter(Boolean).join(" · ") || draft.location,
     "分类与标签":p.tags.join(" · "),
-    "个人记录":ws.notes.filter(n=>n.paperId===p.id && n.kind!=="bookmark")
+    "个人记录":ws.notes.filter(n=>n.paperId===p.id && n.kind!=="bookmark" && (!n.source || n.source.hash===hash))
       .map(n=>[n.source && "第 "+n.source.page+" 页",n.body||n.source?.quote].filter(Boolean).join(" · ")).join("\n\n"),
   };
 }

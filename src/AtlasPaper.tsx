@@ -95,7 +95,7 @@ function PaperDetail({
   const handbook = main ? row : undefined;
   const docs = paper.readings?.[hash];
   const title = shortName(paper);
-  const labels = metadata(paper);
+  const labels = metadata(paper, hash);
   const longTitle = paper.title.toLowerCase().startsWith(title.toLowerCase() + ":")
     ? paper.title.slice(title.length + 1).trim() : paper.title;
   const authors = paper.authors.split(/,\s*|、/).filter(Boolean);
@@ -172,7 +172,7 @@ function PaperDetail({
     {overview && !exportedHandbook && <Section icon={BookOpen} title="论文概览">
       {markdown(overview)}
     </Section>}
-    {main && <Section icon={Target} title="研究问题">{labels.question}</Section>}
+    <Section icon={Target} title="研究问题">{labels.question}</Section>
     {handbook && <>
       <Section icon={Target} title="研究背景">{handbook.背景解读}</Section>
       <Section icon={Layers} title="研究方法" tone="purple">{handbook.方法}</Section>

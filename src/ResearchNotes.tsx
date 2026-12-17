@@ -55,6 +55,39 @@ function ideaSection(text: string) {
   return body.slice(0, end < 0 ? undefined : end).join("\n").trim();
 }
 
+// Accept a question heading or the numbered bold questions in older readings.
+// Free-form prose stays together. Never turn experimental steps into separate ideas.
+function proposals(text: string) {
+  const body = ideaSection(text);
+  if (!body) return [];
+  const titles = [...body.matchAll(/^(?:#{2,6}\s+|\d+[.)、]\s+\*\*)([^\n]+?[？?])(?:\*\*)?(?=\s|$)/gm)];
+  if (!titles.length) return [{ question:"", body, intro:"" }];
+  const intro = body.slice(0,titles[0].index).trim();
+  return titles.map((title,i) => ({
+    question: title[1].replace(/^\*\*|^\d+[.)、]\s*/g,"").trim(),
+    body: body.slice(title.index!+title[0].length,titles[i+1]?.index).trim(),
+    intro,
+  }));
+}
+
+// Only populate fields the author explicitly labelled. Other prose and its
+// citations remain in the motivation, ready for the reader to edit.
+function proposalDraft(idea: ReturnType<typeof proposals>[number]) {
+  const data: Partial<ResearchQuestion> = {question:idea.question};
+  for (const paragraph of idea.body.split(/\n(?:\s*\n|(?=(?:[-*]\s+)?\*{0,2}[^：:* \n]{2,6}\*{0,2}[：:]))/)) {
+    const match=/^(?:[-*]\s+)?(\*\*)?([^：:* \n]{2,6})(\*\*)?[:：]\s*/.exec(paragraph);
+    const field=fields.find(k=>k!=="question" && researchFields[k]===match?.[2]);
+    const key=field || "motivation";
+    let value=paragraph;
+    if (field && match) {
+      value=paragraph.slice(match[0].length);
+      if (match[1] && !match[3]) value=value.replace("**","").trim();
+    }
+    data[key]=[data[key],value].filter(Boolean).join("\n\n");
+  }
+  return data;
+}
+
 export default function ResearchNotes({ ws, paper, libraryId, hash, analysis, change, notify, onCite }: Props) {
   const key = "ydt-thought:" + libraryId + ":" + paper.id + ":" + hash;
   const [draft, setDraft] = useState<Draft | null>(() => {
@@ -76,7 +109,9 @@ export default function ResearchNotes({ ws, paper, libraryId, hash, analysis, ch
   const mentions = (r: Record<string,string>) => [atlasCode(r.论文1), atlasCode(r.论文2)];
   const found = atlas.filter(r => !filter || Object.values(r).join(" ").toLowerCase().includes(filter.toLowerCase()));
   const relevant = (r: Record<string,string>) => !!paper.atlas?.编号 && mentions(r).includes(paper.atlas.编号);
-  const ideas = useMemo(() => ideaSection(analysis), [analysis]);
+  const ideas = useMemo(() => proposals(analysis), [analysis]);
+  const [choice, choose] = useState(0);
+  const idea = ideas[choice] ?? ideas[0];
   const sections = [...analysis.matchAll(/^#{1,5}\s+(.+)$/gm)].map(m=>m[1]);
   const related = ws.papers.filter(p=>p.id!==paper.id && !p.inbox).map(p=>{
     const labels = p.tags.filter(t=>paper.tags.includes(t));
@@ -231,8 +266,15 @@ export default function ResearchNotes({ ws, paper, libraryId, hash, analysis, ch
     {header}
     <section className="rq-idea">
       <h3>研究启发 · 待验证</h3>
-      {ideas ? <><Markdown text={ideas} onCite={onCite}/>
-        <button onClick={()=>start({ origin:"研读稿建议 · " + hash.slice(0,12) + " · 待验证", motivation:ideas })}><Plus/>由此创建研究问题</button></>
+      {idea ? <>
+        {idea.intro && <Markdown text={idea.intro} onCite={onCite}/>}
+        {ideas.length>1 ? <div className="rq-choices" role="group" aria-label="选择研究问题">
+          {ideas.map((item,i)=><button key={i} aria-pressed={item===idea} onClick={()=>choose(i)}>
+            <span>{i+1}</span>{item.question}
+          </button>)}
+        </div> : idea.question && <h4>{idea.question}</h4>}
+        <Markdown text={idea.body} onCite={onCite}/>
+        <button onClick={()=>start({ origin:"研读稿建议 · " + hash.slice(0,12) + " · 待验证", ...proposalDraft(idea) })}><Plus/>由此创建研究问题</button></>
         : <p>可从论文的失败案例、未验证的假设或实验条件出发，记录一个能用对照实验检验的问题。</p>}
     </section>
     <h3>我的研究问题 · {questions.length}</h3>
