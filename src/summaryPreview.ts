@@ -3,9 +3,11 @@ import type { Paper, Workspace } from "./model";
 // Require a labelled abstract. Opening paragraphs, figure captions and references
 // are poor substitutes when a document has no identifiable abstract.
 const heading =
-  /(?:^|\n)[ \t]*(?:[Aa][Bb][Ss][Tt][Rr][Aa][Cc][Tt]\b|摘[ \t]*要)(?:[ \t]*[:：—–-][ \t]*|[ \t]*\n[ \t]*|[ \t]+(?=[A-Z\u3400-\u9fff]))/m;
+  /(?:^|\n)[ \t]*(?:[Aa][ \t]*[Bb][ \t]*[Ss][ \t]*[Tt][ \t]*[Rr][ \t]*[Aa][ \t]*[Cc][ \t]*[Tt]\b\.?|摘[ \t]*要)(?:[ \t]*[:：—–-][ \t]*|[ \t]*\n[ \t]*|[ \t]+(?=[A-Z\u3400-\u9fff]))/m;
 const nextSection =
   /(?:^|\n)[ \t]*(?:(?:[1I一][.、)]?[ \t]+)?introduction\b|(?:[1一][.、)]?[ \t]*)?引言|key[ -]?words?\b|index\s+terms\b|关键词|关键字|CCS\s+Concepts\b|(?:[2-9]\.|[2-9][ \t]+)[ \t]*[A-Z])|[ \t]+(?:1\.?[ \t]+Introduction\b|Keywords?[ \t]*[:：]|Index Terms[ \t]*[—–:-]|关键词[ \t]*[:：])/im;
+// Stop before a chart or a page furniture block mixed into a column.
+const chartText = /(?:^|\n)\s*(?:[A-Za-z][^\n]{1,60}\((?:SR|%|Accuracy)\)\s*\n|(?:[\d.%+−–-]+[ \t\n]+){6,}|(?:fig(?:ure)?\.?|table)\s+\d+\s*[:.]|(?:https?:\/\/)?arxiv\.org\/abs\/)/im;
 const frontMatter =
   /(?:^|\n)[ \t]*(?:Permission to make\b|ACM\s+Reference\s+Format\b|arXiv\s*:|©|Preprint\.\s|(?:figure|fig\.)\s*\d+\s*[:.]|[∗†]\s*(?:correspond|equal))/im;
 
@@ -19,21 +21,21 @@ export function originalAbstract(paper: Paper, ws: Workspace): string {
       if (!match) continue;
       const after = page.slice(match.index + match[0].length);
       const stop = Math.min(
-        ...[nextSection, frontMatter].map((boundary) => {
+        ...[nextSection, frontMatter, chartText].map((boundary) => {
           const position = after.search(boundary);
           return position < 0 ? after.length : position;
         }),
       );
       const paragraph = after
         .slice(0, stop)
-        .split(/\n\s*\n/)[0]
+        .replace(/(\p{L})-\r?\n[ \t]*(\p{Ll})/gu, "$1$2")
         .replace(/(\p{Ll})-\s*\n\s*(\p{Ll})/gu, "$1$2")
         .replace(/\s+/g, " ")
         .trim();
       if (paragraph.length < 20) continue;
-      return paragraph.length > 1800
-        ? paragraph.slice(0, 1800).trimEnd() + "…"
-        : paragraph;
+      // Keep the entire abstract. Only the card view clamps its visible lines.
+      if(stop === after.length && paragraph.length > 3600) continue;
+      return paragraph;
     }
   }
   return "";

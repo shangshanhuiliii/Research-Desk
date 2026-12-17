@@ -1,3 +1,4 @@
+import { handleAnalysis } from "./analysis.mjs";
 import { handleReadings } from "./readings.mjs";
 import { createServer } from "node:http";
 import { createReadStream } from "node:fs";
@@ -54,9 +55,9 @@ async function serveAssets(req, res) {
   }
 }
 const server = createServer((req, res) => {
-  void handleReadings(req,res,()=>handleLocalPdfs(req, res, () =>
+  void handleAnalysis(req,res,()=>handleReadings(req,res,()=>handleLocalPdfs(req, res, () =>
     handleRag(req, res, () => handleLocalAi(req, res, () => serveAssets(req, res))),
-  ));
+  )));
 });
 server.on("error", (e) => {
   console.error(
