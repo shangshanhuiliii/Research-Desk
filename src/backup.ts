@@ -60,6 +60,8 @@ function validateWorkspace(raw: unknown): Workspace {
   }
   const textRow=(r:unknown)=> record(r) && Object.values(r).every(v=>typeof v==="string");
   if(ws.atlas!==undefined)requireValue(record(ws.atlas) && hashPattern.test(ws.atlas.fingerprint)
+    && (ws.atlas.paths===undefined || Array.isArray(ws.atlas.paths) && ws.atlas.paths.every(p=>
+      record(p) && strings(p.ids) && [p.title,p.label,p.why,p.how,p.check].every(v=>typeof v==="string")))
     && ws.atlas.complete===true && [ws.atlas.questions,ws.atlas.osu].every(a=>Array.isArray(a)&&a.every(textRow)),
     "研究库扩展题录损坏。");
   const paperIds = new Set<string>(),
@@ -105,6 +107,9 @@ function validateWorkspace(raw: unknown): Workspace {
       p.files.includes(hash) && record(r) && typeof r.revision==="string" && record(r.applied) && Object.values(r.applied).every(strings)
     ),"分类审核信息错误。");
   }
+  if (ws.atlasIdeaStars !== undefined) requireValue(strings(ws.atlasIdeaStars), "Atlas 选题收藏格式错误。");
+  if (ws.atlasCompare !== undefined) requireValue(strings(ws.atlasCompare) &&
+    ws.atlasCompare.every(id=>paperIds.has(id)), "Atlas 对比引用的论文不存在。");
   for (const project of ws.projects) {
     requireValue(record(project), "项目记录损坏。");
     addId(projectIds, project.id);

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  House,
+  House, Network,
   Inbox as InboxIcon,
   LibraryBig,
   Folder,
@@ -34,6 +34,7 @@ import { openReaderTab } from "./ReaderWindow";
 import { useAppTheme, useNotice, workspaceShortcut } from "./windowUi";
 import Home from "./Home";
 import AtlasImport from "./AtlasImport";
+import AtlasDesk from "./AtlasDesk";
 import ImportPdfs from "./ImportPdfs";
 import {
   emptyWorkspace,
@@ -61,6 +62,7 @@ const nav = [
   { id: "import", name: "导入 PDF", icon: FilePlus2 },
   { id: "inbox", name: "收集箱", icon: InboxIcon },
   { id: "library", name: "文献库", icon: LibraryBig },
+  { id: "atlas", name: "GUI Atlas", icon: Network },
   { id: "projects", name: "项目", icon: Folder },
   { id: "notes", name: "笔记", icon: NotebookPen },
 ] as const;
@@ -170,7 +172,7 @@ export default function App() {
     [write, notify],
   );
   const go = (a: Area, s = "") => {
-    if (a !== area && (a === "import" || area === "import") && contentRef.current)
+    if (a !== area && (a === "import" || area === "import" || a === "atlas" || area === "atlas") && contentRef.current)
       contentRef.current.scrollTop = 0;
     setArea(a);
     setSpecial(s);
@@ -255,7 +257,7 @@ export default function App() {
     actionRef.current = true;
     setBusy(true);
     setImportResult("");
-    if (!fromImportPage) go("inbox");
+    if (!fromImportPage && area !== "atlas") go("inbox");
     try {
       sessionStorage.setItem("ydt-import-active", "yes");
       setInterrupted(false);
@@ -373,8 +375,8 @@ export default function App() {
           dragDepth.current = 0;
           setDrag(false);
           if (busy || settingsBusy) return;
-          go("import");
-          void ingest(Array.from(e.dataTransfer.files), true);
+          if (area !== "atlas") go("import");
+          void ingest(Array.from(e.dataTransfer.files), area !== "atlas");
         }
       }}
     >
@@ -530,7 +532,19 @@ export default function App() {
               {fatal && <p>{fatal}</p>}
             </main>
           ) : (
-            <div className="content" ref={contentRef} key={libraryId}>
+            <div className={area==="atlas" ? "content showing-atlas" : "content"} ref={contentRef} key={libraryId}>
+              {area === "atlas" && <AtlasDesk ws={ws} libraryId={libraryId} change={change} notify={notify}
+                pdf={openPaper} busy={busy || settingsBusy} addPdf={()=>selectFiles(pick.current)}
+                onImport={onImport} inbox={()=>go("inbox")}
+                switchLibrary={id=>void dataAction(async()=>{
+                  setWs(await switchWorkspace(id));
+                  setLibraryId(id);
+                  setQuery("");
+                  setImportResult("");
+                  setProjectId(null);
+                  void resumeIndexing(setWs).catch(e=>notify(label(e)));
+                })}/>}
+
               <div hidden={area !== "home"}>
                 <Home
                   ws={ws}
@@ -562,7 +576,7 @@ export default function App() {
                       setImportResult("");
                       setQuery("");
                       setProjectId(null);
-                      go("library");
+                      go("atlas");
                       void resumeIndexing(setWs).catch(e=>notify(label(e)));
                     })}}/>
                 </ImportPdfs>

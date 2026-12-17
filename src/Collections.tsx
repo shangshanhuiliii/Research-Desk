@@ -1182,6 +1182,7 @@ function mergeAttachment(draft: Workspace, source: Paper, target: Paper) {
   target.files = [...new Set([...target.files, ...source.files])];
   if(source.labelReviews)target.labelReviews={...source.labelReviews,...target.labelReviews};
   if(source.atlas && !target.atlas)target.atlas=source.atlas;
+  if(draft.atlasCompare) draft.atlasCompare=[...new Set(draft.atlasCompare.map(id=>id===source.id?target.id:id))];
   for(const q of draft.research??[])q.paperIds=[...new Set(q.paperIds.map(id=>id===source.id?target.id:id))];
   target.tags = uniqueLabels([...target.tags, ...source.tags]);
   if (!cleanLabel(target.category ?? "") && source.category)

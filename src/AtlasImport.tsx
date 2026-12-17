@@ -59,7 +59,7 @@ export default function AtlasImport({notify,onDone,disabled,osu,onBusy}: Props) 
     update(0,preview.count,preview.existing ? "打开已有文献库" : "准备独立文献库");
     try {
       const id=await importAtlas(preview,update);
-      notify(preview.existing ? "已切换到原有 Atlas 库" : "已打开 GUI Agent 独立库，将继续索引全文。");
+      notify(preview.existing ? "已切换到原有 Atlas 库" : "已进入 GUI Atlas，全文索引将在后台继续。");
       setPreview(undefined);
       onDone(id);
     } catch(e) {onBusy?.(false);setError((e as Error).message);}
@@ -68,7 +68,7 @@ export default function AtlasImport({notify,onDone,disabled,osu,onBusy}: Props) 
   return <section className="atlas-import" aria-labelledby="atlas-import-heading">
     <header>
       <div><h2 id="atlas-import-heading"><LibraryBig size={19}/> GUI Atlas</h2>
-        <p>选择含 catalog 和 output 的根目录。核对附件后导入独立研究库，保留当前库，不发送论文。</p>
+        <p>迁移原版资料时，选择含 catalog 和 output 的根目录。导入独立库后将进入左侧的 GUI Atlas。新增论文可直接添加 PDF。</p>
       </div>
       <input hidden ref={el=>{input.current=el;el?.setAttribute("webkitdirectory","")}}
         type="file" multiple onChange={e=>{void inspect(Array.from(e.target.files??[]));e.target.value=""}}/>
@@ -80,7 +80,7 @@ export default function AtlasImport({notify,onDone,disabled,osu,onBusy}: Props) 
       {progress.label} · {progress.n} / {progress.total}</div>}
     {error && <p role="alert">{error}</p>}
     {preview && !progress && <div className="atlas-preview">
-      <div><strong>{preview.records.length} 篇文献 · {preview.count} 份 PDF · {(preview.bytes/1024**3).toFixed(2)} GB</strong>
+      <div><strong>{preview.records.length} 篇文献 · {preview.count} 份 PDF · {(preview.bytes/1024**3).toFixed(2)} GiB</strong>
         <p>{preview.questions.length} 个研究问题 · {preview.osu.length} 条扩展题录</p>
         <p>{preview.existing ? "这些附件已经导入，可直接打开已有库。" :
           "SHA-256 校验通过。PDF 将各保存一份在本机文献库和浏览器，导入后继续建立全文索引。"}</p></div>

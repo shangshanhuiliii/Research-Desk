@@ -12,7 +12,7 @@ const src = process.argv[2];
 assert(src,"Please supply the Atlas root.");
 const temp = await mkdtemp(join(tmpdir(), "rd-atlas-"));
 process.env.YDT_PDF_ROOT = temp;
-const paths = ["catalog/文献总表.csv","catalog/PDF校验清单.csv","catalog/研究选题.csv","catalog/osu.json"];
+const paths = ["catalog/文献总表.csv","catalog/PDF校验清单.csv","catalog/研究选题.csv","catalog/osu.json","assets/content.js"];
 const checks = Papa.parse(await readFile(join(src,paths[1]),"utf8"),{header:true,skipEmptyLines:true}).data;
 for (const item of checks) {
   const path = item.本地路径;
@@ -59,7 +59,7 @@ try {
     const main=ws.papers.find(p=>p.atlas.编号==="062");
     const md=main.readings[main.files[0]].analysis;
     return {previewTotals,idempotent:id===repeat,isolated:old!==id&&(await store.listWorkspaces()).length===2,
-      files:Object.keys(ws.files).length,papers:ws.papers.length,
+      files:Object.keys(ws.files).length,papers:ws.papers.length,paths:ws.atlas.paths?.length,
       counts:[new Set(ws.papers.map(p=>p.category)).size,new Set(ws.papers.map(p=>p.atlas.细分方向)).size],
       related:ws.papers.find(p=>p.atlas.编号==="107").files.length,dual:md.includes("双模型复核"),
       direct:md.includes("原始 PDF 直读"),anchors:(md.match(/#page=/g)||[]).length};
@@ -68,6 +68,7 @@ try {
   assert.deepEqual(summary.previewTotals.slice(0,2),[286,287]);
   assert.deepEqual(summary.previewTotals.slice(3),[60,1016]);
   assert.deepEqual(summary.counts,[12,77]);
+  assert.equal(summary.paths,13);
   assert(summary.papers===286 && summary.files===287 && summary.related===2);
   assert(summary.isolated && summary.idempotent && summary.direct && summary.dual && summary.anchors>=30);
   if (process.argv.includes("--index")) {
@@ -110,4 +111,3 @@ try {
   await server.close();
   await rm(temp,{recursive:true,force:true});
 }
-

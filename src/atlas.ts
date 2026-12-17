@@ -1,6 +1,6 @@
 import Papa from "papaparse";
-import { emptyWorkspace, type Paper } from "./model";
-import { digest, addRestoredLibrary, listWorkspaces, readLibrary, switchWorkspace, verifyAndStoreFile } from "./storage";
+import { emptyWorkspace, type AtlasPath, type Paper } from "./model";
+import { digest, addRestoredLibrary, modifyLibrary, listWorkspaces, readLibrary, switchWorkspace, verifyAndStoreFile } from "./storage";
 import { diskPaperId, writeLocalPdf } from "./localFiles";
 import { readReading, writeReading, type ReadingDocs } from "./readingFiles";
 import { uniqueLabels } from "./organization";
@@ -11,8 +11,21 @@ type Edition = { row: Row; file: File; analysis: string; raw?: string };
 type Source = { row: Row; versions: Edition[] };
 export type AtlasPreview = {
   records: Source[]; bytes: number; count: number; fingerprint: string;
-  questions: Row[]; osu: Row[]; existing?: string; resume: boolean;
+  paths?: AtlasPath[]; questions: Row[]; osu: Row[]; existing?: string; resume: boolean;
 };
+
+// The original Atlas stores curated research paths as literal rows in its JS.
+// Match only the known data fields. Never execute the selected directory's scripts.
+export function readAtlasPaths(text:string): AtlasPath[] {
+  const section = text.split(/const\s+paths\s*=\s*\[/)[1]?.split(/^\s*\];/m)[0] ?? "";
+  const paths: AtlasPath[] = [];
+  for (const line of section.split(/\r?\n/)) {
+    const m = /^\s*\['([^']+)','([^']+)',\[([\d, ]+)\],'([^']*)','([^']*)','([^']*)'\],?\s*$/.exec(line);
+    if (m) paths.push({title:m[1], label:m[2], ids:m[3].split(",").map(id=>id.trim().padStart(3,"0")),
+      why:m[4], how:m[5], check:m[6]});
+  }
+  return paths;
+}
 
 function csv(text: string, cols: string[]) {
   const result = Papa.parse<Row>(text, { header: true, skipEmptyLines: "greedy" });
@@ -107,7 +120,7 @@ export async function previewAtlas(input: Iterable<File>, progress: Progress): P
   const files = new Map<string,File>();
   for (const file of input) {
     const path = file.webkitRelativePath.split("/").slice(1).join("/");
-    if (/^(?:catalog|output\/(?:pdf|direct|readings))\//.test(path)) files.set(path,file);
+    if (path==="assets/content.js" || /^(?:catalog|output\/(?:pdf|direct|readings))\//.test(path)) files.set(path,file);
   }
   async function text(name: string) {
     const f = files.get("catalog/" + name);
@@ -117,6 +130,8 @@ export async function previewAtlas(input: Iterable<File>, progress: Progress): P
   const rows = csv(await text("文献总表.csv"), ["编号","题名","本地PDF","SHA256","主类","细分方向","环境","OSU关键词"]);
   const checks = csv(await text("PDF校验清单.csv"), ["编号","本地路径","SHA256","页数","字节"]);
   const questions = csv(await text("研究选题.csv"), ["编号","研究问题","论文1","论文2"]);
+  const supplement = files.get("assets/content.js");
+  const paths = supplement && readAtlasPaths(await supplement.text());
   const osu = parseOsu(await text("osu.json"));
   const byPath = new Map(checks.map(r=>[r.本地路径,r]));
   const seen = new Set<string>();
@@ -144,7 +159,7 @@ export async function previewAtlas(input: Iterable<File>, progress: Progress): P
   if (seen.size !== checks.length) throw new Error("附件清单存在未关联版本，请检查文献总表。");
   const fingerprint = await digest(new Blob([[...seen].sort().join("\n")]));
   progress(seen.size,checks.length,"校验完成");
-  return {records, bytes, count: seen.size, fingerprint, questions, osu,
+  return {records, bytes, count: seen.size, fingerprint, questions, osu, paths,
     existing: await imported(fingerprint), resume: !!localStorage.getItem(key(fingerprint))};
 }
 
@@ -153,6 +168,9 @@ export async function importAtlas(source: AtlasPreview, progress: Progress) {
   return navigator.locks.request(key(fingerprint), async () => {
     const existing = await imported(fingerprint);
     if (existing) {
+      if (source.paths?.length) await modifyLibrary(existing, draft=>{
+        if (draft.atlas && !draft.atlas.paths?.length) draft.atlas.paths=source.paths;
+      });
       await switchWorkspace(existing);
       return existing;
     }
@@ -163,7 +181,7 @@ export async function importAtlas(source: AtlasPreview, progress: Progress) {
     const id = prior && !(await listWorkspaces()).some(entry=>entry.id === prior) ? prior : crypto.randomUUID();
     localStorage.setItem(token, id);
     const workspace = emptyWorkspace();
-    workspace.atlas = {fingerprint,questions,osu,complete:true};
+    workspace.atlas = {fingerprint,questions,osu,paths:source.paths,complete:true};
     let done = 0;
     for (const {row,versions} of records) {
       const paper: Paper = {
