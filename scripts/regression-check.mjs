@@ -1,0 +1,33 @@
+// npm run test:isolated after building. No shared browser profile or daily library.
+import { spawn } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { preview } from "vite";
+
+async function run(...args) {
+  console.log("Checking", args.at(-1));
+  await new Promise((resolve, reject) => {
+    const proc = spawn(process.execPath, args, { stdio: "inherit", windowsHide: true });
+    proc.on("error", reject);
+    proc.on("exit", code => code === 0 ? resolve() : reject(new Error("Check failed " + args.at(-1))));
+  });
+}
+
+const temp = await mkdtemp(join(tmpdir(), "research-desk-check-"));
+process.env.YDT_PDF_ROOT = temp;
+let server;
+try {
+  server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
+  process.env.APP_URL = "http://127.0.0.1:" + server.httpServer.address().port;
+  if (process.env.npm_execpath) await run(process.env.npm_execpath, "test");
+  else await run("scripts/check.mjs");
+  for (const suite of ["matrix", "cards", "organization", "rag-service", "rag-answer", "rag-index",
+    "analysis", "analysis-ui", "reading-files", "research", "study"]) {
+    await run("scripts/" + suite + "-check.mjs");
+  }
+} finally {
+  server?.httpServer.closeAllConnections();
+  await server?.close();
+  await rm(temp, { recursive: true, force: true, maxRetries: 3 });
+}

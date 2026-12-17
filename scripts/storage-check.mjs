@@ -93,6 +93,8 @@ try {
         if (!leaving && f.indexing === "pending" && f.texts.length) {
           leaving = true;
           location.reload();
+          // Stop the indexing loop even if navigation is slower than PDF.js.
+          throw new Error('Test interruption at committed checkpoint');
         }
       },
     );

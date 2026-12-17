@@ -88,6 +88,12 @@ try {
       .first();
     const reader = await openReader(row, "dblclick");
     await reader.locator(".pdfViewer .page canvas").first().waitFor();
+    const readingId = new URLSearchParams(new URL(reader.url()).hash.slice(1)).get("reader");
+    const intendedId = await page.evaluate(async (name) => {
+      const ws = await (await import("/src/storage.ts")).openWorkspace();
+      return ws.papers.find(p => p.title === name).id;
+    }, title);
+    assert.equal(readingId, intendedId, "Opened unexpected paper");
     const count = await reader.locator(".pdfViewer .page").count();
     for (let k = 0; k < 2; k++) {
       const n = Math.min(count, 2 + k);
@@ -197,7 +203,7 @@ try {
       return ws.reading[ws.papers.find((p) => p.title === name).id];
     }, title);
     assert(
-      persisted.page === expected &&
+      persisted?.page === expected &&
         Math.abs(beforeLeaving - persisted.y) < 0.02,
       "Checkpoint differed from viewport: " +
         title +

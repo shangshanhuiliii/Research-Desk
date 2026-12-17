@@ -430,7 +430,7 @@ export default function App() {
               <img src="/mark.svg" alt="" />
               <div>
                 <b>研读台</b>
-                <small>个人科研工作台 · v{version}</small>
+                <small>科研工作台 v{version}</small>
               </div>
             </div>
             <button

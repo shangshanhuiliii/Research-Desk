@@ -1,4 +1,4 @@
-// node scripts/atlas-check.mjs <Atlas root> [--backup]
+// node scripts/atlas-check.mjs <Atlas root> [--index] [--backup]
 // Isolated browser and PDF root. Select only the exact catalog, PDF and analysis files.
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
@@ -70,6 +70,23 @@ try {
   assert.deepEqual(summary.counts,[12,77]);
   assert(summary.papers===286 && summary.files===287 && summary.related===2);
   assert(summary.isolated && summary.idempotent && summary.direct && summary.dual && summary.anchors>=30);
+  if (process.argv.includes("--index")) {
+    const stats = await page.evaluate(async () => {
+      let count = 0;
+      await store.resumeIndexing(ws => {
+        const done = Object.values(ws.files).filter(f => f.indexing === "ready").length;
+        if (count !== done && done % 25 === 0) console.log("Progress indexed", done);
+        count = done;
+      });
+      const data = Object.values((await store.openWorkspace()).files);
+      return {files:data.length, ready:data.filter(f=>f.indexing === "ready").length,
+        pages:data.reduce((n,f)=>n+f.pages,0), indexed:data.reduce((n,f)=>n+f.texts.length,0),
+        nonempty:data.reduce((n,f)=>n+f.texts.filter(t=>t.trim()).length,0)};
+    });
+    console.log("Index coverage",stats);
+    assert.equal(stats.files,stats.ready);
+    assert.equal(stats.indexed,stats.pages);
+  }
   if (process.argv.includes("--backup")) {
     const pending=page.waitForEvent("download",{timeout:600000});
     await page.evaluate(()=>backup.exportBackup());

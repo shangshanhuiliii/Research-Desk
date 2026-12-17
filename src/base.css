@@ -726,6 +726,18 @@ main.page {
   border: 1px solid var(--line);
   border-radius: 8px;
 }
+/* Keep the list stationary when the selected paper has a shorter abstract. */
+@media (min-width: 801px) {
+  .lib-layout > .detail {
+    position: sticky;
+    top: 12px;
+    max-height: calc(100dvh - 96px);
+    overflow: auto;
+    overscroll-behavior-y: contain;
+    scrollbar-gutter: stable;
+    overflow-wrap: anywhere;
+  }
+}
 .detail h2 {
   font-size: 19px;
   margin: 12px 0;

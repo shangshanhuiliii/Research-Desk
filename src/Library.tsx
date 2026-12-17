@@ -621,7 +621,7 @@ export default function Library({
           )}
         </section>
         {view === "list" && panel && item && (
-          <aside className="detail">
+          <aside className="detail" key={item.id}>
             <div className="section-line">
               <span>文献详情</span>
               <button aria-label="收起详情" onClick={() => setPanel(false)}>
