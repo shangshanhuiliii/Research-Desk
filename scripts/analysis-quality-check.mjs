@@ -70,3 +70,17 @@ console.log("OK: PDF attachment, placeholder draft, title mismatch, missing titl
   assert.equal(fixed,'$$\na=1\n+b\n$$\n\n[页](#page=1 "words")');
   assert.equal(repairMarkup(fixed),fixed);
 }
+
+// Identical page labels can hide a split equation; dotted labels must not
+// match unrelated integer markers. Image-only text remains unverified.
+{
+  const text='[公式 3–4 · 第 2 页](#page=2) [式 (3.2)](#page=2) [图 2](#page=2 "in the diagram")';
+  const a=auditReading({abstract:"",overview:"概览",analysis:text,raw:draft(text)},["A (3)\n","B (4)\n"]);
+  assert.deepEqual(a.findings.map(r=>[r.kind,r.page,r.other]),[["location",2,[1]]]);
+  assert.match(a.refs[0].why,/图内文字/);
+  assert.equal(a.matched,0);
+  const cross='[第 2 页](#page=2 "alpha bravo")';
+  const b=auditReading({abstract:"",overview:"概览",analysis:cross,raw:draft(cross)},["alpha\n1","Heading\nbravo"]);
+  assert.match(b.refs[0].why,/跨页/);
+  assert.deepEqual(b.refs[0].other,[1]);
+}

@@ -7,6 +7,7 @@ import { digest, getLibraryFile } from "./storage";
 import { diskPaperId, localPdfBytes } from "./localFiles";
 import { readReading } from "./readingFiles";
 import { loadPdf, pageText } from "./pdf";
+import { abstractTypography } from "./abstractTypography.mjs";
 import { abstractPage,inspectAbstract } from "./abstractQuality.mjs";
 import { auditReading,type Audit } from "./readingAudit.mjs";
 
@@ -14,8 +15,9 @@ export type Finding = {
   hash:string; revision:string; ready:boolean; at:number;
   verified?:boolean; audit?:Audit; issue?:string; replacement?:string; error?:string;
   category?:string; topics?:string[]; related?:string[];
+  typography?:{messages:string[];before:string;after:string};
 };
-const bucket="ydt-quality-v1";
+const bucket="ydt-quality-v2";
 const path=(lib:string,hash:string)=>"/quality/"+lib+"/"+hash;
 export async function loadChecks(lib:string,ws:Workspace) {
   const cache=await caches.open(bucket);
@@ -31,6 +33,31 @@ export async function loadChecks(lib:string,ws:Workspace) {
     if (paper && row.hash===hash && (paper.readings?.[hash]?.revision??"")===row.revision) rows[hash]=row;
   }
   return rows;
+}
+
+// Unsearchable evidence can be verified manually. Only carry that decision
+// across scans of the same library, PDF, draft revision and cited passage.
+export async function reviewRef(lib:string,row:Finding,index:number) {
+  if(!row.audit?.refs[index])throw Error("请重新检查引用。");
+  const cache=await caches.open(bucket);
+  const key=path(lib,row.hash);
+  const saved:Finding|undefined=await (await cache.match(key))?.json();
+  if(saved && (saved.at!==row.at || saved.revision!==row.revision))
+    throw Error("核查结果已变动，请重新检查此版本。");
+  const next={...row,audit:{...row.audit,refs:row.audit.refs.map((ref,i)=>
+    i===index?{...ref,reviewed:!ref.reviewed}:ref)}};
+  await cache.put(key,Response.json(next));
+  return next;
+}
+
+async function keepReviewed(cache:Cache,key:string,row:Finding) {
+  if(!row.audit?.refs.length)return;
+  const prior:Finding|undefined=await (await cache.match(key))?.json();
+  if(!prior || prior.revision!==row.revision || prior.hash!==row.hash)return;
+  for(const ref of row.audit.refs){
+    if(prior.audit?.refs.some(c=>c.reviewed && c.part===ref.part && c.line===ref.line &&
+      c.page===ref.page && c.quote===ref.quote && c.label===ref.label)) ref.reviewed=true;
+  }
 }
 
 // At most one PDF + its page index is in flight. An explicit scan verifies
@@ -93,14 +120,19 @@ export async function scanQuality(library:string,ws:Workspace,hashes:string[],fu
           }
           const {issue,replacement}=inspectAbstract(docs.abstract,front);
           row.issue=issue;row.replacement=replacement;
+          const tidy=abstractTypography(docs.abstract);
+          if(tidy.messages.length)row.typography={
+            messages:tidy.messages,before:docs.abstract,after:tidy.replacement,
+          };
         }
       } catch(error) {row.error=error instanceof Error?error.message:"检查未完成";}
       if(signal.aborted)break;
+      if(cache)await keepReviewed(cache,path(library,hash),row).catch(()=>{});
       const saved=!!cache && await cache.put(path(library,hash),Response.json(row)).then(()=>true,()=>false);
       onResult(row,saved);
     }
   } finally { worker?.destroy(); }
 }
 
-export const needsReview=(row:Finding)=>!!(row.error || row.issue || row.audit?.refs.length ||
+export const needsReview=(row:Finding)=>!!(row.error || row.issue || row.typography || row.audit?.refs.some(ref=>!ref.reviewed) || row.audit?.findings.length ||
   row.audit?.format.length || row.audit?.issues.length || !row.ready || !row.category || !row.topics?.length);

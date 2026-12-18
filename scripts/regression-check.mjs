@@ -23,7 +23,7 @@ try {
   if (process.env.npm_execpath) await run(process.env.npm_execpath, "test");
   else await run("scripts/check.mjs");
   for (const suite of ["matrix", "cards", "batch-memory", "organization", "rag-service", "rag-answer", "rag-index",
-    "analysis-quality", "analysis", "analysis-ui", "assistant", "assistant-ui", "reading-files", "research", "study"]) {
+    "analysis-quality", "abstract-typography", "evidence", "analysis", "analysis-ui", "assistant", "assistant-ui", "reading-files", "research", "study"]) {
     await run("scripts/" + suite + "-check.mjs");
   }
 } finally {

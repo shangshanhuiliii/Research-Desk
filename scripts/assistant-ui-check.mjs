@@ -22,7 +22,7 @@ globalThis.fetch=async(url,init)=>{
   const pdf=input[0].content.some(item=>item.type==="input_file");
   requests.push({pdf,input});
   return Response.json({model,status:"completed",usage:{input_tokens:23,output_tokens:12},output_text:pdf?
-    "论文原题：Action Repair\n## 摘要中译\n测试摘要\n## 论文概览\n研究失败任务的恢复。\n## 论文解析\n### 失败恢复\n示例操作 [第 1 页](#page=1)\n### 分类建议\n主类：机器人运动控制\n研究主题：任务重试、状态还原\n核心问题：发生中断，如何恢复？\n技术机制：任务回退\n研究环境：浏览器\n评测平台：ExampleBench\n关联方向：状态追踪、环境、仿真与世界模型、部署、成本与安全；自测、组合\n研究类型：消融实验":
+    "论文原题：Action Repair\n## 摘要中译\n测试摘要\n## 论文概览\n研究失败任务的恢复。\n## 论文解析\n### 失败恢复\n示例操作 $4/10=40$ 个百分点 [图 2 · 第 1 页](#page=1 \"chart text\")\n### 分类建议\n主类：机器人运动控制\n研究主题：任务重试、状态还原\n核心问题：发生中断，如何恢复？\n技术机制：任务回退\n研究环境：浏览器\n评测平台：ExampleBench\n关联方向：状态追踪、环境、仿真与世界模型、部署、成本与安全；自测、组合\n研究类型：消融实验":
     "### 对比结果\n模拟分析。证据来自第一份材料 [1]，需要进一步验证。"});
 };
 try {
@@ -110,6 +110,17 @@ try {
   await quality.locator(".q-line").first().click();
   await quality.getByText(/已核对 PDF 指纹/).waitFor();
   await quality.getByText(/共 1 处页码链接/).waitFor();
+  await quality.getByText(/分式未显式乘 100/).waitFor();
+  await quality.getByLabel("检索检查结果").fill("百分点单位");
+  assert.equal(await quality.locator(".q-line").count(),1);
+  await quality.getByLabel("检索检查结果").fill("");
+  await quality.locator(".q-line").first().click();
+  await button("我已对照原文",quality).click();
+  await button("撤销人工核对",quality).waitFor();
+  await button("检查此版本",quality).click();
+  await quality.getByText(/本次检查 1 份附件/).waitFor();
+  await button("撤销人工核对",quality).click();
+  await button("我已对照原文",quality).waitFor();
   await page.setViewportSize({width:390,height:844});
   assert(await quality.evaluate(n=>n.scrollWidth<=n.clientWidth+1));
   await page.setViewportSize({width:1480,height:920});
