@@ -1,4 +1,5 @@
 import { syncMissingReadings } from "./readingIndex";
+import { PublicationContext, usePublicationController } from "./publications";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   House, Network, Sparkles,
@@ -178,6 +179,7 @@ export default function App() {
     },
     [write, notify],
   );
+  const publications = usePublicationController(libraryId,ws,change,notify);
   // Run once on entry, not on every per-paper workspace update.
   useEffect(() => {
     if (!libraryId) return;
@@ -283,7 +285,7 @@ export default function App() {
     try {
       sessionStorage.setItem("ydt-import-active", "yes");
       setInterrupted(false);
-      const result = await importFiles(pdfs, setWs);
+      const result = await importFiles(pdfs, setWs, publications.imported);
       dismissInterruptedImport();
       report(result);
       await sync();
@@ -554,6 +556,7 @@ export default function App() {
               {fatal && <p>{fatal}</p>}
             </main>
           ) : (
+            <PublicationContext.Provider value={publications}>
             <div className={area==="atlas" || area==="assistant" ? "content showing-atlas" : "content"} ref={contentRef} key={libraryId}>
               {area==="assistant" && <AssistantDesk key={aiStart?.key??libraryId} {...{ws,libraryId,change,notify,onImport}}
                 initial={aiStart?.library===libraryId?aiStart:undefined} atlas={id=>{go("atlas");openReport(id)}}/>}
@@ -598,8 +601,10 @@ export default function App() {
                 >
                   <AtlasImport disabled={busy||settingsBusy} notify={notify} osu={ws.atlas?.osu}
                     onBusy={setSettingsBusy}
-                    onDone={id=>{void dataAction(async()=>{
-                      setWs(await readLibrary(id));
+                    onDone={(id,fresh)=>{void dataAction(async()=>{
+                      const opened=await readLibrary(id);
+                      if(fresh)for(const hash of Object.keys(opened.files))publications.imported(id,hash);
+                      setWs(opened);
                       setLibraryId(id);
                       setImportResult("");
                       setQuery("");
@@ -647,6 +652,7 @@ export default function App() {
                 <Notes {...common} />
               </div>
             </div>
+            </PublicationContext.Provider>
           )}
         </div>
       </div>

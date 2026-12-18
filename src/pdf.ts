@@ -23,6 +23,8 @@ export async function loadPdf(blob: Blob | ArrayBuffer, worker?: PDFWorker): Pro
 
 export async function paperMetadata(pdf: PDFDocumentProxy, name: string) {
   const fields = {
+    doi: "",
+    hasTitle: false,
     title: name.replace(/\.pdf$/i, "") || name,
     authors: "",
     year: "",
@@ -38,10 +40,11 @@ export async function paperMetadata(pdf: PDFDocumentProxy, name: string) {
         : input;
       return typeof raw === "string" ? raw.replace(/\u0000/g, "").trim() : "";
     }
-    fields.title =
-      value(metadata?.get("dc:title")) ||
-      value(documentInfo.Title) ||
-      fields.title;
+    const title = value(metadata?.get("dc:title")) || value(documentInfo.Title);
+    fields.hasTitle = !!title;
+    fields.title = title || fields.title;
+    const identifier = value(metadata?.get("prism:doi")) || value(metadata?.get("dc:identifier")) || value(documentInfo.DOI);
+    fields.doi = identifier.match(/^\s*(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)?(10\.\d{4,9}\/[^\s<>"]+)\s*$/i)?.[1] || "";
     fields.authors =
       value(metadata?.get("dc:creator")) || value(documentInfo.Author);
     fields.abstract = value(metadata?.get("dc:description"));

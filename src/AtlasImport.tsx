@@ -2,10 +2,11 @@ import { useMemo, useRef, useState } from "react";
 import { ArrowUpRight, BookOpen, FolderOpen, LibraryBig, Search } from "lucide-react";
 import { importAtlas, previewAtlas, type AtlasPreview } from "./atlas";
 import "./atlas-import.css";
+import { usePublications } from "./publications";
 
 type Props = {
   notify: (text: string) => void;
-  onDone: (id: string) => void;
+  onDone: (id: string, fresh:boolean) => void;
   disabled?: boolean;
   onBusy?:(state:boolean)=>void;
   osu?: Record<string,string>[];
@@ -37,6 +38,7 @@ function ExtendedIndex({items}: {items: NonNullable<Props["osu"]>}) {
 }
 
 export default function AtlasImport({notify,onDone,disabled,osu,onBusy}: Props) {
+  const publications=usePublications();
   const input=useRef<HTMLInputElement>(null);
   const [preview,setPreview]=useState<AtlasPreview>();
   const [error,setError]=useState("");
@@ -61,7 +63,7 @@ export default function AtlasImport({notify,onDone,disabled,osu,onBusy}: Props) 
       const id=await importAtlas(preview,update);
       notify(preview.existing ? "已切换到原有 Atlas 库" : "已进入 Atlas，全文索引将在后台继续。");
       setPreview(undefined);
-      onDone(id);
+      onDone(id,!preview.existing);
     } catch(e) {onBusy?.(false);setError((e as Error).message);}
     finally {setProgress(undefined);}
   };
@@ -83,7 +85,10 @@ export default function AtlasImport({notify,onDone,disabled,osu,onBusy}: Props) 
       <div><strong>{preview.records.length} 篇文献 · {preview.count} 份 PDF · {(preview.bytes/1024**3).toFixed(2)} GiB</strong>
         <p>{preview.questions.length} 个研究问题 · {preview.osu.length} 条扩展题录</p>
         <p>{preview.existing ? "这些附件已经导入，可直接打开已有库。" :
-          "SHA-256 校验通过。PDF 将各保存一份在本机文献库和浏览器，导入后继续建立全文索引。"}</p></div>
+          "SHA-256 校验通过。PDF 将各保存一份在本机文献库和浏览器，导入后继续建立全文索引。"}</p>
+        {!preview.existing && <label><input type="checkbox" checked={publications.auto}
+          onChange={e=>publications.setAuto(e.target.checked)}/> 新论文自动查询发表信息，仅向公开题录服务发送题名或编号。</label>}
+      </div>
       <button type="button" className="primary" disabled={locked} onClick={apply}>
         <BookOpen size={16}/>{preview.existing ? "打开已有库" : preview.resume || error ? "继续导入" : "导入独立库"}
       </button>

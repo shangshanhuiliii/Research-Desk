@@ -20,6 +20,9 @@ export interface Paper {
   files: string[];
 }
 export interface Attachment {
+  publication?: import("./publicationData.mjs").Publication;
+  doi?: string;
+  hasTitle?: boolean;
   hash: string;
   name: string;
   pages: number;

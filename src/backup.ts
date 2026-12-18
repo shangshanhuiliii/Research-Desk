@@ -1,4 +1,5 @@
 import {validateResearch} from "./researchTypes";
+import {validPublication} from "./publicationData.mjs";
 import { Zip, ZipPassThrough } from "fflate";
 import { diskPaperId } from "./localFiles";
 import { readingEntries, readingEntry, restoreReadingEntry } from "./readingFiles";
@@ -46,6 +47,8 @@ function validateWorkspace(raw: unknown): Workspace {
       record(file) &&
         hashPattern.test(key) &&
         file.hash === key &&
+        (file.publication === undefined || validPublication(file.publication)) &&
+        optionalText(file.doi) && (file.hasTitle === undefined || typeof file.hasTitle === "boolean") &&
         typeof file.name === "string" &&
         Number.isSafeInteger(file.pages) &&
         file.pages >= 1 &&

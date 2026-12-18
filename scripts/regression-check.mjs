@@ -16,13 +16,14 @@ async function run(...args) {
 
 const temp = await mkdtemp(join(tmpdir(), "research-desk-check-"));
 process.env.YDT_PDF_ROOT = temp;
+process.env.YDT_PUBLICATION_NETWORK = "off";
 let server;
 try {
   server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
   process.env.APP_URL = "http://127.0.0.1:" + server.httpServer.address().port;
   if (process.env.npm_execpath) await run(process.env.npm_execpath, "test");
   else await run("scripts/check.mjs");
-  for (const suite of ["matrix", "cards", "batch-memory", "organization", "rag-service", "rag-answer", "rag-index",
+  for (const suite of ["publication-lookup", "publications-service", "publications-ui", "matrix", "cards", "batch-memory", "organization", "rag-service", "rag-answer", "rag-index",
     "analysis-quality", "abstract-typography", "evidence", "analysis", "analysis-ui", "assistant", "assistant-ui", "reading-files", "research", "study"]) {
     await run("scripts/" + suite + "-check.mjs");
   }

@@ -15,6 +15,7 @@ import { readingChapters, type ReadingHit } from "./search";
 import Markdown from "./Markdown";
 import { abstractParts, askFromPane } from "./readingContext";
 import ResearchNotes from "./ResearchNotes";
+import { PublicationInfo } from "./AtlasPublication";
 import "./atlas-paper.css";
 
 type Props = {
@@ -23,6 +24,7 @@ type Props = {
   activeTopic: string;
   chooseTopic: (name:string)=>void;
   setEdition: (hash:string)=>void;
+  updatePublication: () => void;
   browse: (key:"cat"|keyof typeof facetTitles, value:string)=>void;
   ws: Workspace;
   libraryId: string;
@@ -84,7 +86,7 @@ export default function AtlasPaper(props: Props) {
 
 function PaperDetail({
   ws, libraryId, paper, change, notify, open, pdf, prev, next, compared, toggleCompare,
-  favorite, organize, analyze, assist, labels, setEdition, browse, activeTopic, chooseTopic,
+  favorite, organize, analyze, assist, labels, setEdition, browse, activeTopic, chooseTopic, updatePublication,
 }: Props) {
   const [tab, setTab] = useState<Tab>("论文概览");
   const [expanded,expand] = useState(false);
@@ -105,7 +107,7 @@ function PaperDetail({
   const longTitle = paper.title.toLowerCase().startsWith(title.toLowerCase() + ":")
     ? paper.title.slice(title.length + 1).trim() : paper.title;
   const authors = paper.authors.split(/,\s*|、/).filter(Boolean);
-  const meta = [row?.日期 || paper.year, row?.载体或待核说明 || row?.发表类别, labels.env.join(" / ")].filter(Boolean);
+  const meta = [handbook?.日期 && "稿件日期 "+handbook.日期, labels.env.join(" / ")].filter(Boolean);
   const abstract = abstractParts(docs?.abstract, originalAbstract({
     ...paper, files: [hash], abstract: main ? paper.abstract : "",
   }, ws));
@@ -246,6 +248,7 @@ function PaperDetail({
         <Users/>{!showAuthors && authors.length > 3 ? authors.slice(0, 2).join(", ") + " 等 " + authors.length + " 人" : paper.authors}
       </button>}
       {!!meta.length && <p className="ga-paper-meta"><CalendarDays/>{meta.join("  ·  ")}</p>}
+      <PublicationInfo key={hash} paper={paper} hash={hash} update={updatePublication}/>
       {expanded && !!groups.length && <section className="ga-classification" aria-label="论文分类详情">
         <p>点击标签查找同类论文。{classification.pending&&"星标是待审核的 AI 建议。"}</p>
         <dl>

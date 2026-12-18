@@ -3,6 +3,7 @@ import { ArrowRight, Copy, FileUp, FolderOpen, HardDrive, Inbox, Upload } from "
 import { localLibraryPath } from "./localFiles";
 import { currentId, syncLibraryFiles } from "./storage";
 import "./import-pdfs.css";
+import { usePublications } from "./publications";
 
 interface Props {
   children?:import("react").ReactNode;
@@ -29,6 +30,7 @@ export default function ImportPdfs({
   onInbox,
   onDismissInterrupted,
 }: Props) {
+  const publications=usePublications();
   const [path, setPath] = useState("");
   const [pathUnavailable, setPathUnavailable] = useState(false);
   const [syncing, setSyncing] = useState(true);
@@ -81,6 +83,12 @@ export default function ImportPdfs({
           <span className="import-drop-icon"><Upload aria-hidden="true" /></span>
           <h2 id="import-drop-title">{drag ? "松开以导入 PDF" : "拖入 PDF 文件"}</h2>
           <p>可一次导入多篇论文。选择文件夹时会收集其中的 PDF。</p>
+          <label><input type="checkbox" checked={publications.auto}
+            onChange={e=>publications.setAuto(e.target.checked)}/> 新论文自动查询发表信息</label>
+          <small>导入后通过题名或编号查询公开题录。不会上传 PDF、解析或笔记。</small>
+          {publications.progress.running && <small role="status">发表信息查询 {publications.progress.done}/{publications.progress.total}，可在 Atlas 查看或停止。</small>}
+          {!publications.progress.running && publications.progress.failed>0 &&
+            <small role="status">上次发表查询有 {publications.progress.failed} 篇失败，可在 Atlas 查看原因。PDF 导入不受影响。</small>}
           <div className="import-pick-actions">
             <button className="primary" disabled={busy} onClick={onPick}>
               <FileUp aria-hidden="true" /> 选择 PDF

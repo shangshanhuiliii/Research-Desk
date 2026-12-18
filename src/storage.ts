@@ -435,6 +435,7 @@ export async function resumeIndexing(notify: Notify) {
 export async function importFiles(
   files: File[],
   notify: Notify,
+  onAdded?: (library:string,hash:string)=>void,
 ): Promise<string> {
   const id = await currentId();
   let added = 0,
@@ -458,9 +459,11 @@ export async function importFiles(
       }
       await writeFile(id, hash, file);
       let inserted = false;
+      const {doi,hasTitle,...paperFields}=fields;
       const workspace = await modifyLibrary(id, (draft) => {
         if (draft.files[hash]) return;
         draft.files[hash] = {
+          doi,hasTitle,
           hash,
           name: file.name,
           pages,
@@ -468,7 +471,7 @@ export async function importFiles(
           indexing: "pending",
         };
         draft.papers.unshift({
-          ...fields,
+          ...paperFields,
           id: crypto.randomUUID(),
           tags: [],
           status: "待读",
@@ -479,7 +482,7 @@ export async function importFiles(
         });
         inserted = true;
       });
-      if (inserted) added++;
+      if (inserted) { added++; onAdded?.(id,hash); }
       else duplicates++;
       await notifyCurrent(id, workspace, notify);
     } catch (reason) {
