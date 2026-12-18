@@ -14,7 +14,7 @@ export default function LabelReview({ws,ids,hash,change,notify,close}:Props) {
   const catalog=directionCatalog(ws);
   const topics=catalog.map(d=>d.name);
   const [items]=useState(()=>ws.papers.filter(p=>ids.includes(p.id))
-    .flatMap(suggestions).filter(item=>hash===undefined || item.hash===hash).map(item=>({...item,
+    .flatMap(p=>suggestions(p,catalog)).filter(item=>hash===undefined || item.hash===hash).map(item=>({...item,
       rows:item.rows.map(row=>row.key==="主类"?{...row,names:row.names.map(v=>directionName(v,catalog))}:row)
     })));
   const [selected,choose]=useState<Record<string,boolean>>({});
@@ -40,7 +40,7 @@ export default function LabelReview({ws,ids,hash,change,notify,close}:Props) {
           if(!skip)for(const row of item.rows){
             const k=item.hash+row.key;
             if(!selected[k]) continue;
-            const value=cleanLabel(values[k]??row.names.join("、"));
+            const value=cleanLabel(values[k]??row.names.join(row.key==="关联方向"?"；":"、"));
             if(!value)continue;
             if(row.key==="主类"){
               if(!validDirection(value))throw Error("请填写 2–24 个字符的一级研究方向名。");
@@ -52,7 +52,7 @@ export default function LabelReview({ws,ids,hash,change,notify,close}:Props) {
               applied[row.key]=[p.category];
             }
             else {
-              const newTags=fieldValues(row.key,value);
+              const newTags=fieldValues(row.key,value,directionCatalog(draft));
               const existing=new Set(p.tags.map(t=>labelKey(canonical(t))));
               p.tags=uniqueLabels([...p.tags,...newTags.filter(t=>!existing.has(labelKey(t)))]);
               applied[row.key]=uniqueLabels([...(applied[row.key]??[]),...newTags]);
@@ -68,7 +68,7 @@ export default function LabelReview({ws,ids,hash,change,notify,close}:Props) {
   }
   return <dialog ref={dialog} className="label-review" aria-label="审核分类建议" onCancel={e=>{e.preventDefault();if(!busy)close()}}>
     <header><h2>审核分类建议</h2><button onClick={close} disabled={busy}>关闭</button></header>
-    <p>勾选要采纳的字段，可修改内容。标签合并去重。仅勾选主类时替换当前分类。新方向名会加入本库，供后续 AI 分类使用。每次提交完成所选稿件的审核。</p>
+    <p>勾选要采纳的字段，可修改内容。多个关联方向请用分号隔开。标签合并去重。仅勾选主类时替换当前分类。新方向名会加入本库，供后续 AI 分类使用。每次提交完成所选稿件的审核。</p>
     <datalist id="primary-topics">{uniqueLabels([...topics,...ws.papers.map(p=>directionName(p.category??"",catalog))]).map(name=><option value={name} key={name}/>)}</datalist>
     <div className="lr-row">
       <button onClick={()=>choose(Object.fromEntries(items.flatMap(v=>v.rows.map(r=>[v.hash+r.key,true]))))}>勾选全部建议</button>
@@ -83,7 +83,7 @@ export default function LabelReview({ws,ids,hash,change,notify,close}:Props) {
           const k=item.hash+row.key;
           return <div className="lr-row" key={k}>
             <label><input type="checkbox" checked={!!selected[k]} onChange={e=>choose({...selected,[k]:e.target.checked})}/>{row.key==="细分方向"?"研究主题":row.key}</label>
-            <input aria-label={(row.key==="细分方向"?"研究主题":row.key)+"建议"} value={values[k]??row.names.join("、")} list={row.key==="主类"?"primary-topics":undefined}
+            <input aria-label={(row.key==="细分方向"?"研究主题":row.key)+"建议"} value={values[k]??row.names.join(row.key==="关联方向"?"；":"、")} list={row.key==="主类"?"primary-topics":undefined}
               onChange={e=>{update({...values,[k]:e.target.value});choose({...selected,[k]:true})}}/>
           </div>;
         })}

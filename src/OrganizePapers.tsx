@@ -66,7 +66,7 @@ export default function OrganizePapers({
     }
   }
 
-  const additions = splitTags(input);
+  const additions = splitTags(input, catalog);
   const addedKeys = new Set(additions.map(labelKey));
   const suggestions = libraryTags
     .filter((tag) => {
@@ -98,7 +98,7 @@ export default function OrganizePapers({
   const needsCategory = batch && action === "set" && !newCategory;
 
   function chooseTag(tag: string) {
-    const terms = splitTags(input);
+    const terms = splitTags(input, catalog);
     if (lastTerm && terms.length && labelKey(tag).includes(lastTerm))
       terms.pop();
     setInput([...uniqueLabels([...terms, tag]), ""].join("，"));

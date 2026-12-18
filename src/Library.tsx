@@ -21,7 +21,7 @@ import {
 import type { Workspace, Change, Jump, Paper, Status } from "./model";
 import { locate, readingLabel, type Hit, type ReadingHit } from "./search";
 import LabelReview, {canonical,pendingLabels} from "./LabelReview";
-import {splitTags as extraTags} from "./organization";
+import {directionCatalog} from "./directions";
 import AnalysisTasks from "./AnalysisTasks";
 import {openReaderTab} from "./ReaderWindow";
 import {originalAbstract} from "./summaryPreview";
@@ -177,10 +177,11 @@ export default function Library({
     () => uniqueLabels(papers.flatMap((p) => p.tags)),
     [papers],
   );
+  const tagTerms = useMemo(() => splitTags(additionalTags, directionCatalog(ws)), [additionalTags, ws.directions]);
   const candidates = useMemo(
     () => papers.filter((p) =>
       (!onlyFavorites || p.favorite) &&
-      extraTags(additionalTags).every(t=>p.tags.some(label=>labelKey(canonical(t))===labelKey(canonical(label)))) &&
+      tagTerms.every(t=>p.tags.some(label=>labelKey(canonical(t))===labelKey(canonical(label)))) &&
       (!onlyRecent || ws.reading[p.id]) &&
       (status === "全部状态" || p.status === status) &&
       (!categoryFilter || (labelKey(p.category ?? "") || missingLabel) === categoryFilter) &&
@@ -188,7 +189,7 @@ export default function Library({
         ? !p.tags.some((t) => labelKey(t))
         : p.tags.some((t) => labelKey(t) === tagFilter)))
     ),
-    [papers, onlyFavorites, onlyRecent, ws.reading, status, categoryFilter, tagFilter, additionalTags],
+    [papers, onlyFavorites, onlyRecent, ws.reading, status, categoryFilter, tagFilter, tagTerms],
   );
   const idea = useIdeaSearch(ws, candidates, ideaQuery, ideaMode);
   const rows = useMemo(() => {
@@ -258,7 +259,7 @@ export default function Library({
   const edit = (ids: string[], callback: (p: Paper) => void) =>
     change((d) => d.papers.filter((p) => ids.includes(p.id)).forEach(callback));
   const addTag = async (ids: string[]) => {
-    const additions = splitTags(newTag);
+    const additions = splitTags(newTag, directionCatalog(ws));
     if (!additions.length || !ids.length) return;
     try {
       await edit(ids, (p) => {
@@ -463,7 +464,7 @@ export default function Library({
             ))}
           </select>
           <label className="lib-refine">同时包含
-            <input list="ydt-existing-tags" placeholder="标签之间用顿号分隔" value={additionalTags} onChange={e=>refine(e.target.value)}/>
+            <input list="ydt-existing-tags" placeholder="多个标签可用分号分隔" value={additionalTags} onChange={e=>refine(e.target.value)}/>
             <datalist id="ydt-existing-tags">{tags.map(t=><option key={t} value={t}/>)}</datalist>
           </label>
           {!ideaMode && inboxCount > 0 && (

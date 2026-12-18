@@ -214,8 +214,8 @@ export async function addRestoredLibrary(
   return workspace;
 }
 
-export async function digest(blob: Blob) {
-  const bytes = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
+export async function digest(blob: Blob | ArrayBuffer) {
+  const bytes = await crypto.subtle.digest("SHA-256", blob instanceof ArrayBuffer ? blob : await blob.arrayBuffer());
   return Array.from(new Uint8Array(bytes), (value) =>
     value.toString(16).padStart(2, "0"),
   ).join("");

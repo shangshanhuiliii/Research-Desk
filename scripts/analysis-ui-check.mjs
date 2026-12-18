@@ -85,6 +85,11 @@ try {
     if(req.url().includes("/api/analysis/run/")) runs.push(req.url().split("/").at(-1));
   });
   await page.goto(origin+"fixture");
+  const timeout = page.getByLabel("单篇超时（分钟）");
+  assert.equal(await timeout.inputValue(),"15");
+  await timeout.fill("61");
+  assert.ok(await button("预览发送内容").isDisabled());
+  await timeout.fill("22");
   await page.getByLabel("本轮请求上限").fill("3");
   assert.ok(await all.isChecked());
   await button("清空").click();
@@ -97,6 +102,8 @@ try {
   const hashes = await page.evaluate(()=>window.ws.papers.map(p=>p.files[0]));
   assert.deepEqual(plans.at(-1).files.map(f=>f.hash),[hashes[0],hashes[2]]);
   assert.equal(plans.at(-1).limit,2);
+  assert.equal(plans.at(-1).timeoutMinutes,22);
+  await page.getByText(/单篇超时 22 分钟/).waitFor();
   assert.equal(plans.at(-1).directions.length,12);
   await paper(0).uncheck();
   assert.equal(await button("确认发送").count(),0);
@@ -130,6 +137,7 @@ try {
   assert.equal(await page.evaluate(()=>window.ws.directions.length),13);
   assert.equal(await page.evaluate(()=>window.ws.directions.at(-1).name),"测试");
   await page.reload();
+  assert.equal(await timeout.inputValue(),"22");
   await page.getByLabel("并发").fill("2");
   assert.equal(calls,1);
   await button("预览发送内容").click();

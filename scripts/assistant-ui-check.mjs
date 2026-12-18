@@ -22,7 +22,7 @@ globalThis.fetch=async(url,init)=>{
   const pdf=input[0].content.some(item=>item.type==="input_file");
   requests.push({pdf,input});
   return Response.json({model,status:"completed",usage:{input_tokens:23,output_tokens:12},output_text:pdf?
-    "论文原题：Action Repair\n## 摘要中译\n测试摘要\n## 论文概览\n研究失败任务的恢复。\n## 论文解析\n### 失败恢复\n示例操作 [第 1 页](#page=1)\n### 分类建议\n主类：机器人运动控制\n研究主题：任务重试、状态还原\n核心问题：发生中断，如何恢复？\n技术机制：任务回退\n研究环境：浏览器\n评测平台：ExampleBench\n关联方向：状态追踪\n研究类型：消融实验":
+    "论文原题：Action Repair\n## 摘要中译\n测试摘要\n## 论文概览\n研究失败任务的恢复。\n## 论文解析\n### 失败恢复\n示例操作 [第 1 页](#page=1)\n### 分类建议\n主类：机器人运动控制\n研究主题：任务重试、状态还原\n核心问题：发生中断，如何恢复？\n技术机制：任务回退\n研究环境：浏览器\n评测平台：ExampleBench\n关联方向：状态追踪、环境、仿真与世界模型、部署、成本与安全；自测、组合\n研究类型：消融实验":
     "### 对比结果\n模拟分析。证据来自第一份材料 [1]，需要进一步验证。"});
 };
 try {
@@ -36,7 +36,7 @@ try {
   const button=(name,scope=page)=>scope.getByRole("button",{name,exact:true});
   const nav=name=>button(name,page.getByRole("navigation",{name:"工作空间"})).click();
   await page.goto(origin);
-  await button("导入 PDF").click();
+  await button("导入 PDF",page.getByRole("complementary")).click();
   const [upload]=await Promise.all([page.waitForEvent("filechooser"),button("选择 PDF").click()]);
   await upload.setFiles(await Promise.all(names.map(async title=>{
     const pdf=await PDFDocument.create();
@@ -103,6 +103,26 @@ try {
   await tasks.getByText(/已保存 1 篇/).first().waitFor();
   await button("关闭解析任务").click();
   assert(requests.length===1&&requests[0].pdf);
+  await desk.locator(".ai-tool").filter({hasText:"质量检查"}).click();
+  const quality=page.getByRole("dialog",{name:"解析质量检查"});
+  await quality.getByRole("button",{name:/重新检查 · 1/}).click();
+  await quality.getByText(/本次检查 1 份附件/).waitFor();
+  await quality.locator(".q-line").first().click();
+  await quality.getByText(/已核对 PDF 指纹/).waitFor();
+  await quality.getByText(/共 1 处页码链接/).waitFor();
+  await page.setViewportSize({width:390,height:844});
+  assert(await quality.evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+  await page.setViewportSize({width:1480,height:920});
+  await quality.getByLabel("检查范围").selectOption("all");
+  await button("待检查 5",quality).click();
+  assert.equal(await quality.locator(".q-line").count(),5);
+  const [csv]=await Promise.all([page.waitForEvent("download"),button("导出当前结果",quality).click()]);
+  const records=(await readFile(await csv.path(),"utf8")).trim().split(/\r?\n/);
+  assert.equal(records.length,6);
+  assert(!records.join("").includes("Action Repair"));
+  await button("关闭质量检查",quality).click();
+  assert.equal(requests.length,1);
+
   await nav("Atlas");
   const facet=value=>page.locator('.ga-topics button[title="'+value+'"]');
   const cards=page.locator(".ga-card");
@@ -122,7 +142,7 @@ try {
   assert.equal(await cards.count(),1);
   await button("重置",page.locator(".ga-tags")).click();
   await button("筛选条件").click();
-  for(const [key,value] of [["技术机制","任务回退"],["评测平台","ExampleBench"]]){
+  for(const [key,value] of [["技术机制","任务回退"],["评测平台","ExampleBench"],["关联方向","环境、仿真与世界模型"]]){
     const filter=page.locator('.ga-filters select[aria-label="'+key+'"]');
     await filter.selectOption(value);
     assert.equal(await filter.inputValue(),value);
@@ -134,11 +154,11 @@ try {
   const dialog=page.locator(".direction-manager");
   await dialog.getByText("研究方向 · 13").waitFor();
   const entry=dialog.getByLabel("方向名称");
-  await entry.fill("测试方向");
+  await entry.fill("自测、组合");
   await button("添加方向",dialog).click();
   await dialog.getByText("研究方向 · 14").waitFor();
   const manageRow=name=>dialog.locator("section .lr-row").filter({hasText:name});
-  await button("改名",manageRow("测试方向")).click();
+  await button("改名",manageRow("自测、组合")).click();
   await entry.fill("新名称");
   await button("保存名称",dialog).click();
   await button("合并",manageRow("新名称")).click();
@@ -151,11 +171,14 @@ try {
   await nav("AI 助手");
   await pick(0).check();
   await desk.locator(".ai-review").click();
+  assert.equal(await page.getByLabel("关联方向建议").inputValue(),"状态追踪；环境、仿真与世界模型；部署、成本与安全；自测、组合");
   await button("勾选全部建议").click();
   await page.locator(".label-review button.primary").click();
   await desk.locator(".ai-papers").getByText(/机器人运动控制/).waitFor();
   const tags=await page.evaluate(async()=>(await (await import("/src/storage.ts")).openWorkspace()).papers.find(p=>p.title==="Action Repair").tags);
   assert(tags.includes("发生中断，如何恢复？"));
+  for(const name of ["环境、仿真与世界模型","部署、成本与安全","自测、组合","任务重试","状态还原"])assert(tags.includes(name));
+  assert(!tags.includes("环境") && !tags.includes("部署") && !tags.includes("组合"));
   await find.fill("");
   await button("清空",desk).click();
   for(const title of names.slice(0,2))await page.getByLabel("选择来源 "+title,{exact:true}).check();
@@ -261,7 +284,7 @@ try {
   assert.deepEqual(await restored.evaluate(async()=>{
     const ws=await (await import("/src/storage.ts")).openWorkspace();
     return [ws.reports.length,ws.atlasSpaces.length,ws.chats[0].turns.length,ws.directions.length,ws.directions.at(-1).aliases];
-  }),[1,1,2,13,["测试方向","新名称"]]);
+  }),[1,1,2,13,["自测、组合","新名称"]]);
   const other=await restored.evaluate(async()=> (await import("/src/storage.ts")).currentId());
   assert.notEqual(other,record[0]);
   assert.match(await readFile(join(root,other,"research",record[1]+".md"),"utf8"),/外部补注/);

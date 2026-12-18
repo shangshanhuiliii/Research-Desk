@@ -1,4 +1,4 @@
-import { labelLines, validDirection } from "./directionRules.mjs";
+import { labelLines, seedDirections, validDirection } from "./directionRules.mjs";
 import type { Paper } from "./model";
 import { cleanLabel, labelKey, splitTags, uniqueLabels } from "./organization";
 
@@ -14,32 +14,32 @@ const equivalents = new Map([
 export const canonical = (v:string) => equivalents.get(labelKey(v)) || cleanLabel(v);
 
 // A complete question stays intact even when it contains a list of variables.
-export function fieldValues(key:LabelField, value:string) {
+export function fieldValues(key:LabelField, value:string, catalog=seedDirections) {
   if (key==="主类" || (key==="核心问题" && /[？?]$/.test(value.trim()))) return [cleanLabel(value)];
-  return uniqueLabels(splitTags(value).map(canonical));
+  return uniqueLabels(splitTags(value,key==="关联方向" ? catalog : undefined).map(canonical));
 }
 
-function parseLabels(markdown:string) {
+export function parseLabels(markdown:string, catalog=seedDirections) {
   const fields:Partial<Labels> = {};
   for (const [field,value] of labelLines(markdown)) {
     const key = labelFields.find(k=>k===field);
     if (!key || (key==="主类" && !validDirection(value))) continue;
-    const names = fieldValues(key,value).filter(v=>v && !/^(?:无|未提及|暂无|无依据|不适用|N\/A|[-—]+)$/i.test(v));
+    const names = fieldValues(key,value,catalog).filter(v=>v && !/^(?:无|未提及|暂无|无依据|不适用|N\/A|[-—]+)$/i.test(v));
     if (names.length) fields[key] = key==="主类" ? names : uniqueLabels([...(fields[key] ?? []),...names]);
   }
   return fields;
 }
 
 // A review concludes the entire revision, including declined and unchecked fields.
-function pendingFields(p:Paper,hash:string): Partial<Labels> {
+function pendingFields(p:Paper,hash:string,catalog=seedDirections): Partial<Labels> {
   const reading=p.readings?.[hash], review=p.labelReviews?.[hash];
   if(!reading || (review && review.revision===reading.revision))return {};
-  return parseLabels(reading.analysis);
+  return parseLabels(reading.analysis,catalog);
 }
 
-export function suggestions(p:Paper) {
+export function suggestions(p:Paper,catalog=seedDirections) {
   return p.files.flatMap(hash=>{
-    const fields=pendingFields(p,hash);
+    const fields=pendingFields(p,hash,catalog);
     const rows=labelFields.flatMap(key=>{
       const names=fields[key];
       return names?.length ? [{key,names}] : [];
@@ -51,8 +51,8 @@ export function suggestions(p:Paper) {
 export function pendingLabels(p:Paper){return p.files.some(hash=>Object.keys(pendingFields(p,hash)).length>0)}
 
 // A read-only view. Neither a pending suggestion nor a topic override changes the library.
-export function atlasLabels(p:Paper, hash=p.atlas?.SHA256 || p.files[0]) {
-  const suggested=pendingFields(p,hash);
+export function atlasLabels(p:Paper, hash=p.atlas?.SHA256 || p.files[0], catalog=seedDirections) {
+  const suggested=pendingFields(p,hash,catalog);
   const applied=p.labelReviews?.[hash]?.applied;
   const row=hash===(p.atlas?.SHA256 || p.files[0]) ? p.atlas : undefined;
   const category=p.category?.trim();

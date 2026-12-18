@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, lstat, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Agent } from "undici";
 import { checkAnalysis } from "../src/analysisQuality.mjs";
 import { splitAnalysis } from "../src/analysisMarkdown.mjs";
 import { directionPrompt, proposedDirection, directionKey, validDirection } from "../src/directionRules.mjs";
@@ -14,6 +15,9 @@ const template = new URL("../prompts/论文精读.md", import.meta.url);
 const hashOf = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const tickets = new Map(), active = new Set();
 const ttl = 30 * 60 * 1000;
+// Node's fetch defaults to five minutes for headers and for body inactivity.
+// Only the PDF request uses this pool. Its signal bounds upload, wait and read.
+const pdfGateway = new Agent({ headersTimeout: 0, bodyTimeout: 0 });
 const route = "/api/analysis/";
 const invalid = (message) => new ApiError(400, message);
 
@@ -124,7 +128,9 @@ function extendDirections(plan, record) {
 }
 
 async function preview(input) {
-  const { files, libraryId, prompt, model, limit } = input;
+  const { files, libraryId, prompt, model, limit, timeoutMinutes = 15 } = input;
+  if (!Number.isInteger(timeoutMinutes) || timeoutMinutes < 1 || timeoutMinutes > 60)
+    throw invalid("单篇超时请填写 1 到 60 之间的整数分钟。");
   const base = gateway(input.baseUrl);
   if (!Array.isArray(files) || !files.length || !Number.isSafeInteger(limit) ||
       limit < 1 || limit > files.length ||
@@ -158,11 +164,11 @@ async function preview(input) {
   }
   const ticket = randomUUID();
   const plan = {
-    path, base, prompt, directions, aliasKeys, model, version, limit,
-    files: list, cache, sources, consecutiveIssues: 0, expires: Date.now() + ttl,
+    path, base, prompt, directions, aliasKeys, model, version, limit, timeoutMinutes,
+    files: list, cache, sources, consecutiveIssues: 0, inFlight: 0, expires: Date.now() + ttl,
   };
   tickets.set(ticket, plan);
-  return { ticket, endpoint: base + "/responses", model, version, prompt: initialPrompt, directions, limit, files: [...list.values()] };
+  return { ticket, endpoint: base + "/responses", model, version, prompt: initialPrompt, directions, limit, timeoutMinutes, files: [...list.values()] };
 }
 
 async function bytes(req) {
@@ -177,15 +183,16 @@ async function bytes(req) {
   return Buffer.concat(chunks);
 }
 
-async function run(req, ticket, hash) {
+async function run(req, res, ticket, hash) {
   const plan = tickets.get(ticket);
   const file = plan?.files.get(hash);
   if (!file || file.blocked || !plan.limit)
     throw new ApiError(409, "请重新预览，并检查本次额度和重复提交记录。");
-  if (plan.halted) throw new ApiError(409, "连续返回异常稿件，队列已暂停，未发送此篇。");
+  if (plan.halted) throw new ApiError(409, "连续 3 篇解析异常，队列已暂停，未发送此篇。");
   const key = plan.path + hash;
   if (active.has(key)) throw new ApiError(409, "同一附件正在解析，请稍后查看记录。");
   active.add(key);
+  let reserved = false;
   try {
     const pdf = await bytes(req);
     if (hashOf(pdf) !== hash || !pdf.subarray(0, 1024).includes("%PDF-"))
@@ -193,17 +200,18 @@ async function run(req, ticket, hash) {
     const { base, model, version, path } = plan;
     const last = (await history(path, plan.cache)).find(r => r.hash === hash && r.model === model && r.version === version);
     if (plan.halted) throw new ApiError(409, "队列已暂停，未发送此篇。");
-    if (last?.id !== file.previous || !plan.limit || plan.expires < Date.now())
+    if (last?.id !== file.previous || !plan.limit || (!plan.inFlight && plan.expires < Date.now()))
       throw new ApiError(409, "额度或记录已更新，请重新预览。");
     const { directions } = plan;
     const prompt = requestPrompt(plan.prompt, directions);
     // Reserve this exact slot before the next await. Parallel clients cannot overspend.
     plan.files.delete(hash);
     plan.limit--;
-    // The ticket timeout limits inactivity, not the total duration of a queue.
-    plan.expires = Date.now() + ttl;
+    // A single request can outlast the ticket's 30-minute idle window.
+    reserved = true;
+    plan.inFlight++;
     const record = {
-      id: randomUUID(), started: Date.now(), version, model, hash, pages: file.pages,
+      id: randomUUID(), started: Date.now(), version, model, hash, pages: file.pages, timeoutMinutes: plan.timeoutMinutes,
       ...(directions && { directions, promptHash: hashOf(prompt) }),
       status: "review", error: "发送结果待核查，请先核对网关。", seconds: 0,
     };
@@ -217,13 +225,24 @@ async function run(req, ticket, hash) {
     });
     // Never replay a reserved attempt on restart, even if no reply was persisted.
     await persist(path, record);
+    const signal = AbortSignal.timeout(plan.timeoutMinutes * 60_000);
+    // Keep the UI connection alive for slow PDFs. JSON permits leading whitespace.
+    const keepAlive = setInterval(() => {
+      if (res.destroyed || res.writableEnded) return;
+      if (!res.headersSent) res.writeHead(200, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+      });
+      res.write(" ");
+    }, 30_000);
     try {
       const response = await fetch(base + "/responses", {
         method: "POST", body, headers: headers(base),
-        redirect: "error", signal: AbortSignal.timeout(300000),
+        redirect: "error", signal, dispatcher: pdfGateway,
       });
       if (!response.ok) {
         record.status = "failed";
+        if ([408, 504, 524].includes(response.status)) record.issue = "timeout";
         record.error = "网关返回 HTTP " + response.status + "。请核对网关日志，未自动重试。";
         await response.body?.cancel();
       } else {
@@ -247,16 +266,25 @@ async function run(req, ticket, hash) {
           if (!record.issue && directions) extendDirections(plan, record);
         }
       }
-    } catch {
-      record.error = "连接中断、超时或无法读取响应。可能已计费，未自动重发。";
+    } catch (error) {
+      const timedOut = signal.aborted || error.name === "TimeoutError";
+      record.issue = timedOut ? "timeout" : "network";
+      record.error = (timedOut ? "单篇请求超时（" + plan.timeoutMinutes + " 分钟）。"
+        : "连接中断或无法读取响应。") + "可能已计费，请先核查网关，未自动重发。";
+    } finally {
+      clearInterval(keepAlive);
     }
     // Count in completion order. In-flight requests may finish, but cannot reopen this ticket.
-    plan.consecutiveIssues = record.issue ? plan.consecutiveIssues + 1 : 0;
+    plan.consecutiveIssues = record.status === "completed" ? 0 : plan.consecutiveIssues + 1;
     if (plan.consecutiveIssues >= 3) plan.halted = true;
     record.seconds = (Date.now() - record.started) / 1000;
     await persist(path, record);
     return plan.halted ? { ...record, halted: true } : record;
   } finally {
+    if (reserved) {
+      plan.inFlight--;
+      plan.expires = Date.now() + ttl;
+    }
     active.delete(key);
   }
 }
@@ -264,7 +292,7 @@ async function run(req, ticket, hash) {
 export async function handleAnalysis(req, res, next) {
   if (!req.url?.startsWith(route)) return next();
   if (!isWorkspaceRequest(req, "analysis")) return send(res, 403, { error: "请在研读台内操作。" });
-  for (const [key, plan] of tickets) if (plan.expires < Date.now()) tickets.delete(key);
+  for (const [key, plan] of tickets) if (!plan.inFlight && plan.expires < Date.now()) tickets.delete(key);
   const [action, id, hash] = req.url.slice(route.length).split("/");
   try {
     if (req.method === "GET" && action === "prompt")
@@ -284,9 +312,15 @@ export async function handleAnalysis(req, res, next) {
     }
     if (req.method === "POST" && action === "preview")
       return send(res, 200, await preview(await readJson(req, 4 * 1024 * 1024, "任务或模板过长。") ?? {}));
-    if (req.method === "PUT" && action === "run") return send(res, 200, await run(req, id, hash));
+    if (req.method === "PUT" && action === "run") {
+      const result = await run(req, res, id, hash);
+      if (res.destroyed || res.writableEnded) return;
+      if (res.headersSent) return res.end(JSON.stringify(result));
+      return send(res, 200, result);
+    }
     return send(res, 404, { error: "未找到精读操作。" });
   } catch (e) {
+    if (res.headersSent) return res.destroy();
     return send(res, e.status || 500, { error: e instanceof ApiError ? e.message : "无法访问本机解析记录或网关返回内容。请检查磁盘与服务日志。" });
   }
 }

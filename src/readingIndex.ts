@@ -21,13 +21,22 @@ export async function indexReading(change:Change,paperId:string,hash:string,docs
 }
 
 // An interrupted run can leave a complete disk draft without a browser index.
-// Load only missing versions in the opened library. Never replace an edited index.
+// Refresh only missing drafts or a known predecessor preserved in disk history.
 export async function syncMissingReadings(library:string, source:Workspace, change:Change, signal:AbortSignal) {
   const missing=source.papers.flatMap(p=>p.files.filter(hash=>!p.readings?.[hash]?.analysis.trim())
     .map(hash=>({id:p.id,hash,prior:p.readings?.[hash]?.revision})));
   const directory=await readingDirectory(library).catch(()=>null);
   if (!directory || signal.aborted) return 0;
   const paths=new Set(directory.files);
+  for(const paper of source.papers){
+    if(signal.aborted)return 0;
+    const disk=await diskPaperId(paper.id);
+    for(const hash of paper.files){
+      const prior=paper.readings?.[hash];
+      if(prior?.analysis.trim() && paths.has(disk+"/"+hash+"/history/"+prior.revision+"/analysis.md"))
+        missing.push({id:paper.id,hash,prior:prior.revision});
+    }
+  }
   const remove: typeof missing=[];
   for(const entry of directory.discarded ?? []){
     if (signal.aborted) return 0;
@@ -46,7 +55,7 @@ export async function syncMissingReadings(library:string, source:Workspace, chan
     const prefix=(await diskPaperId(item.id))+"/"+item.hash+"/";
     if(!paths.has(prefix+"analysis.md") || !paths.has(prefix+"raw.md"))continue;
     const doc=await readReading(library,item.id,item.hash).catch(()=>null);
-    if(!doc || doc.offline || !doc.revision || !doc.analysis.trim())continue;
+    if(!doc || doc.offline || !doc.revision || !doc.analysis.trim() || item.prior===doc.revision)continue;
     const {revision,abstract,overview,analysis}=doc;
     found.push({...item,reading:{revision,abstract,overview,analysis}});
   }
@@ -56,6 +65,9 @@ export async function syncMissingReadings(library:string, source:Workspace, chan
     for(const {id,hash,prior,reading} of found){
       const p=ws.papers.find(p=>p.id===id && p.files.includes(hash));
       if(!p || p.readings?.[hash]?.revision!==prior)continue;
+      const old=p.readings?.[hash], review=p.labelReviews?.[hash];
+      if(old && review?.revision===old.revision &&
+          JSON.stringify(labelLines(old.analysis))===JSON.stringify(labelLines(reading.analysis)))review.revision=reading.revision;
       (p.readings??={})[hash]=reading;
       count++;
     }

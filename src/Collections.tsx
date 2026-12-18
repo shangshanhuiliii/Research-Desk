@@ -29,6 +29,7 @@ import type {
   Workspace,
 } from "./model";
 import { cleanLabel, labelKey, splitTags, uniqueLabels } from "./organization";
+import { directionCatalog } from "./directions";
 import { currentId, syncLibraryFiles } from "./storage";
 import { readingChapters, readingLabel } from "./search";
 import { openReaderTab } from "./ReaderWindow";
@@ -1158,13 +1159,13 @@ function metadata(p: Paper): Metadata {
     tagText: p.tags.join("，"),
   };
 }
-function applyMetadata(p: Paper, edit?: Partial<Metadata>) {
+function applyMetadata(ws: Workspace, p: Paper, edit?: Partial<Metadata>) {
   if (!edit) return;
   if (edit.title !== undefined) p.title = edit.title.trim();
   if (edit.authors !== undefined) p.authors = edit.authors.trim();
   if (edit.year !== undefined) p.year = edit.year.trim();
   if (edit.abstract !== undefined) p.abstract = edit.abstract.trim();
-  if (edit.tagText !== undefined) p.tags = splitTags(edit.tagText);
+  if (edit.tagText !== undefined) p.tags = splitTags(edit.tagText, directionCatalog(ws));
   if (edit.category !== undefined) {
     const name = cleanLabel(edit.category);
     if (name) p.category = name;
@@ -1318,7 +1319,7 @@ export function Inbox({
     const patch = edits[current.id];
     void change((draft) => {
       const p = draft.papers.find((p) => p.id === current.id);
-      if (p) applyMetadata(p, patch);
+      if (p) applyMetadata(draft, p, patch);
     })
       .then(() => {
         setEdits((prev) => {
@@ -1340,7 +1341,7 @@ export function Inbox({
         for (const id of ids) {
           const p = draft.papers.find((item) => item.id === id);
           if (!p?.inbox) continue;
-          applyMetadata(p, edits[id]);
+          applyMetadata(draft, p, edits[id]);
           if (!p.title.trim()) throw new Error("请先填写论文标题");
           const match = targets[id];
           if (match) {

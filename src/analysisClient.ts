@@ -14,12 +14,12 @@ export type FilePlan = {
 export type Preview = {
   directions?:string[];
   ticket: string; endpoint: string; model: string; prompt: string;
-  version: string; limit: number; files: FilePlan[];
+  version: string; limit: number; timeoutMinutes: number; files: FilePlan[];
 };
 export type Receipt = {
   id: string; started: number; hash: string; model: string; version: string;
   status: "completed" | "review" | "failed"; hasText?: boolean;
-  issue?: AnalysisIssue["code"]; halted?: boolean;
+  issue?: AnalysisIssue["code"] | "timeout" | "network"; halted?: boolean; timeoutMinutes?: number;
   addedDirection?:string; directions?:string[];
   error?: string; seconds: number; text?: string;
   usage?: { input_tokens?: number; output_tokens?: number };

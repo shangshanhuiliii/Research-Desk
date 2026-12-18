@@ -1,3 +1,5 @@
+import {auditReading,repairMarkup} from "../src/readingAudit.mjs";
+import { abstractPage, inspectAbstract } from "../src/abstractQuality.mjs";
 import assert from "node:assert/strict";
 import { checkAnalysis } from "../src/analysisQuality.mjs";
 
@@ -31,3 +33,40 @@ assert.equal(checkAnalysis(draft("正文")),null);
 assert.equal(checkAnalysis(draft("图 2 无法读取。","论文考察如何使用 PDF。")),null);
 assert.equal(checkAnalysis(draft("图 2 无法读取，PDF 中的数据可见表 3。","在无法读取闭源应用内部状态时核对结果。")),null);
 console.log("OK: PDF attachment, placeholder draft, title mismatch, missing title, legacy drafts and partial evidence");
+
+// A wrapped word crosses two columns with author notes in between.
+// The original and the independently stored translation must stay separate.
+{
+  const line = (str, x, y, height = 10) =>
+    ({ str, height, hasEOL: true, transform: [height, 0, 0, height, x, y] });
+  const front = abstractPage([
+    line("A BSTRACT", 65, 165),
+    line("A simple exam-", 65, 150),
+    line("* Equal contribution.", 65, 127, 8),
+    line("ple covers", 300, 670),
+    line("7 representative agents.", 300, 658),
+    line("1 I NTRODUCTION", 300, 635, 12),
+    line("Body text.", 300, 622),
+  ]);
+  const translation = "## 摘要中译 · AI 翻译\r\n\r\n保留原样。\r\n";
+  const broken = "## 作者摘要\n\n- Software -> Evaluation\n\n" + translation;
+  const fixed = inspectAbstract(broken, [front]);
+  assert.equal(fixed.markdown, "## 作者摘要\n\nA simple example covers 7 representative agents.\n\n" + translation);
+  assert.equal(inspectAbstract(fixed.markdown, [front]).issue, "");
+  assert.equal(inspectAbstract("个人笔记\n" + broken, [front]).replacement, "");
+  assert.equal(inspectAbstract(translation, ["Unlabelled ordinary text, no abstract."]).replacement, "");
+}
+
+{
+  const analysis='[原页](#page=1 "crossline") [异页](#page=1 "other page") [越界](#page=9) 另见 '+String.fromCharCode(96)+'[示例](#page=9)'+String.fromCharCode(96);
+  const docs={overview:"概览",analysis,abstract:"",raw:"## 论文概览\n概览\n## 论文解析\n"+analysis};
+  const a=auditReading(docs,["cross-\nline","other page"]);
+  assert.equal(a.links,3);
+  assert.equal(a.matched,1);
+  assert.deepEqual(a.refs.map(r=>r.other),[[2],[]]);
+  assert.deepEqual(a.format,[]);
+  const bad='$$a=1\n+b$$\n\n[页](#page=1 "words)';
+  const fixed=repairMarkup(bad);
+  assert.equal(fixed,'$$\na=1\n+b\n$$\n\n[页](#page=1 "words")');
+  assert.equal(repairMarkup(fixed),fixed);
+}

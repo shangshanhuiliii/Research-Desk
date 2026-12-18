@@ -1,3 +1,4 @@
+import {scanQuality,needsReview} from "./qualityRunner";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BookOpen, Check, CirclePause, History, ScanText, Send, X } from "lucide-react";
 import type { Change, Workspace } from "./model";
@@ -16,14 +17,14 @@ const outputs = ["摘要中译", "图表解读", "潜在研究机会", "分类�
 type Preset = typeof presets[number];
 type Output = typeof outputs[number];
 type Settings = {
-  baseUrl: string; model: string; preset: Preset; edits: Partial<Record<Preset,string>>; outputs: Output[]; extra: string; limit: number; concurrency: number;
+  baseUrl: string; model: string; preset: Preset; edits: Partial<Record<Preset,string>>; outputs: Output[]; extra: string; limit: number; concurrency: number; timeoutMinutes: number;
   selection: Record<string, string>;
 };
 type Review = Preview & { selection: string; revisions: Map<string,string> };
 type Progress = { status: string; reason?: string; issue?: Receipt["issue"] };
 const simple: Settings = {
   baseUrl: "http://127.0.0.1:3425", model: "zhouliu/auto/horizon-og-sol",
-  preset: "深度教学", edits: {}, outputs: [...outputs], extra: "", limit: 1, concurrency: 1, selection: {},
+  preset: "深度教学", edits: {}, outputs: [...outputs], extra: "", limit: 1, concurrency: 1, timeoutMinutes: 15, selection: {},
 };
 function settings(key: string): Settings {
   try {
@@ -70,13 +71,14 @@ function compose(template:string, config:Settings, task:string) {
 function message(error: unknown) {
   return error instanceof Error ? error.message : "请检查本机服务和磁盘空间。";
 }
-const issueNames = {unreadable:"PDF 未读到", identity:"题名待核对", structure:"稿件不完整"};
+const issueNames = {unreadable:"PDF 未读到", identity:"题名待核对", structure:"稿件不完整", timeout:"请求超时", network:"响应异常"};
 const names = { completed: "已返回", review: "待核查", failed: "失败" };
 
 export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, notify, initialPrompt, initialHash, problemHashes }: Props) {
   const storageKey = "ydt-analysis:" + libraryId;
   const dialog = useRef<HTMLDialogElement>(null);
   const pause = useRef(false);
+  const checking=useRef<AbortController|null>(null);
   const busy = useRef(false);
   const [config, setConfig] = useState(() => settings(storageKey));
   // The incoming list is the entire scope. History can resume a saved list only on explicit request.
@@ -100,7 +102,8 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
   const [activity, setActivity] = useState("");
   const [notice, setNotice] = useState("");
   const [pausing, setPausing] = useState(false);
-  const { model, baseUrl, concurrency, limit } = config;
+  const { model, baseUrl, concurrency, limit, timeoutMinutes } = config;
+  const timeoutValid = Number.isInteger(timeoutMinutes) && timeoutMinutes >= 1 && timeoutMinutes <= 60;
   const { body, prompt } = compose(template,config,extra);
   const catalog=directionCatalog(ws);
   const classify=config.outputs.includes("分类建议");
@@ -163,7 +166,7 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
       analysisApi<{prompt: string}>("prompt").then(r => setTemplate(r.prompt)),
       refresh(),
     ]).catch(error => setNotice(message(error)));
-    return () => { pause.current = true; modal.close(); };
+    return () => { pause.current = true; checking.current?.abort(); modal.close(); };
   }, [libraryId]);
 
   function reset(changes: Partial<Settings> = {}, keepRepeats=false) {
@@ -219,13 +222,14 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
       return;
     }
     const plan = await analysisApi<Preview>("preview", {
-      libraryId, baseUrl, model, prompt,
+      libraryId, baseUrl, model, prompt, timeoutMinutes,
       ...(classify && {directions:catalog.map(d=>d.name),directionAliases:catalog.flatMap(d=>d.aliases)}),
       files: pending.map(({ hash, pages, repeat, paperId }) => ({
         hash, pages, repeat, source: localSource(ws,paperId,hash),
       })),
       limit: Math.min(limit, pending.length),
     });
+    if (plan.timeoutMinutes !== timeoutMinutes) throw Error("本机服务尚未应用单篇超时设置，请重新启动研读台后预览。");
     if (classify && !plan.directions) throw Error("本机服务尚未支持动态研究方向，请重新启动研读台再预览。");
     localStorage.setItem(storageKey, JSON.stringify(next));
     setConfig(next);
@@ -242,6 +246,7 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
     pause.current = false;
     setPausing(false);
     let completed = 0, halted = false;
+    const savedHashes:string[]=[];
     function halt() {
       halted = true;
       pause.current = true;
@@ -263,6 +268,7 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
         const state = await saveAnalysis(libraryId, ws, change, file.hash, paperId, preview, halt);
         if (state.status === "已完成") {
           completed++;
+          savedHashes.push(file.hash);
           setExisting(current=>({...current,[file.hash]:{}}));
         }
         update(file.hash, state);
@@ -278,10 +284,27 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
     setPausing(false);
     setPreview(undefined);
     setRepeats({});
-    setNotice(halted ? "连续 3 篇解析异常，已自动暂停。已保存 "+completed+" 篇。请检查模型是否能读取 PDF，再预览。"
+    setNotice(halted ? "连续 3 篇解析异常，已自动暂停。已保存 "+completed+" 篇。请核对网关、计费与模型的 PDF 读取能力，再预览继续。"
       : (pause.current ? "队列已暂停。" : "本轮结束。") + "已保存 " + completed +
       " 篇。再预览可继续处理剩余论文，已有记录的附件会自动跳过。");
     await refresh();
+    if (savedHashes.length) {
+      // A local diagnosis never changes the success status or consumes a ticket.
+      const controller=new AbortController();
+      checking.current=controller;
+      setActivity("正在本机核查已保存的研读稿");
+      try {
+        let checked=0,flagged=0,uncached=0;
+        await scanQuality(libraryId,ws,savedHashes,false,controller.signal,(row,stored)=>{
+          checked++;
+          if(needsReview(row))flagged++;
+          if(!stored)uncached++;
+        });
+        setNotice(text=>text+(controller.signal.aborted?" 已停止快检，":" ")+"本机快检 "+checked+" 份，"+flagged+" 份需复核。"+
+          (uncached?"部分结果未缓存，请重新检查。":"详见 AI 助手的质量检查。"));
+      } catch {setNotice(text=>text+" 稿件已保存，本机快检未完成，请在 AI 助手中重新检查。");}
+      finally { checking.current=null; }
+    }
   }
   // Offer only unambiguous, complete replies for an attachment still in this library.
   const recoverable = new Map<string,Receipt>();
@@ -376,7 +399,7 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
             <div className="at-entry">
               <div>
                 <strong>{paper?.title || row.hash}</strong>
-                <small>{new Date(row.started).toLocaleString()} · {row.model} · {row.seconds.toFixed(1)} 秒</small>
+                <small>{new Date(row.started).toLocaleString()} · {row.model} · {row.seconds.toFixed(1)} 秒{row.timeoutMinutes && " · 超时上限 "+row.timeoutMinutes+" 分钟"}</small>
                 <small>附件 {row.hash.slice(0, 10)} · 模板 {row.version.slice(0, 10)} · 输入 {row.usage?.input_tokens ?? "—"} / 输出 {row.usage?.output_tokens ?? "—"} Token</small>
                 {row.error && <p>{row.error}</p>}
                 {recoverable.get(row.hash)===row && <small>可本机补存 {progress[row.hash]?.reason}</small>}
@@ -437,9 +460,11 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
             <div className="at-budget">
               <label>本轮请求上限 <input type="number" min="1" value={limit || ""} onChange={e => reset({ limit: Number(e.target.value) })}/></label>
               <label>并发 <input type="number" min="1" max="4" value={concurrency || ""} onChange={e => reset({ concurrency: Number(e.target.value) })}/></label>
+              <label>单篇超时（分钟）<input type="number" min="1" max="60" value={timeoutMinutes || ""} aria-invalid={!timeoutValid} onChange={e => reset({ timeoutMinutes: Number(e.target.value) })}/></label>
               <label><input type="checkbox" checked={skip} onChange={e=>{setSkip(e.target.checked);reset();}}/>跳过已有解析</label>
             </div>
-            <small>连续 3 篇未读到 PDF、题名核对失败或稿件不完整时自动暂停。已发送的请求会继续完成。</small>
+            {!timeoutValid && <p role="alert">单篇超时请填写 1 到 60 之间的整数分钟。</p>}
+            <small>连续 3 篇异常（含超时、连接失败或稿件不合格）会暂停后续发送。已发请求继续等待，超时不自动重试。</small>
             <small>已选 {files.length} 篇 · 已有解析 {parsed.length} 篇 · 预计最多发送 {Math.max(0,Math.min(active,Math.floor(limit)))} 份完整 PDF。预览将核对磁盘和调用记录。</small>
             <small>{!skip && "重新解析会归档旧稿。"}同一 PDF、模型和提示词已有调用记录时仍需逐篇确认重发。网关可能转发并计费。</small>
             {prompt.length>50000 && <p role="alert">合并后的提示词超过 50,000 字符，请缩短。</p>}
@@ -447,7 +472,7 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
           {preview && <div className="at-inspect">
             <strong>{preview.model}</strong>
             <small>{preview.endpoint} · 模板 {preview.version.slice(0, 10)}</small>
-            <div className="at-totals">请求上限 {preview.limit} · 并发 {Math.min(concurrency,ready.length)} · 跳过已有稿 {files.length-preview.files.length} · 记录拦截 {blocked} · 下轮待处理 {queued}</div>
+            <div className="at-totals">请求上限 {preview.limit} · 并发 {Math.min(concurrency,ready.length)} · 单篇超时 {preview.timeoutMinutes} 分钟 · 跳过已有稿 {files.length-preview.files.length} · 记录拦截 {blocked} · 下轮待处理 {queued}</div>
             <p>本次仅发送下方标为「将发送」的 {ready.length} 份 PDF 及下列提示词。每份单独请求，文件名统一为 paper.pdf。不附带个人笔记或旧稿。网关可能转发并计费。</p>
             {preview.directions && <small>首篇附带 {preview.directions.length} 个一级方向名。新方向自动加入本库，随同批后续请求发送。{concurrency>1 ? "并发中已发出的请求不会更新。" : "下一篇即可使用新方向。"}</small>}
             <details><summary>完整提示词 · {preview.prompt.length.toLocaleString()} 字符</summary><pre>{preview.prompt}</pre></details>
@@ -508,7 +533,7 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
     <footer>
       <small role="status">{activity || (stale && "附件已变化，请返回重新预览。") || notice || (records ? "仅从本机读取记录" :
         !files.length ? "请至少选择一篇文献。" : "已选 " + files.length + " 篇。确认发送后才会提交，不自动重试。")}</small>
-      {!records && (activity === "正在解析"
+      {!records && (checking.current ? <button onClick={()=>checking.current?.abort()}>停止快检</button> : activity === "正在解析"
         ? <button disabled={pausing} onClick={() => { pause.current = true; setPausing(true); }}>
             <CirclePause />{pausing ? "等待当前请求完成" : "暂停队列"}
           </button>
@@ -520,7 +545,7 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
             </button>
           </>
         : <button className="primary" disabled={!!activity || !files.length || !model.trim() || !template.trim() || !body.trim() || prompt.length > 50000 ||
-              !Number.isInteger(limit) || limit < 1 || !Number.isInteger(concurrency) || concurrency < 1 || concurrency > 4}
+              !timeoutValid || !Number.isInteger(limit) || limit < 1 || !Number.isInteger(concurrency) || concurrency < 1 || concurrency > 4}
               onClick={() => void perform("生成预览", inspect)}>预览发送内容</button>)}
     </footer>
   </dialog>;

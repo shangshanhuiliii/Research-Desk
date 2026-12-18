@@ -26,7 +26,7 @@ export function atlasHash(p:Paper, ws:Workspace) {
 
 export function metadata(p:Paper, hash=p.atlas?.SHA256 || p.files[0], catalog=seedDirections, override?:string) {
   const row = hash === (p.atlas?.SHA256 || p.files[0]) ? p.atlas : undefined;
-  const labels = atlasLabels(p,hash);
+  const labels = atlasLabels(p,hash,catalog);
   const fields = labels.fields;
   labels.primary=override?.trim() || directionName(labels.primary,catalog);
   if (override?.trim()) labels.preview=false;
@@ -114,7 +114,7 @@ export function comparison(p:Paper, ws:Workspace, override?:string) {
     "原文定位": [row?.原文定位,row?.核读范围].filter(Boolean).join(" · ") || draft.location,
     "分类与标签":p.tags.join(" · "),
     "AI 分类建议（待审）":labelFields.filter(k=>labels.suggested[k]?.length)
-      .map(k=>(k==="细分方向"?"研究主题":k)+" · "+labels.suggested[k]!.join("、")).join("\n"),
+      .map(k=>(k==="细分方向"?"研究主题":k)+" · "+labels.suggested[k]!.join(k==="关联方向"?"；":"、")).join("\n"),
     "个人记录":ws.notes.filter(n=>n.paperId===p.id && n.kind!=="bookmark" && (!n.source || n.source.hash===hash))
       .map(n=>[n.source && "第 "+n.source.page+" 页",n.body||n.source?.quote].filter(Boolean).join(" · ")).join("\n\n"),
   };

@@ -32,6 +32,8 @@ let fail = false, replyStatus = "completed", replyText = answer;
 globalThis.fetch = async (url, init) => {
   if (url === baseUrl + "/v1/models") return Response.json({ data: [{ id: model }] });
   calls.push({ url, body: JSON.parse(init.body) });
+  if (fail === "timeout") throw new DOMException("simulated timeout", "TimeoutError");
+  if (fail === "http-timeout") return new Response("", { status:504 });
   if (fail) throw new TypeError("simulated lost connection");
   return Response.json({
     model, status: replyStatus, usage: { input_tokens: 91, output_tokens: 14 },
@@ -61,6 +63,8 @@ try {
   const legacy = await call("preview", plan);
   const { ticket } = legacy;
   assert.equal(legacy.prompt, prompt);
+  assert.equal(legacy.timeoutMinutes, 15);
+  for (const timeoutMinutes of [null, 0, 2.1, "15", 61]) await call("preview", { ...plan, timeoutMinutes }, 400);
   assert.equal(legacy.directions, undefined);
   const stale = await call("preview", plan);
   const route = (ticket, index) => "run/" + ticket + "/" + files[index].hash;
@@ -86,6 +90,7 @@ try {
   fail = true;
   const uncertain = await call(route(resume.ticket, 1), pdfs[1]);
   assert.equal(uncertain.status, "review");
+  assert.equal(uncertain.issue, "network");
   assert.ok((await call("preview", plan)).files.every(f => f.blocked));
   const history = await call("history/" + libraryId);
   assert.equal(history.length, 2);
@@ -215,7 +220,36 @@ try {
   const issues=await call("history/"+isolated);
   assert.equal(issues.length,3);
   assert(issues.every(r=>r.status==="review" && !r.addedDirection));
-  console.log("OK: simulated gateway, raw PDF, receipt recovery, quota, stale preview, library isolation, directions 12→13, incomplete and invalid replies, ticket isolation, stable duplicate checks, local aliases, 286 dispatches with rolling expiry");
+  // Count transport errors and quality failures together. A valid completion resets
+  // the streak, and a new deadline alone must not permit a duplicate dispatch.
+  const mixed = { ...batch, libraryId:randomUUID(), timeoutMinutes:42 };
+  const queueWithTimeout = await call("preview",mixed);
+  assert.equal(queueWithTimeout.timeoutMinutes,42);
+  const startCount=calls.length;
+  fail="timeout";
+  const timed=await submit(0,queueWithTimeout);
+  assert.equal(timed.issue,"timeout");
+  assert.match(timed.error,/42 分钟/);
+  assert.equal(timed.timeoutMinutes,42);
+  fail=false;
+  replyText=answer;
+  assert.equal((await submit(1,queueWithTimeout)).status,"completed");
+  fail="http-timeout";
+  assert.equal((await submit(2,queueWithTimeout)).issue,"timeout");
+  fail=false;
+  replyText="无法读取 PDF：缺少附件";
+  assert.equal((await submit(3,queueWithTimeout)).issue,"unreadable");
+  fail="timeout";
+  assert.equal((await submit(4,queueWithTimeout)).halted,true);
+  await call("run/"+queueWithTimeout.ticket+"/"+batch.files[5].hash,docs[5],409);
+  const next=await call("preview",{ ...mixed, timeoutMinutes:60 });
+  assert.deepEqual(next.files.map(f=>f.blocked),[true,true,true,true,true,false]);
+  assert.equal(calls.length,startCount+5);
+  fail=false;
+  replyText=answer;
+  assert.equal((await submit(5,next)).status,"completed");
+  assert.equal(calls.length,startCount+6);
+  console.log("OK: timeout settings, mixed failure pause, manual recovery, simulated gateway, raw PDF, receipt recovery, quota, stale preview, library isolation, directions 12→13, incomplete and invalid replies, ticket isolation, stable duplicate checks, local aliases, 286 dispatches with rolling expiry");
 } finally {
   Date.now = originalNow;
   globalThis.fetch = original;

@@ -5,6 +5,7 @@ import {validateScope} from "./assistantData";
 import AssistantChat,{templates,type Starter} from "./AssistantChat";
 import {shortName,unique,libraryClassifications} from "./atlasView";
 import AtlasSpaceEditor from "./AtlasSpaceEditor";
+import QualityCheck from "./QualityCheck";
 import AnalysisTasks from "./AnalysisTasks";
 import {analysisApi,problemReceipts,type Receipt} from "./analysisClient";
 import LabelReview,{pendingLabels} from "./LabelReview";
@@ -32,6 +33,7 @@ export default function AssistantDesk(props:Props) {
   const [task,launch]=useState<string[]>(),[review,check]=useState(false),[creating,create]=useState(false);
   const [custom,edit]=useState(""),[batchText,setBatchText]=useState("");
   const [busy,wait]=useState(false);
+  const [quality,showQuality]=useState(false);
   const [history,setHistory]=useState<Receipt[]>([]);
   useEffect(()=>{
     if(task)return;
@@ -179,6 +181,8 @@ export default function AssistantDesk(props:Props) {
             <ScanText/><span>论文深度解析<small>{ids.length?"已选 "+ids.length+" 篇 · 生成 Markdown":"请先勾选文献"}</small></span><ChevronRight/></button>
           <div className="ai-tools-meta"><span>{docs.length} / {ids.length} 已精读</span><button onClick={()=>launch([])}><History/>任务记录</button></div>
           <progress max={Math.max(ids.length,1)} value={docs.length}/>
+          <button className="ai-tool" disabled={busy} onClick={()=>showQuality(true)}>
+            <i><ListChecks/></i><span>质量检查<small>全库或已选 · 本机核对原文与解析</small></span><ChevronRight/></button>
           {pending.length>0&&<button onClick={()=>check(true)} className="ai-review"><Tags/>审核分类建议 · {pending.length}</button>}
           <small>围绕选中论文</small>
           {tools.map(([name,Icon,hint])=><button className="ai-tool" key={name} disabled={!ids.length||busy}
@@ -213,6 +217,8 @@ export default function AssistantDesk(props:Props) {
       </section>
     </section>
     {task && <AnalysisTasks {...{ws,change,libraryId,notify}} ids={task} problemHashes={status==="解析异常"?problems:undefined} initialPrompt={task.length?batchText:undefined} onClose={()=>launch(undefined)}/>}
+    {quality&&<QualityCheck key={libraryId} {...{ws,libraryId,change,notify,ids}} close={()=>showQuality(false)}
+      select={v=>{reset();select(v);showPicks(true);pane("sources")}}/>}
     {review&&<LabelReview {...{ws,change,notify,ids}} close={()=>check(false)}/>}
     {creating&&<AtlasSpaceEditor {...{ws,change,notify,ids,libraryId}} close={()=>create(false)}/>}
   </main>;

@@ -69,6 +69,16 @@ export async function writeLocalPdf(libraryId: string, paperId: string, hash: st
   await requireJSON(response);
 }
 
+// Bulk verification passes one buffer straight to the PDF worker, avoiding
+// a retained network Blob plus multiple ArrayBuffer copies of every file.
+export async function localPdfBytes(libraryId:string,paperId:string,hash:string,name:string) {
+  const response=await request(pdfPath(libraryId,paperId,hash,name));
+  if(!response || response.status===404) return null;
+  if(response.ok && response.headers.get("content-type")==="application/pdf")return response.arrayBuffer();
+  if(response.ok)return null;
+  return requireJSON<never>(response);
+}
+
 export async function readLocalPdf(libraryId: string, paperId: string, hash: string, name: string) {
   const response = await request(pdfPath(libraryId, paperId, hash, name));
   if (!response || response.status === 404) return null;

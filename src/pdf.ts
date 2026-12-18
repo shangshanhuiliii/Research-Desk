@@ -1,15 +1,18 @@
+import { abstractIssue, abstractPage, extractAbstract } from "./abstractQuality.mjs";
 import {
   getDocument,
   GlobalWorkerOptions,
   type PDFDocumentProxy,
+  type PDFWorker,
 } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
-export async function loadPdf(blob: Blob): Promise<PDFDocumentProxy> {
+export async function loadPdf(blob: Blob | ArrayBuffer, worker?: PDFWorker): Promise<PDFDocumentProxy> {
   return getDocument({
-    data: new Uint8Array(await blob.arrayBuffer()),
+    worker,
+    data: new Uint8Array(blob instanceof ArrayBuffer ? blob : await blob.arrayBuffer()),
     cMapUrl: "/pdf-support/cmaps/",
     cMapPacked: true,
     standardFontDataUrl: "/pdf-support/standard_fonts/",
@@ -49,6 +52,26 @@ export async function paperMetadata(pdf: PDFDocumentProxy, name: string) {
     fields.year = published.match(/\b(?:19|20)\d{2}\b/)?.[0] ?? "";
   } catch {
     /* The filename remains a usable, editable title. */
+  }
+  // Build a layout-aware abstract before background indexing is ready.
+  // Avoid reusing ACM subject codes or conference names as an abstract.
+  if (abstractIssue(fields.abstract)) {
+    fields.abstract = "";
+    const front: string[] = [];
+    try {
+      for (let n = 1; n <= Math.min(3, pdf.numPages); n++) {
+        const page = await pdf.getPage(n);
+        try {
+          front.push(abstractPage((await page.getTextContent()).items));
+        } finally {
+          page.cleanup();
+        }
+        fields.abstract = extractAbstract(front);
+        if (fields.abstract) break;
+      }
+    } catch {
+      /* Optional abstract extraction must not prevent importing the PDF. */
+    }
   }
   return fields;
 }
