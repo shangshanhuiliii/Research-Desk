@@ -1,8 +1,8 @@
 # Research Desk · 研读台
 
-**v1.1.8**　批量导入论文，围绕选定文献提问、逐篇精读，在 Atlas 中积累专题和可验证的研究问题。
+**v1.1.9**　批量导入论文，围绕选定文献提问、逐篇精读，在 Atlas 中积累专题和可验证的研究问题。
 
-[使用手册](docs/usage/使用手册.md) · [本版说明](docs/releases/v1.1.8.md) · [验收记录](docs/testing/v1.1.8.md) · [版本记录](CHANGELOG.md) · [分阶段开发指南](docs/development/分阶段开发指南.md)
+[使用手册](docs/usage/使用手册.md) · [本版说明](docs/releases/v1.1.9.md) · [验收记录](docs/testing/v1.1.9.md) · [版本记录](CHANGELOG.md) · [分阶段开发指南](docs/development/分阶段开发指南.md)
 
 建议使用 Node.js 24，在项目根目录执行 `npm ci`、`npm run build`、`npm start`。Windows 已构建项目也可以双击启动脚本。从左栏打开「AI 助手」，初始勾选 0 篇。逐篇勾选或全选筛选结果后，检索并预览问答材料，或用「论文深度解析」逐篇生成 Markdown。左栏「Atlas」直接使用当前文献库。一级方向从 12 个起步，主题是论文旁可点击的标签。勾选「分类建议」后，新方向会自动加入本库，供后续论文使用。星标提示待审建议，采纳前不修改论文的正式分类。仅迁移原 GUI Atlas 时才需要选择原目录。问答和精读都需要预览确认。
 
