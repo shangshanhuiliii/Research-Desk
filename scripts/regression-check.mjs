@@ -22,7 +22,7 @@ try {
   process.env.APP_URL = "http://127.0.0.1:" + server.httpServer.address().port;
   if (process.env.npm_execpath) await run(process.env.npm_execpath, "test");
   else await run("scripts/check.mjs");
-  for (const suite of ["matrix", "cards", "organization", "rag-service", "rag-answer", "rag-index",
+  for (const suite of ["matrix", "cards", "batch-memory", "organization", "rag-service", "rag-answer", "rag-index",
     "analysis", "analysis-ui", "assistant", "assistant-ui", "reading-files", "research", "study"]) {
     await run("scripts/" + suite + "-check.mjs");
   }

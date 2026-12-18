@@ -45,12 +45,20 @@ export async function analysisApi<T>(route: string, data?: object): Promise<T> {
 // while the PDF is being read, in which case the raw reply remains recoverable.
 export async function saveAnalysis(
   library: string, ws: Workspace, change: Change, hash: string, paperId: string,
-  source: { ticket: string } | { receipt: string },
+  source: { ticket: string } | { receipt: string; missingOnly?: boolean },
 ) {
   const paper = ws.papers.find(p => p.id === paperId && p.files.includes(hash));
   if (!paper) throw new Error("此版本的附件已不在原文献库中。");
   const previous = await readReading(library, paperId, hash);
   if (previous.offline) throw new Error("请先恢复研读服务。");
+  const missingOnly = "receipt" in source && source.missingOnly;
+  if (missingOnly && previous.revision) {
+    // A page may have closed between the disk write and the browser index update.
+    // Never overwrite an externally edited or partial draft during bulk recovery.
+    if (!previous.analysis.trim()) return {status:"待核查", reason:"存在部分稿件，请手动核对。"};
+    await indexReading(change, paperId, hash, previous);
+    return {status:"已同步", reason:""};
+  }
   const record = "ticket" in source
     ? await analysisApi<Receipt>("run/" + source.ticket + "/" + hash, await getLibraryFile(library, hash))
     : await analysisApi<Receipt>("history/" + library + "/" + source.receipt);
@@ -62,7 +70,7 @@ export async function saveAnalysis(
     files: [hash],
   }, ws);
   const data = splitAnalysis(record.text, original);
-  if (!data.analysis || ("ticket" in source && !data.overview))
+  if (!data.analysis || (("ticket" in source || missingOnly) && !data.overview))
     return { status: "待核查", reason: "缺少概览或解析，请在调用记录中核对原始回答。" };
   const docs = await writeReading(library, paperId, hash, {
     ...data, revision: previous.revision,

@@ -23,6 +23,26 @@ interface Props {
   children?: ReactNode;
 }
 
+// Keep the observer and its cleanup outside PaperCard's render scope.
+// Otherwise each changed card can retain its callbacks and an old workspace.
+function useExcerptMeasurement(expanded: boolean, text: string) {
+  const [clipped, setClipped] = useState(false);
+  const excerpt = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    const node = excerpt.current;
+    if (!node || expanded) return;
+    const measure = () => {
+      // The library stays mounted when switching workspace pages.
+      if (node.clientWidth) setClipped(node.scrollHeight > node.clientHeight + 1);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [expanded, text]);
+  return { clipped, excerpt };
+}
+
 export default function PaperCard({
   paper,
   ws,
@@ -42,21 +62,8 @@ export default function PaperCard({
 }: Props) {
   const titleId = useId();
   const [expanded, setExpanded] = useState(false);
-  const [clipped, setClipped] = useState(false);
-  const excerpt = useRef<HTMLParagraphElement>(null);
   const summary = getSummaryPreview(paper, ws);
-  useEffect(() => {
-    const node = excerpt.current;
-    if (!node || expanded) return;
-    const measure = () => {
-      // The library stays mounted when switching workspace pages.
-      if (node.clientWidth) setClipped(node.scrollHeight > node.clientHeight + 1);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [expanded, summary.text]);
+  const { clipped, excerpt } = useExcerptMeasurement(expanded, summary.text);
   const pages = ws.files[paper.files[0]]?.pages;
   const hasSavedSummary = Boolean(
     paper.manualSummary?.trim() || paper.aiSummary?.text.trim(),

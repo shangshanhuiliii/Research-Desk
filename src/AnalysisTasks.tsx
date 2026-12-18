@@ -248,6 +248,38 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
       " 篇。再预览可继续处理剩余论文，已有记录的附件会自动跳过。");
     await refresh();
   }
+  // Offer only unambiguous, complete replies for an attachment still in this library.
+  const recoverable = new Map<string,Receipt>();
+  if (records) {
+    const missing = new Set(ws.papers.flatMap(p=>p.files.filter(h=>!p.readings?.[h]?.analysis.trim())));
+    const seen = new Set<string>();
+    for (const row of history) {
+      if (!missing.has(row.hash) || row.status!=="completed" || !row.hasText) continue;
+      if (seen.has(row.hash)) recoverable.delete(row.hash);
+      else recoverable.set(row.hash,row);
+      seen.add(row.hash);
+    }
+  }
+  async function recover() {
+    setPreview(undefined);
+    const results:Record<string,Progress>={};
+    let saved=0, synced=0;
+    for (const [hash,row] of recoverable) {
+      const paper=ws.papers.find(p=>p.files.includes(hash));
+      if (!paper) continue;
+      try {
+        const state=await saveAnalysis(libraryId,ws,change,hash,paper.id,{receipt:row.id,missingOnly:true});
+        if (state.status==="已完成") saved++;
+        else if (state.status==="已同步") synced++;
+        else results[hash]=state;
+      } catch (e) {
+        results[hash]={status:"待核查",reason:message(e)};
+      }
+      if (!results[hash]) setExisting(current=>({...current,[hash]:{}}));
+    }
+    setProgress(results);
+    setNotice("本机补存 "+saved+" 篇，同步已有稿 "+synced+" 篇，待核查 "+Object.keys(results).length+" 篇。未请求模型。");
+  }
   async function restore(row: Receipt) {
     const paper = ws.papers.find(p => p.files.includes(row.hash));
     if (!paper) throw new Error("文献库中找不到该附件版本。");
@@ -277,6 +309,11 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
       {records ? <>
         <p>当前库共 {history.length} 次 · 已报告输入 {total("input_tokens")}，输出 {total("output_tokens")} Token。
           累计耗时 {history.reduce((s,r)=>s + r.seconds, 0).toFixed(1)} 秒。已返回表示网关收到完整回答，保存状态请查看研读文档。</p>
+        {recoverable.size>0 && <div className="at-quiet">
+          <strong>有 {recoverable.size} 篇已收到完整回答，但未收录到本库索引</strong>
+          <p>逐篇核对本机文件。缺稿时用已有回答生成，磁盘已有稿时只更新索引。不覆盖文件，不调用模型。</p>
+          <button disabled={!!activity} onClick={()=>void perform("正在核对本机稿件",recover)}>补存缺失解析稿</button>
+        </div>}
         {!!stored.length && <button disabled={!!activity} onClick={() => {
           const resumed = new Set(stored);
           setSources(resumed);
@@ -295,6 +332,7 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
                 <small>{new Date(row.started).toLocaleString()} · {row.model} · {row.seconds.toFixed(1)} 秒</small>
                 <small>附件 {row.hash.slice(0, 10)} · 模板 {row.version.slice(0, 10)} · 输入 {row.usage?.input_tokens ?? "—"} / 输出 {row.usage?.output_tokens ?? "—"} Token</small>
                 {row.error && <p>{row.error}</p>}
+                {recoverable.get(row.hash)===row && <small>可本机补存 {progress[row.hash]?.reason}</small>}
               </div>
               {paper && (existing[row.hash] || paper.readings?.[row.hash]?.analysis) &&
                 <button onClick={()=>open(paper.id,row.hash)}><BookOpen/>打开研读文档</button>}

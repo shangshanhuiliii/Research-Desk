@@ -1,3 +1,4 @@
+import { syncMissingReadings } from "./readingIndex";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   House, Network, Sparkles,
@@ -177,6 +178,15 @@ export default function App() {
     },
     [write, notify],
   );
+  // Run once on entry, not on every per-paper workspace update.
+  useEffect(() => {
+    if (!libraryId) return;
+    const controller=new AbortController();
+    void syncMissingReadings(libraryId, ws, change, controller.signal)
+      .then(n=>{ if(n && !controller.signal.aborted) notify("已从本机同步 "+n+" 篇解析稿，未调用模型。"); })
+      .catch(e=>{ if(!controller.signal.aborted) notify("同步已有解析稿失败："+label(e)); });
+    return () => controller.abort();
+  }, [libraryId,change,notify]);
   const go = (a: Area, s = "") => {
     if (a !== area) {showDrawer(undefined);startAI(undefined);openReport(undefined)}
     if (a !== area && contentRef.current)

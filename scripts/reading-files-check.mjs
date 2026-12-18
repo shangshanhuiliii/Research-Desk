@@ -46,6 +46,14 @@ try {
   assert.match(result[0], /重新载入/);
   assert.notEqual(result[1], rev);
   assert.equal(await readFile(join(folder,"history",result[1],"analysis.md"),"utf8"),"# External");
+  // The disk write survived, but the tab closed before indexing. Only the missing version is added.
+  assert.deepEqual(await page.evaluate(async()=>{
+    const {syncMissingReadings}=await import("/src/readingIndex.ts");
+    const run=async()=>syncMissingReadings(args[0],await s.openWorkspace(),f=>s.updateWorkspace(f),new AbortController().signal);
+    const first=await run();
+    const doc=(await s.openWorkspace()).papers[0].readings[args[2]];
+    return [first,doc.analysis,doc.raw,await run()];
+  }),[1,"# Final",undefined,0]);
   await page.context().setOffline(true);
   assert.deepEqual(await page.evaluate(async () => {
     const cached = await r.readReading(...args);
