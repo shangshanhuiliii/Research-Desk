@@ -7,6 +7,7 @@
 ## AI 助手与 Atlas
 
 - [AssistantDesk](src/AssistantDesk.tsx) 选择论文和任务。[AssistantChat](src/AssistantChat.tsx) 在主页面及阅读侧栏共用问答预览、历史与来源。取材和服务端请求见 [AI 解析流程](docs/architecture/AI解析流程.md)。
+- [全库研究分析](src/ResearchReport.tsx) 共用范围选择、进度与按章预览。[本地分析逻辑](src/libraryReport.ts) 顺序读取各篇当前附件的 Markdown，复用分类与对照规则。保存时复用专题文档存储，来源按论文 ID 和附件指纹回查。
 - [AtlasDesk](src/AtlasDesk.tsx) 是当前库的工作区。[AtlasSpaceEditor](src/AtlasSpaceEditor.tsx) 管理专题成员和方向。[AtlasReports](src/AtlasReports.tsx) 展示可外部编辑的 Markdown。详见 [专题与迁移](docs/architecture/跨论文研究与迁移.md)。
 
 ## 程序在哪里运行
