@@ -203,8 +203,18 @@ export async function handleReadings(req, res, next) {
     if (!isWorkspaceRequest(req, embedded ? undefined : "readings"))
       throw new ApiError(403, "请在本机研读台内访问研读稿。");
     if (!uuid.test(id)) throw new ApiError(400, "文献库标识无效。");
-    if (!paper && hash === undefined && req.method === "GET")
-      return send(res, 200, { files: await listFiles(await locate(root, [id])) });
+    if (!paper && hash === undefined && req.method === "GET") {
+      const library = await locate(root, [id]);
+      // Explicitly discarded revisions are distinct from temporarily missing files.
+      const ledger = library && await locate(library, [".analysis"]);
+      const bytes = ledger && await readRegular(join(ledger, "discarded-readings.json"));
+      const discarded = bytes ? JSON.parse(bytes.toString("utf8")) : [];
+      return send(res, 200, {
+        files: await listFiles(library),
+        discarded: discarded.filter(row => isPaper(row.paper) && sha.test(row.hash) && sha.test(row.revision))
+          .map(({paper,hash,revision})=>({paper,hash,revision})),
+      });
+    }
     // Reports belong to the library. Save immutable Markdown editions without overwriting external edits.
     if (paper==="research" && hash?.endsWith(".md") && uuid.test(hash.slice(0,-3)) && !parts.length) {
       const write=req.method==="PUT";

@@ -1,6 +1,6 @@
 // Standalone integration check. All disk writes go to an isolated temporary root.
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile, rm, mkdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createServer } from "vite";
@@ -71,7 +71,24 @@ try {
   const newFolder = join(temp,restored,paper,"readings",hash);
   for (const name of ["analysis.md","raw.md","history/"+result[1]+"/analysis.md","figures/图1.png"])
     assert.deepEqual(await readFile(join(folder,name)), await readFile(join(newFolder,name)));
-  console.log("OK: external conflict, offline cache, history, figures, isolated ZIP restore");
+  // Clear an explicitly discarded version, even when every paper is indexed.
+  await mkdir(join(temp,id,".analysis"),{recursive:true});
+  await writeFile(join(temp,id,".analysis","discarded-readings.json"),
+    JSON.stringify([{paper,hash,revision:result[2]}]));
+  for(const name of ["abstract","overview","analysis","raw"]) await unlink(join(folder,name+".md"));
+  assert.deepEqual(await page.evaluate(async()=>{
+    const {syncMissingReadings}=await import("/src/readingIndex.ts");
+    const run=()=>s.readLibrary(args[0]).then(ws=>syncMissingReadings(args[0],ws,f=>s.modifyLibrary(args[0],f),new AbortController().signal));
+    const indexed=async()=>(await s.readLibrary(args[0])).papers[0].readings?.[args[2]]?.analysis;
+    await run();
+    const cleared=!(await indexed());
+    const url="/api/readings/"+args.join("/");
+    const stale=await (await caches.open("yandutai-readings")).match(url);
+    await r.writeReading(...args,{revision:"",abstract:"",overview:"New",analysis:"New",raw:"New"});
+    await run(); await run();
+    return [cleared,!!stale,await indexed()];
+  }),[true,false,"New"]);
+  console.log("OK: external conflict, offline cache, history, figures, isolated ZIP restore, revision-specific discard");
 } finally {
   await browser?.close();
   await server.close();

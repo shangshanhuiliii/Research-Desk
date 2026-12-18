@@ -77,8 +77,20 @@ export async function saveFigure(library: string, paper: string, hash: string, n
   return url;
 }
 
+type Discarded = {paper:string; hash:string; revision:string};
+// Only evict cached drafts with an exact match. A later rewrite uses a new revision.
+export async function forgetReading(library:string, item:Discarded) {
+  const url=path(library,item.paper+"/"+item.hash);
+  const local=await caches.open(cache);
+  const cached=await local.match(url);
+  if(cached && (await cached.json()).revision===item.revision) await local.delete(url);
+}
+
 // The ZIP writer traverses only this library's managed reading directories.
 export async function readingEntries(library: string): Promise<string[]> {
+  return (await readingDirectory(library)).files;
+}
+export async function readingDirectory(library: string): Promise<{files:string[]; discarded?:Discarded[]}> {
   const response = await fetch(root + library, { headers: marker, cache: "no-store" }).catch(() => null);
   if (!response || response.status === 404 || response.headers.get("content-type")?.startsWith("text/html")) {
     // Original archives support offline export. Once a reading exists, don't
@@ -87,9 +99,9 @@ export async function readingEntries(library: string): Promise<string[]> {
     if (keys.some(key => new URL(key.url).pathname.startsWith(root + library + "/"))) {
       throw new Error("整库备份需要包含磁盘上的研读稿，请启动本机研读台服务后再导出。");
     }
-    return [];
+    return {files:[]};
   }
-  return (await checked(response)).files;
+  return checked(response);
 }
 
 export async function readingEntry(library: string, relative: string) {

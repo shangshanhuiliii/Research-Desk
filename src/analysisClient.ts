@@ -4,6 +4,7 @@ import { getLibraryFile } from "./storage";
 import { indexReading } from "./readingIndex";
 import { readReading, writeReading } from "./readingFiles";
 import { proposedDirection } from "./directionRules.mjs";
+import { checkAnalysis, type AnalysisIssue } from "./analysisQuality.mjs";
 import { splitAnalysis } from "./analysisMarkdown.mjs";
 
 export type FilePlan = {
@@ -18,6 +19,7 @@ export type Preview = {
 export type Receipt = {
   id: string; started: number; hash: string; model: string; version: string;
   status: "completed" | "review" | "failed"; hasText?: boolean;
+  issue?: AnalysisIssue["code"]; halted?: boolean;
   addedDirection?:string; directions?:string[];
   error?: string; seconds: number; text?: string;
   usage?: { input_tokens?: number; output_tokens?: number };
@@ -41,11 +43,31 @@ export async function analysisApi<T>(route: string, data?: object): Promise<T> {
   return result;
 }
 
+// The API returns newest first. A valid later result supersedes older failures.
+export function problemReceipts(history:Receipt[], papers:Workspace["papers"]) {
+  const attached = new Set(papers.flatMap(p=>p.files));
+  const latest = new Set<string>();
+  return history.filter(row=>{
+    if (latest.has(row.hash)) return false;
+    latest.add(row.hash);
+    return attached.has(row.hash) && row.status !== "completed";
+  });
+}
+
+export function localSource(ws: Workspace, paperId: string, hash: string) {
+  const paper = ws.papers.find(p => p.id === paperId);
+  return {
+    title: paper?.files.length === 1 ? paper.title.slice(0,400) : "",
+    firstPage: (ws.files[hash]?.texts?.[0] || "").slice(0,1000),
+  };
+}
+
 // Keep the revision read before contacting the model. Editors can update notes
 // while the PDF is being read, in which case the raw reply remains recoverable.
 export async function saveAnalysis(
   library: string, ws: Workspace, change: Change, hash: string, paperId: string,
   source: { ticket: string } | { receipt: string; missingOnly?: boolean },
+  onHalt?: () => void,
 ) {
   const paper = ws.papers.find(p => p.id === paperId && p.files.includes(hash));
   if (!paper) throw new Error("此版本的附件已不在原文献库中。");
@@ -62,16 +84,18 @@ export async function saveAnalysis(
   const record = "ticket" in source
     ? await analysisApi<Receipt>("run/" + source.ticket + "/" + hash, await getLibraryFile(library, hash))
     : await analysisApi<Receipt>("history/" + library + "/" + source.receipt);
+  if (record.halted) onHalt?.();
   if (record.status !== "completed" || record.hash !== hash || !record.text?.trim())
-    return { status: record.status === "failed" ? "失败" : "待核查", reason: record.error };
+    return { status: record.status === "failed" ? "失败" : "待核查", reason: record.error, issue: record.issue };
+  // A manual restore can come from an older gateway without identity checks.
+  const issue = checkAnalysis(record.text, localSource(ws, paperId, hash));
+  if (issue) return { status: "待核查", reason: issue.reason, issue: issue.code };
   const original = originalAbstract({
     ...paper,
     abstract: paper.files.length === 1 ? paper.abstract : "",
     files: [hash],
   }, ws);
   const data = splitAnalysis(record.text, original);
-  if (!data.analysis || (("ticket" in source || missingOnly) && !data.overview))
-    return { status: "待核查", reason: "缺少概览或解析，请在调用记录中核对原始回答。" };
   const docs = await writeReading(library, paperId, hash, {
     ...data, revision: previous.revision,
     abstract: data.abstract || previous.abstract,

@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BookOpen, Check, CirclePause, History, ScanText, Send, X } from "lucide-react";
 import type { Change, Workspace } from "./model";
-import { analysisApi, dispatchAnalysis, saveAnalysis, type Preview, type Receipt } from "./analysisClient";
+import { analysisApi, dispatchAnalysis, localSource, problemReceipts, saveAnalysis, type Preview, type Receipt } from "./analysisClient";
 import { directionCatalog } from "./directions";
 import { readReading } from "./readingFiles";
 import { openReaderTab } from "./ReaderWindow";
 import "./analysis-tasks.css";
 
 type Props = {
-  libraryId: string; ws: Workspace; change: Change; ids: string[]; initialPrompt?: string; initialHash?: string;
+  libraryId: string; ws: Workspace; change: Change; ids: string[]; initialPrompt?: string; initialHash?: string; problemHashes?: Map<string,string>;
   onClose: () => void; notify: (message: string) => void;
 };
 const presets = ["深度教学", "快速精读", "复现研读", "自定义模板"] as const;
@@ -20,7 +20,7 @@ type Settings = {
   selection: Record<string, string>;
 };
 type Review = Preview & { selection: string; revisions: Map<string,string> };
-type Progress = { status: string; reason?: string };
+type Progress = { status: string; reason?: string; issue?: Receipt["issue"] };
 const simple: Settings = {
   baseUrl: "http://127.0.0.1:3425", model: "zhouliu/auto/horizon-og-sol",
   preset: "深度教学", edits: {}, outputs: [...outputs], extra: "", limit: 1, concurrency: 1, selection: {},
@@ -70,9 +70,10 @@ function compose(template:string, config:Settings, task:string) {
 function message(error: unknown) {
   return error instanceof Error ? error.message : "请检查本机服务和磁盘空间。";
 }
+const issueNames = {unreadable:"PDF 未读到", identity:"题名待核对", structure:"稿件不完整"};
 const names = { completed: "已返回", review: "待核查", failed: "失败" };
 
-export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, notify, initialPrompt, initialHash }: Props) {
+export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, notify, initialPrompt, initialHash, problemHashes }: Props) {
   const storageKey = "ydt-analysis:" + libraryId;
   const dialog = useRef<HTMLDialogElement>(null);
   const pause = useRef(false);
@@ -82,7 +83,8 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
   const [sources, setSources] = useState(() => new Set(ids));
   const [chosen, setChosen] = useState(sources);
   const [hashes, setHashes] = useState<Record<string,string>>(() =>
-    ids.length===1 && initialHash ? { ...config.selection, [ids[0]]:initialHash } : config.selection);
+    ids.length===1 && initialHash ? { ...config.selection, [ids[0]]:initialHash }
+      : problemHashes ? {...config.selection,...Object.fromEntries(problemHashes)} : config.selection);
   const [extra, setExtra] = useState(initialPrompt ?? (ids.length ? "" : config.extra));
   const [skip, setSkip] = useState(true);
   const [existing, setExisting] = useState<Record<string,{revision?:string}>>({});
@@ -93,6 +95,7 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
   const [repeats, setRepeats] = useState<Record<string, string>>({});
   const [history, setHistory] = useState<Receipt[]>([]);
   const [reading, setReading] = useState<Receipt>();
+  const [issuesOnly, setIssuesOnly] = useState(false);
   const [records, setRecords] = useState(!sources.size);
   const [activity, setActivity] = useState("");
   const [notice, setNotice] = useState("");
@@ -129,6 +132,26 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
   const total = (key: "input_tokens" | "output_tokens") =>
     history.reduce((sum, r) => sum + (r.usage?.[key] ?? 0), 0).toLocaleString();
   const stored = sources.size ? [] : ws.papers.filter(p => p.files.length && config.selection[p.id]).map(p => p.id);
+
+  // Only the latest attempt per attached version is actionable. Never replay a
+  // previous request or include a different attachment of the same paper.
+  const problems = useMemo(()=>problemReceipts(history, ws.papers),[history,ws.papers]);
+  function selectProblems() {
+    const selected = new Map<string,string>();
+    for (const row of problems) {
+      const paper = ws.papers.find(p=>p.files.includes(row.hash));
+      if (paper && !selected.has(paper.id)) selected.set(paper.id,row.hash);
+    }
+    const ids = new Set(selected.keys());
+    setSources(ids);
+    setHashes(Object.fromEntries(selected));
+    choose(ids);
+    setReading(undefined);
+    setSkip(true);
+    setExtra("");
+    setRecords(false);
+    setNotice("已选 "+ids.size+" 篇，尚未发送。请核对模型和请求上限。"+(ids.size<problems.length?"同一论文有多份异常附件，本次选最新一份。":""));
+  }
 
   async function refresh() {
     setHistory(await analysisApi<Receipt[]>("history/" + libraryId));
@@ -198,7 +221,9 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
     const plan = await analysisApi<Preview>("preview", {
       libraryId, baseUrl, model, prompt,
       ...(classify && {directions:catalog.map(d=>d.name),directionAliases:catalog.flatMap(d=>d.aliases)}),
-      files: pending.map(({ hash, pages, repeat }) => ({ hash, pages, repeat })),
+      files: pending.map(({ hash, pages, repeat, paperId }) => ({
+        hash, pages, repeat, source: localSource(ws,paperId,hash),
+      })),
       limit: Math.min(limit, pending.length),
     });
     if (classify && !plan.directions) throw Error("本机服务尚未支持动态研究方向，请重新启动研读台再预览。");
@@ -216,7 +241,12 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
     if (!preview || stale || !ready.length) return;
     pause.current = false;
     setPausing(false);
-    let completed = 0;
+    let completed = 0, halted = false;
+    function halt() {
+      halted = true;
+      pause.current = true;
+      setPausing(true);
+    }
     await dispatchAnalysis(ready, concurrency, () => pause.current, async file => {
       update(file.hash, { status: "处理中" });
       try {
@@ -226,7 +256,11 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
           update(file.hash, {status:"已跳过", reason:"预览后文件已变化或无法核对，未发送，请重新预览。"});
           return;
         }
-        const state = await saveAnalysis(libraryId, ws, change, file.hash, paperId, preview);
+        if (pause.current) {
+          update(file.hash, { status:"已暂停" });
+          return;
+        }
+        const state = await saveAnalysis(libraryId, ws, change, file.hash, paperId, preview, halt);
         if (state.status === "已完成") {
           completed++;
           setExisting(current=>({...current,[file.hash]:{}}));
@@ -244,7 +278,8 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
     setPausing(false);
     setPreview(undefined);
     setRepeats({});
-    setNotice((pause.current ? "队列已暂停。" : "本轮结束。") + "已保存 " + completed +
+    setNotice(halted ? "连续 3 篇解析异常，已自动暂停。已保存 "+completed+" 篇。请检查模型是否能读取 PDF，再预览。"
+      : (pause.current ? "队列已暂停。" : "本轮结束。") + "已保存 " + completed +
       " 篇。再预览可继续处理剩余论文，已有记录的附件会自动跳过。");
     await refresh();
   }
@@ -300,7 +335,7 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
         <ScanText /> 论文精读
       </button>
       <button aria-pressed={records} disabled={!!activity}
-        onClick={() => { setRecords(true); void perform("读取记录", refresh); }}>
+        onClick={() => { setRecords(true); setIssuesOnly(false); void perform("读取记录", refresh); }}>
         <History /> 调用记录
       </button>
       <button className="at-close" aria-label="关闭解析任务" disabled={!!activity} onClick={onClose}><X /></button>
@@ -309,12 +344,24 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
       {records ? <>
         <p>当前库共 {history.length} 次 · 已报告输入 {total("input_tokens")}，输出 {total("output_tokens")} Token。
           累计耗时 {history.reduce((s,r)=>s + r.seconds, 0).toFixed(1)} 秒。已返回表示网关收到完整回答，保存状态请查看研读文档。</p>
-        {recoverable.size>0 && <div className="at-quiet">
+        {(problems.length>0 || issuesOnly) && <div className="at-problems">
+          <div>
+            <strong>异常文献 · {problems.length} 份附件</strong>
+            <small>按每份 PDF 的最近一次调用统计。结果不明的请求可能已计费，重发前请查网关。</small>
+          </div>
+          <button aria-pressed={issuesOnly} disabled={!!activity} onClick={()=>{
+            setReading(undefined);
+            setIssuesOnly(!issuesOnly);
+          }}>{issuesOnly?"显示全部记录":"筛选异常文献"}</button>
+          <button className="primary" disabled={!!activity || !problems.length}
+            onClick={selectProblems}>重新解析异常文献</button>
+        </div>}
+        {!issuesOnly && recoverable.size>0 && <div className="at-quiet">
           <strong>有 {recoverable.size} 篇已收到完整回答，但未收录到本库索引</strong>
           <p>逐篇核对本机文件。缺稿时用已有回答生成，磁盘已有稿时只更新索引。不覆盖文件，不调用模型。</p>
           <button disabled={!!activity} onClick={()=>void perform("正在核对本机稿件",recover)}>补存缺失解析稿</button>
         </div>}
-        {!!stored.length && <button disabled={!!activity} onClick={() => {
+        {!issuesOnly && !!stored.length && <button disabled={!!activity} onClick={() => {
           const resumed = new Set(stored);
           setSources(resumed);
           choose(resumed);
@@ -323,7 +370,7 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
           setRecords(false);
         }}>继续上次的列表（{stored.length} 篇）</button>}
         {!history.length && <p className="at-quiet">暂无调用记录。请在文献库选择需要精读的论文。</p>}
-        {history.map(row => {
+        {(issuesOnly ? problems : history).map(row => {
           const paper = ws.papers.find(p => p.files.includes(row.hash));
           return <article key={row.id}>
             <div className="at-entry">
@@ -336,7 +383,7 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
               </div>
               {paper && (existing[row.hash] || paper.readings?.[row.hash]?.analysis) &&
                 <button onClick={()=>open(paper.id,row.hash)}><BookOpen/>打开研读文档</button>}
-              <span>{names[row.status]}</span>
+              <span>{row.issue ? issueNames[row.issue] : names[row.status]}</span>
               {row.hasText && <button disabled={!!activity} onClick={() => {
                 if (reading?.id === row.id) return setReading(undefined);
                 void perform("读取回答", async () => setReading(await analysisApi<Receipt>("history/" + libraryId + "/" + row.id)));
@@ -392,6 +439,7 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
               <label>并发 <input type="number" min="1" max="4" value={concurrency || ""} onChange={e => reset({ concurrency: Number(e.target.value) })}/></label>
               <label><input type="checkbox" checked={skip} onChange={e=>{setSkip(e.target.checked);reset();}}/>跳过已有解析</label>
             </div>
+            <small>连续 3 篇未读到 PDF、题名核对失败或稿件不完整时自动暂停。已发送的请求会继续完成。</small>
             <small>已选 {files.length} 篇 · 已有解析 {parsed.length} 篇 · 预计最多发送 {Math.max(0,Math.min(active,Math.floor(limit)))} 份完整 PDF。预览将核对磁盘和调用记录。</small>
             <small>{!skip && "重新解析会归档旧稿。"}同一 PDF、模型和提示词已有调用记录时仍需逐篇确认重发。网关可能转发并计费。</small>
             {prompt.length>50000 && <p role="alert">合并后的提示词超过 50,000 字符，请缩短。</p>}
@@ -422,7 +470,7 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
             const planned = checked ? preview?.files.find(f=>f.hash===hash) : undefined;
             const hasDraft = existing[hash] || file.indexed;
             const state = progress[hash];
-            const status = !checked ? "未选择" : state?.status || ((preview ? !planned : skip && hasDraft) ? "已跳过 · 已有解析"
+            const status = !checked ? "未选择" : state?.issue ? issueNames[state.issue] : state?.status || ((preview ? !planned : skip && hasDraft) ? "已跳过 · 已有解析"
               : planned?.blocked ? "已跳过 · " + names[planned.status!]
               : ready.some(f => f.hash === hash) ? "将发送" : preview ? "待下轮" : "待处理");
             return <article className="at-entry at-paper" key={paper.id} data-selected={checked}>

@@ -28,7 +28,7 @@ const server = "http://127.0.0.1:" + app.address().port + "/api/analysis/";
 const libraryId = randomUUID();
 const baseUrl = "http://127.0.0.1:3425";
 const model = "fixture/reader";
-let fail = false, replyStatus = "completed", replyText = "## 论文解析\n\n样例";
+let fail = false, replyStatus = "completed", replyText = answer;
 globalThis.fetch = async (url, init) => {
   if (url === baseUrl + "/v1/models") return Response.json({ data: [{ id: model }] });
   calls.push({ url, body: JSON.parse(init.body) });
@@ -143,7 +143,10 @@ try {
   assert.notEqual(partial.promptHash, learned.promptHash);
   replyStatus = "completed";
   replyText = "## 论文解析\n缺少概览\n### 分类建议\n主类：不应被收录";
-  assert.equal((await submit(2)).addedDirection, undefined);
+  const missingOverview = await submit(2);
+  assert.equal(missingOverview.status, "review");
+  assert.equal(missingOverview.issue, "structure");
+  assert.equal(missingOverview.addedDirection, undefined);
   replyText = essay("非法主类https://example.net");
   assert.equal((await submit(3)).addedDirection, undefined);
   replyText = essay(newName);
@@ -191,6 +194,27 @@ try {
   now += 31 * 60 * 1000;
   await dispatch(286, 409);
   assert.equal(calls.length, 2 + docs.length + 286);
+  // Title evidence stays local, bad answers don't add a category, and a tripped
+  // ticket cannot send a fourth request even with a stale browser.
+  const isolated = randomUUID();
+  const evidence = {title:"Foreground Detection for Living Cells",firstPage:"Foreground Detection for Living Cells\n" + "Hidden local text. ".repeat(12)};
+  const safe = await call("preview",{...batch,libraryId:isolated,
+    files:batch.files.map(f=>({...f,source:evidence}))});
+  assert(!JSON.stringify(safe).includes("Hidden local text"));
+  replyText = "论文原题：Latent Space Navigation with Interactive Agents\n"+essay("错文主类");
+  const wrong = await submit(0,safe);
+  assert.equal(wrong.issue,"identity");
+  assert.equal(wrong.addedDirection,undefined);
+  assert(!sent().includes("Hidden local text"));
+  replyText = "无法读取 PDF，只收到了附件占位符。";
+  assert.equal((await submit(1,safe)).issue,"unreadable");
+  assert.equal((await submit(2,safe)).halted,true);
+  const beforeRefusal=calls.length;
+  await call("run/"+safe.ticket+"/"+batch.files[3].hash,docs[3],409);
+  assert.equal(calls.length,beforeRefusal);
+  const issues=await call("history/"+isolated);
+  assert.equal(issues.length,3);
+  assert(issues.every(r=>r.status==="review" && !r.addedDirection));
   console.log("OK: simulated gateway, raw PDF, receipt recovery, quota, stale preview, library isolation, directions 12→13, incomplete and invalid replies, ticket isolation, stable duplicate checks, local aliases, 286 dispatches with rolling expiry");
 } finally {
   Date.now = originalNow;

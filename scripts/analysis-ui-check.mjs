@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -8,16 +8,17 @@ import { chromium } from "playwright-core";
 import { handleAnalysis } from "./analysis.mjs";
 import { handleReadings } from "./readings.mjs";
 
-const library = randomUUID();
+const library = randomUUID(), safetyLibrary = randomUUID();
 const harness = `
   import "/src/base.css";
   import {createRoot} from "react-dom/client";
   import {digest,verifyAndStoreFile} from "/src/storage.ts";
   import AnalysisTasks from "/src/AnalysisTasks.tsx";
-  const libraryId = "${library}", ws = {papers:[],files:{},reading:{}};
+  const params = new URLSearchParams(location.search), safety = params.has("safety");
+  const libraryId = safety ? "${safetyLibrary}" : "${library}", ws = {papers:[],files:{},reading:{}};
   window.ws = ws;
-  for(let i=0; i<3; i++){
-    const pdf = new Blob(["%PDF-1.7 fixture"+i]);
+  for(let i=0; i<(safety?5:3); i++){
+    const pdf = new Blob(["%PDF-1.7 fixture"+(safety?"-safety":"")+i]);
     const hash = await digest(pdf);
     await verifyAndStoreFile(libraryId,hash,pdf);
     ws.papers.push({id:String(i),title:"Example "+i, abstract:"Author abstract "+i, files:[hash]});
@@ -33,7 +34,7 @@ const harness = `
   createRoot(document.querySelector("main")).render(
     <AnalysisTasks libraryId={libraryId} ws={ws} initialPrompt={versionTest?"比较所有对照实验":undefined}
       initialHash={versionTest?ws.papers[1].files[1]:undefined}
-      ids={versionTest?["1"]:location.search==="?history"?[]:["0","1","2"]} change={f=>f(ws)}
+      ids={versionTest?["1"]:params.has("history")?[]:ws.papers.map(p=>p.id)} change={f=>f(ws)}
       notify={()=>{}} onClose={()=>{}}/>);
 `;
 const root = await mkdtemp(join(tmpdir(), "ydt-analysis-ui-"));
@@ -62,8 +63,9 @@ globalThis.fetch = async (url, init) => {
   const { model,input } = JSON.parse(init.body);
   sent.push(input[0].content[1].text);
   if(++calls===1) await new Promise(resolve => { release=resolve; });
-  return Response.json({model,status:"completed",output_text:
-    "## 摘要中译\n测试摘要\n## 论文概览\n测试概览\n## 论文解析\n### 研究背景\n测试正文\n### 分类建议\n主类：测试",
+  return Response.json({model,status:"completed",output_text:model==="fixture/unreadable"
+    ? "## 论文概览\n无法读取 PDF，只收到 [attachment application/pdf]。\n## 论文解析\n无法读取。"
+    : "## 摘要中译\n测试摘要\n## 论文概览\n测试概览\n## 论文解析\n### 研究背景\n测试正文\n### 分类建议\n主类：测试",
     usage:{input_tokens:102,output_tokens:21}});
 };
 try {
@@ -221,7 +223,52 @@ try {
   await button("继续上次的列表").click();
   assert.ok(await paper(2).isChecked());
   assert.equal(await page.getByRole("checkbox",{name:/选择文献/}).count(),1);
-  console.log("OK: isolated UI, selection, preview invalidation, explicit resume, manual start, pause, parallel resume, templates, extra task, edition, skip, repeat guard, prompt parity, reader link");
+  // A fresh library receives HTTP-success placeholders even though the sections look valid.
+  await page.goto(origin+"fixture?safety");
+  await page.getByLabel("Responses 模型").fill("fixture/unreadable");
+  await page.getByLabel("本轮请求上限").fill("5");
+  await page.getByLabel("并发").fill("1");
+  const isolatedHashes=await page.evaluate(()=>window.ws.papers.map(p=>p.files[0]));
+  const start=calls, beforeRuns=runs.length;
+  await button("预览发送内容").click();
+  await button("确认发送 5 份").click();
+  await page.getByRole("status").filter({hasText:/暂停/}).waitFor();
+  assert.equal(calls,start+3);
+  assert.deepEqual(runs.slice(beforeRuns),isolatedHashes.slice(0,3));
+  assert.equal(await page.evaluate(()=>window.ws.papers.some(p=>p.readings?.[p.files[0]])),false);
+  const diskFiles=await readdir(join(root,safetyLibrary),{recursive:true});
+  assert.ok(!diskFiles.some(file=>file.endsWith(".md")));
+
+  // Reload from the ledger alone. Unusable replies are inspectable but never restorable.
+  await page.goto(origin+"fixture?safety&history");
+  await page.getByText(/当前库共 3 次/).waitFor();
+  assert.equal(await button("补存缺失解析稿").count(),0);
+  await button("筛选异常文献").click();
+  await button("原始回答").first().click();
+  await page.locator("pre").filter({hasText:"[attachment application/pdf]"}).waitFor();
+  assert.equal(await button("用此回答恢复解析稿").count(),0);
+  await button("重新解析异常文献").click();
+  async function selected() {
+    await paper(0).waitFor();
+    return page.getByRole("checkbox",{name:/选择文献/,checked:true}).evaluateAll(
+      boxes=>boxes.map(box=>box.getAttribute("aria-label")).sort());
+  }
+  assert.deepEqual(await selected(),["选择文献 Example 0","选择文献 Example 1","选择文献 Example 2"]);
+  await page.getByLabel("Responses 模型").fill("fixture/readable");
+  await button("仅选 Example 1").click();
+  await button("预览发送内容").click();
+  await button("确认发送 1 份").waitFor();
+  assert.equal(calls,start+3);
+  assert.deepEqual(plans.at(-1).files.map(f=>f.hash),[isolatedHashes[1]]);
+  await button("确认发送 1 份").click();
+  await page.getByText(/本轮结束。已保存 1 篇/).waitFor();
+  await page.reload();
+  await page.getByText(/当前库共 4 次/).waitFor();
+  await button("筛选异常文献").click();
+  await button("重新解析异常文献").click();
+  assert.deepEqual(await selected(),["选择文献 Example 0","选择文献 Example 2"]);
+  assert.equal(calls,start+4);
+  console.log("OK: isolated UI, quality pause, explicit retry, selection, preview invalidation, explicit resume, manual start, pause, parallel resume, templates, extra task, edition, skip, repeat guard, prompt parity, reader link");
 } finally {
   release?.();
   globalThis.fetch=original;

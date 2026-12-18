@@ -6,6 +6,7 @@ import AssistantChat,{templates,type Starter} from "./AssistantChat";
 import {shortName,unique,libraryClassifications} from "./atlasView";
 import AtlasSpaceEditor from "./AtlasSpaceEditor";
 import AnalysisTasks from "./AnalysisTasks";
+import {analysisApi,problemReceipts,type Receipt} from "./analysisClient";
 import LabelReview,{pendingLabels} from "./LabelReview";
 import {openReaderTab} from "./ReaderWindow";
 
@@ -18,7 +19,7 @@ const tools=[
   ["智能分类",Tags,"按问题建议专题方向"],
   ["自定义任务",SlidersHorizontal,"编辑自己的研究指令"],
 ] as const;
-const filters=["所有文献","尚未解析","已有精读","待审核分类","最近导入","今日导入","收集箱","我的收藏"];
+const filters=["所有文献","尚未解析","已有精读","待审核分类","最近导入","今日导入","收集箱","我的收藏","解析异常"];
 export default function AssistantDesk(props:Props) {
   const {ws,libraryId,initial,notify,change}=props;
   const [query,find]=useState("");
@@ -31,6 +32,24 @@ export default function AssistantDesk(props:Props) {
   const [task,launch]=useState<string[]>(),[review,check]=useState(false),[creating,create]=useState(false);
   const [custom,edit]=useState(""),[batchText,setBatchText]=useState("");
   const [busy,wait]=useState(false);
+  const [history,setHistory]=useState<Receipt[]>([]);
+  useEffect(()=>{
+    if(task)return;
+    let closed=false;
+    void analysisApi<Receipt[]>("history/"+libraryId)
+      .then(rows=>{ if(!closed)setHistory(rows); })
+      .catch(()=>{ if(!closed)setHistory([]); });
+    return ()=>{closed=true;};
+  },[libraryId,task]);
+  const problems=useMemo(()=>{
+    const byHash=new Map(ws.papers.flatMap(p=>p.files.map(h=>[h,p.id] as const)));
+    const selected=new Map<string,string>();
+    for(const row of problemReceipts(history,ws.papers)){
+      const id=byHash.get(row.hash)!;
+      if(!selected.has(id))selected.set(id,row.hash);
+    }
+    return selected;
+  },[history,ws.papers]);
   const space=ws.atlasSpaces?.find(a=>"atlas:"+a.id===scope);
   const classified=useMemo(()=>libraryClassifications(ws,space?.categories),[ws,space]);
   const categories=useMemo(()=>unique(Array.from(classified.values(),v=>v.primary)),[classified]);
@@ -47,11 +66,11 @@ export default function AssistantDesk(props:Props) {
       const info=classified.get(p.id)!;
       if((ids&&!ids.includes(p.id)) || (cat && info.primary!==cat) || (tag && !info.tags.includes(tag)))return false;
       const read=Object.values(p.readings??{}).some(r=>r.analysis.trim());
-      if(![true,!read,read,pendingLabels(p),recent.has(p.id),new Date(p.added).toDateString()===new Date().toDateString(),p.inbox,p.favorite][filters.indexOf(status)])return false;
+      if(![true,!read,read,pendingLabels(p),recent.has(p.id),new Date(p.added).toDateString()===new Date().toDateString(),p.inbox,p.favorite,problems.has(p.id)][filters.indexOf(status)])return false;
       const hay=[p.title,p.authors,p.year,p.category,info.primary,...info.tags,p.atlas?.简称,p.atlas?.编号].join(" ").toLowerCase();
       return words.every(w=>hay.includes(w));
     });
-  },[ws,classified,query,scope,space,cat,tag,status]);
+  },[ws,classified,query,scope,space,cat,tag,status,problems]);
   const ids=useMemo(()=>validateScope(ws,selection),[selection,ws]);
   const selected=useMemo(()=>new Set(ids),[ids]);
   const onlyPicked=reviewPicks&&ids.length>0;
@@ -107,7 +126,7 @@ export default function AssistantDesk(props:Props) {
           <button aria-label="更多范围" title="按方向、标签或项目选择" aria-pressed={extra} onClick={()=>show(!extra)}><SlidersHorizontal/></button>
         </div>
         <select aria-label="处理状态" value={status} onChange={e=>state(e.target.value)}>
-          {filters.map(k=><option key={k} value={k}>{k==="最近导入"?"最近导入 · 30 篇":k}</option>)}</select>
+          {filters.map(k=><option key={k} value={k}>{k==="最近导入"?"最近导入 · 30 篇":k==="解析异常"?"解析异常 · "+problems.size+" 篇":k}</option>)}</select>
         {extra && <>
           <select aria-label="项目或专题" value={scope} onChange={e=>{setScope(e.target.value);category("");label("")}}><option value="">全部项目与专题</option>
             {ws.projects.map(p=><option key={p.id} value={"project:"+p.id}>项目 · {p.name}</option>)}
@@ -136,7 +155,7 @@ export default function AssistantDesk(props:Props) {
             <label title={p.title}>
               <input type="checkbox" aria-label={"选择来源 "+shortName(p)} checked={selected.has(p.id)}
                 onChange={()=>select(selected.has(p.id)?ids.filter(id=>id!==p.id):[...ids,p.id])}/>
-              <span><b>{shortName(p)}</b><small>{[p.year,classified.get(p.id)?.primary==="未分类"?(!p.inbox&&p.authors.split(",")[0]):classified.get(p.id)?.primary,classified.get(p.id)?.preview?"AI 待审":"",p.inbox?"待整理":"",p.files.some(h=>p.readings?.[h]?.analysis.trim())?"已精读":""].filter(Boolean).join(" · ")||"待解析"}</small></span>
+              <span><b>{shortName(p)}</b><small>{[p.year,classified.get(p.id)?.primary==="未分类"?(!p.inbox&&p.authors.split(",")[0]):classified.get(p.id)?.primary,classified.get(p.id)?.preview?"AI 待审":"",p.inbox?"待整理":"",problems.has(p.id)?"解析异常":"",p.files.some(h=>p.readings?.[h]?.analysis.trim())?"已精读":""].filter(Boolean).join(" · ")||"待解析"}</small></span>
             </label>
             <button aria-label={"只选 "+shortName(p)} title="只选这一篇，取消其他勾选" onClick={()=>select([p.id])}>只选</button>
           </div>)}
@@ -193,7 +212,7 @@ export default function AssistantDesk(props:Props) {
         </>}
       </section>
     </section>
-    {task && <AnalysisTasks {...{ws,change,libraryId,notify}} ids={task} initialPrompt={task.length?batchText:undefined} onClose={()=>launch(undefined)}/>}
+    {task && <AnalysisTasks {...{ws,change,libraryId,notify}} ids={task} problemHashes={status==="解析异常"?problems:undefined} initialPrompt={task.length?batchText:undefined} onClose={()=>launch(undefined)}/>}
     {review&&<LabelReview {...{ws,change,notify,ids}} close={()=>check(false)}/>}
     {creating&&<AtlasSpaceEditor {...{ws,change,notify,ids,libraryId}} close={()=>create(false)}/>}
   </main>;

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, lstat, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkAnalysis } from "../src/analysisQuality.mjs";
 import { splitAnalysis } from "../src/analysisMarkdown.mjs";
 import { directionPrompt, proposedDirection, directionKey, validDirection } from "../src/directionRules.mjs";
 import { ApiError, isWorkspaceRequest, readJson, send } from "./local-ai.mjs";
@@ -52,7 +53,19 @@ async function receipt(path, id) {
   if (!uuid.test(id)) throw invalid("记录编号无效。");
   const name = join(path, id + ".json");
   if (!(await lstat(name)).isFile()) throw invalid("记录文件无效。");
-  return JSON.parse(await readFile(name, "utf8"));
+  // Apply the same gate to old receipts without mutating the original evidence.
+  return assess(JSON.parse(await readFile(name, "utf8")));
+}
+
+function assess(record, source) {
+  if (record.status !== "completed") return record;
+  const issue = checkAnalysis(record.text || "", source);
+  if (issue) {
+    record.status = "review";
+    record.issue = issue.code;
+    record.error = issue.reason;
+  }
+  return record;
 }
 
 // A ticket checks for new receipts before every dispatch. Existing receipts
@@ -125,12 +138,19 @@ async function preview(input) {
   const path = await ledger(libraryId);
   // Growing the vocabulary alone must never unlock a repeat request.
   const version = hashOf(prompt);
-  const list = new Map(), cache = new Map();
+  const list = new Map(), cache = new Map(), sources = new Map();
   const past = await history(path, cache);
   for (const file of files) {
     if (!sha.test(file?.hash) || !Number.isInteger(file.pages) || file.pages < 1 ||
         list.has(file.hash)) throw invalid("PDF 指纹、页数无效或同一列表中有重复附件。");
     const last = past.find(r => r.hash === file.hash && r.version === version && r.model === model);
+    // Local evidence is kept out of the outgoing model payload and the ledger.
+    if (file.source) {
+      const { title, firstPage } = file.source;
+      if (typeof title !== "string" || typeof firstPage !== "string" || title.length > 400 || firstPage.length > 1000)
+        throw invalid("本机题名校验信息无效，请重新预览。");
+      sources.set(file.hash, { title, firstPage, requireTitle: firstPage.trim().length >= 80 && prompt.includes("论文原题：") });
+    }
     list.set(file.hash, {
       hash: file.hash, pages: file.pages, previous: last?.id, status: last?.status,
       blocked: Boolean(last && file.repeat !== last.id),
@@ -139,7 +159,7 @@ async function preview(input) {
   const ticket = randomUUID();
   const plan = {
     path, base, prompt, directions, aliasKeys, model, version, limit,
-    files: list, cache, expires: Date.now() + ttl,
+    files: list, cache, sources, consecutiveIssues: 0, expires: Date.now() + ttl,
   };
   tickets.set(ticket, plan);
   return { ticket, endpoint: base + "/responses", model, version, prompt: initialPrompt, directions, limit, files: [...list.values()] };
@@ -162,6 +182,7 @@ async function run(req, ticket, hash) {
   const file = plan?.files.get(hash);
   if (!file || file.blocked || !plan.limit)
     throw new ApiError(409, "请重新预览，并检查本次额度和重复提交记录。");
+  if (plan.halted) throw new ApiError(409, "连续返回异常稿件，队列已暂停，未发送此篇。");
   const key = plan.path + hash;
   if (active.has(key)) throw new ApiError(409, "同一附件正在解析，请稍后查看记录。");
   active.add(key);
@@ -171,6 +192,7 @@ async function run(req, ticket, hash) {
       throw invalid("附件内容与预览不符，请核对 PDF 版本。");
     const { base, model, version, path } = plan;
     const last = (await history(path, plan.cache)).find(r => r.hash === hash && r.model === model && r.version === version);
+    if (plan.halted) throw new ApiError(409, "队列已暂停，未发送此篇。");
     if (last?.id !== file.previous || !plan.limit || plan.expires < Date.now())
       throw new ApiError(409, "额度或记录已更新，请重新预览。");
     const { directions } = plan;
@@ -221,15 +243,19 @@ async function run(req, ticket, hash) {
         else {
           record.status = "completed";
           record.error = "";
-          if (directions) extendDirections(plan, record);
+          assess(record, plan.sources.get(hash));
+          if (!record.issue && directions) extendDirections(plan, record);
         }
       }
     } catch {
       record.error = "连接中断、超时或无法读取响应。可能已计费，未自动重发。";
     }
+    // Count in completion order. In-flight requests may finish, but cannot reopen this ticket.
+    plan.consecutiveIssues = record.issue ? plan.consecutiveIssues + 1 : 0;
+    if (plan.consecutiveIssues >= 3) plan.halted = true;
     record.seconds = (Date.now() - record.started) / 1000;
     await persist(path, record);
-    return record;
+    return plan.halted ? { ...record, halted: true } : record;
   } finally {
     active.delete(key);
   }
@@ -257,7 +283,7 @@ export async function handleAnalysis(req, res, next) {
       return send(res, 200, { models: (await response.json()).data.map(o => o.id) });
     }
     if (req.method === "POST" && action === "preview")
-      return send(res, 200, await preview(await readJson(req, 512000, "任务或模板过长。") ?? {}));
+      return send(res, 200, await preview(await readJson(req, 4 * 1024 * 1024, "任务或模板过长。") ?? {}));
     if (req.method === "PUT" && action === "run") return send(res, 200, await run(req, id, hash));
     return send(res, 404, { error: "未找到精读操作。" });
   } catch (e) {
