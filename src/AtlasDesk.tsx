@@ -15,6 +15,7 @@ import { atlasHash, metadata, unique, shortName, searchText, guideOrder, exportA
 import { readAtlasPaths } from "./atlas";
 import AtlasPaper from "./AtlasPaper";
 import AtlasReports from "./AtlasReports";
+import ResearchReport from "./ResearchReport";
 import AtlasSpaceEditor from "./AtlasSpaceEditor";
 import AtlasSpaceSplit from "./AtlasSpaceSplit";
 import { atlasView, previousSpace, rememberSpace, type AtlasSpace } from "./atlasSpaces";
@@ -126,6 +127,7 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
     return {...view,reading};
   },[source,space,editions]);
   const [editor, setEditor] = useState<{space?:AtlasSpace; focusId?:string; ids:string[]; initialCategories?:Record<string,string>}>();
+  const [analyzing,showAnalysis]=useState(false);
   const [checked, setChecked] = useState<string[]>([]);
   const grid = useRef<HTMLDivElement>(null);
   const [mode,setMode]=useState<Mode>(initialReport ? "reports":"library");
@@ -434,13 +436,15 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
           <button aria-label="对比已选文献" disabled={picked.length>4} title="最多同时对比 4 篇论文"
             onClick={()=>compare(picked,true)}><Columns2/>对比</button>
         </>}
+        {(hasResults || mode==="reports")&&<button aria-label="全库研究分析" onClick={()=>showAnalysis(true)} disabled={busy}>
+          <ChartNoAxesColumn/>全库研究分析</button>}
         {hasResults?<button className="ga-bulk-ai" disabled={!picked.length} onClick={()=>analyzeSelection(picked)}
           title={picked.length?"在 AI 助手中核对已选文献并分析":"请先勾选文献，或全选当前筛选结果"}>
           <Sparkles/>AI 分析所选 · {picked.length}</button>:
           <button className="ga-bulk-ai" onClick={()=>navMode("library")}><Sparkles/>选择文献分析</button>}
       </div>
     </div>
-    {mode==="reports" && <AtlasReports initialReport={initialReport} key={scopeId} {...{ws,libraryId,change,notify,open,assist}}/>}
+    {mode==="reports" && <AtlasReports library={source} initialReport={initialReport} key={scopeId} {...{ws,libraryId,change,notify,open,assist}}/>}
     {mode==="map" && <AtlasGraph key={scopeId} papers={ws.papers} labels={known.labels} order={known.keys} links={known.related} open={open} browse={(cat,tag,topic)=>reset(topic ? {cat,sub:tag||""} : {cat,tag:tag||""})}/>}
     {(mode==="ideas" || mode==="index") && <AtlasIdeas key={mode+scopeId}
       {...{mode,libraryId,change,notify,open,onImport}} ws={mode==="index"?source:ws} scoped={!!space} compare={ids=>compare(ids,true)}/>}
@@ -541,6 +545,8 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
         </> : <div className="ga-empty"><LibraryBig size={30}/><p>{ws.papers.length?"调整筛选条件后选择文献":"从当前库开始，或切换到已有的 GUI Agent · Atlas 库。"}</p></div>}
       </div>
     </div>}
+    {analyzing && <ResearchReport key={libraryId} {...{libraryId,change,notify}} ws={{...source,reading:ws.reading}} ids={hasResults?picked:[]} categories={space?.categories}
+      filtered={hasResults?results:ws.papers.map(p=>p.id)} close={()=>showAnalysis(false)}/>}
     {managing && <DirectionManager ws={source} change={change} notify={notify} onClose={()=>manage(false)}/>}
     {editor && <AtlasSpaceEditor {...editor} {...{libraryId,change,notify}} ws={source}
       onSaved={switchSpace} close={()=>setEditor(undefined)}/>}

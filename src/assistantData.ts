@@ -3,6 +3,7 @@ import type { Evidence } from "./assistantEngine";
 import { readingEntry, restoreReadingEntry } from "./readingFiles";
 
 export interface Turn {
+  format?:"library";
   question:string; answer:string; model:string; time:number; sources:Evidence[]; usage?:string; sensitive?:boolean;
 }
 export interface Chat {id:string; ids:string[]; turns:Turn[]}
@@ -13,6 +14,7 @@ export interface BaseProps {
 export type Scope = {ids:string[], question?:string, context?:string};
 export const paperIds = (row:Turn)=>Array.from(new Set(row.sources.map(s=>s.paperId)));
 export function documentText(turn:Turn,title:string) {
+  if(turn.format==="library")return turn.answer;
   return ["# "+title,turn.model+" · "+new Date(turn.time).toLocaleString(),"## 研究问题",turn.question,
     "## 研究分析",turn.answer,"## 检索材料",
     ...turn.sources.map((s,i)=>["### ["+(i+1)+"] "+s.title,
@@ -28,6 +30,7 @@ export async function saveReport(props:BaseProps, turn:Turn, title:string) {
     if(paperIds(turn).some(id=>!d.papers.some(p=>p.id===id)))throw Error("文献已合并，请重新核对来源。");
     (d.reports??=[]).unshift(report);
   });
+  return id;
 }
 export async function loadReport(library:string,r:Report) {
   return (await readingEntry(library,"research/"+r.id+".md")).text();

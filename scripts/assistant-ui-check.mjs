@@ -146,6 +146,25 @@ try {
   assert.match(await cards.innerText(),/Action Repair/);
   assert.match(await page.locator(".ga-paper-kicker").innerText(),/机器人运动控制/);
   await shot("atlas-pending");
+  const report=page.getByRole("dialog",{name:"全库研究分析"});
+  await button("全库研究分析").click();
+  assert(await report.getByRole("radio",{name:"当前筛选结果"}).isChecked());
+  await report.getByLabel("关注关键词").fill("未命中的词，任务回退");
+  await button("生成报告",report).click();
+  const chapter=report.getByLabel("报告章节");
+  await chapter.selectOption("1");
+  await report.locator(".lr-scroll").getByText(/共 1 篇命中/).waitFor();
+  await shot("report-filtered");
+  await button("返回调整",report).click();
+  await report.getByRole("radio",{name:"已选文献"}).check();
+  assert(await button("生成报告",report).isDisabled());
+  await report.getByLabel("搜索报告文献").fill("任务重试");
+  await button("全选匹配",report).click();
+  assert.equal(await report.getByRole("checkbox").count(),1);
+  assert(await report.getByRole("checkbox").isChecked());
+  await shot("report-select");
+  await page.keyboard.press("Escape");
+  await report.waitFor({state:"hidden"});
   await button("重置",page.locator(".ga-tags")).click();
   assert.equal(await cards.count(),6);
   assert.equal(await facet("任务重试").count(),0);
@@ -192,7 +211,32 @@ try {
   assert(!tags.includes("环境") && !tags.includes("部署") && !tags.includes("组合"));
   await find.fill("");
   await button("清空",desk).click();
-  for(const title of names.slice(0,2))await page.getByLabel("选择来源 "+title,{exact:true}).check();
+  for(const picked of [[],names.slice(0,2)]){
+    for(const title of picked)await page.getByLabel("选择来源 "+title,{exact:true}).check();
+    const scope=picked.length?"已选文献":"全部文献", title=scope+"离线报告";
+    await button("全库研究分析",desk).click();
+    assert(await report.getByRole("radio",{name:scope,exact:true}).isChecked());
+    await report.getByLabel("报告标题").fill(title);
+    await button("生成报告",report).click();
+    await report.getByLabel("报告章节").waitFor();
+    await shot("report-"+scope);
+    await button("保存 Markdown",report).click();
+    await report.getByText(/已保存/).first().waitFor();
+    const {library,row,papers}=await page.evaluate(async title=>{
+      const {currentId,openWorkspace}=await import("/src/storage.ts");
+      const ws=await openWorkspace();
+      return {library:await currentId(),row:ws.reports.find(r=>r.title===title),papers:ws.papers.map(p=>[p.id,p.title])};
+    },title);
+    const expected=picked.length?picked:names;
+    assert.deepEqual(new Set(row.sources.map(s=>new Map(papers).get(s.paperId))),new Set(expected));
+    const markdown=await readFile(join(root,library,"research",row.id+".md"),"utf8");
+    assert.equal(markdown,row.answer);
+    assert.match(markdown,/任务回退|发生中断|失败任务的恢复/);
+    for(const name of names)assert.equal(markdown.includes(name),expected.includes(name),name);
+    assert.equal(requests.length,1);
+    await page.keyboard.press("Escape");
+    await report.waitFor({state:"hidden"});
+  }
   await desk.locator(".ai-tool").filter({hasText:"文献对比"}).click();
   await button("检索并预览").click();
   await button("确认发送并回答").waitFor();
@@ -229,6 +273,15 @@ try {
   await button("文档",desk).click();
   await desk.locator(".ai-tool").filter({hasText:"Research test"}).click();
   await page.getByText("来自磁盘的外部补注。",{exact:true}).waitFor();
+  const archiveView=page.locator(".ai-reports");
+  await archiveView.locator("aside button").filter({hasText:"已选文献离线报告"}).click();
+  await archiveView.locator(".lr-scroll").getByText(/覆盖 .*2 篇/).waitFor();
+  await archiveView.getByLabel("报告章节").selectOption("5");
+  await archiveView.locator(".lr-scroll").getByText("研读稿",{exact:true}).first().waitFor();
+  const [opened]=await Promise.all([page.waitForEvent("popup"),button("p.1",archiveView).first().click()]);
+  await opened.waitForURL(/source=/);
+  assert.equal(JSON.parse(new URLSearchParams(new URL(opened.url()).hash.slice(1)).get("source")).page,1);
+  await opened.close();
   await nav("AI 助手");
   await button("对话",desk.locator("nav")).click();
   await desk.locator(".ai-tool").first().click();
@@ -295,13 +348,13 @@ try {
   assert.deepEqual(await restored.evaluate(async()=>{
     const ws=await (await import("/src/storage.ts")).openWorkspace();
     return [ws.reports.length,ws.atlasSpaces.length,ws.chats[0].turns.length,ws.directions.length,ws.directions.at(-1).aliases];
-  }),[1,1,2,13,["自测、组合","新名称"]]);
+  }),[3,1,2,13,["自测、组合","新名称"]]);
   const other=await restored.evaluate(async()=> (await import("/src/storage.ts")).currentId());
   assert.notEqual(other,record[0]);
   assert.match(await readFile(join(root,other,"research",record[1]+".md"),"utf8"),/外部补注/);
   assert.equal(requests.length,3);
   assert.deepEqual(errors,[]);
-  console.log("PASS: synthetic PDFs, scoped preview, batch, pending and approved Atlas facets, sourced multi-turn chat, topic, external Markdown, backup restore, mobile, dark.");
+  console.log("PASS: synthetic PDFs, offline research reports, scoped preview, batch, pending and approved Atlas facets, sourced multi-turn chat, topic, external Markdown, backup restore, mobile, dark.");
 } catch(e){
   await shot("assistant-error").catch(()=>{});
   console.error(errors);

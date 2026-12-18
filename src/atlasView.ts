@@ -53,7 +53,7 @@ export function searchText(p:Paper, ws:Workspace) {
 
 // Extract only text present in the selected reading. A suggestion for a future
 // experiment (including its subheadings) is never a result of the paper.
-function readingComparison(p:Paper, hash:string) {
+export function readingComparison(p:Paper, hash:string) {
   const sections = [...readingChapters({...p,files:[hash]})].filter(c=>c.section==="analysis");
   const extras = sections.findIndex(c=>/分类建议|标签建议|双模型复核/.test(c.heading));
   if (extras>=0) sections.splice(extras);

@@ -1,0 +1,167 @@
+import {useEffect,useMemo,useRef,useState} from "react";
+import {createPortal} from "react-dom";
+import {BookOpen,ChartNoAxesColumn,Check,ChevronLeft,ChevronRight,Download,FileText,Save,Search,X} from "lucide-react";
+import type {BaseProps,Turn} from "./assistantData";
+import {downloadMD,saveReport,showError} from "./assistantData";
+import {buildLibraryReport} from "./libraryReport";
+import {localLibraryPath} from "./localFiles";
+import {openReaderTab} from "./ReaderWindow";
+import {atlasHash,libraryClassifications,shortName,unique} from "./atlasView";
+import Markdown from "./Markdown";
+import "./research-report.css";
+
+type View=Pick<BaseProps,"ws"|"libraryId"|"notify"> & {text:string;sources:Turn["sources"]};
+
+// The file stays a single Markdown document. Mount one section at a time, even for a large library.
+export function ReportBody({ws,libraryId,notify,text,sources}:View){
+  const [part,go]=useState(0);
+  const [warning,warn]=useState("");
+  const sections=useMemo(()=>{
+    const blocks=text.split(/\n(?=## )/);
+    if(blocks.length>1&&!blocks[0].includes("## "))blocks.splice(0,2,blocks.slice(0,2).join("\n"));
+    return blocks.map((body,i)=>({body,name:body.match(/^## (.+)$/m)?.[1]||"报告 "+(i+1)}));
+  },[text]);
+  const current=Math.min(part,sections.length-1);
+  function change(n:number){
+    go(n);warn("");
+  }
+  function visit(s:Turn["sources"][number]|undefined,page?:number){
+    const p=ws.papers.find(p=>p.id===s?.paperId);
+    const hash=s?.hash;
+    if(!p || !hash || !p.files.includes(hash))return warn("没有找到该记录的对应附件版本。");
+    const study=s.section && !page ? {hash,section:s.section,revision:s.revision||"",heading:"",chapter:-1,snippet:""} : false;
+    if(!openReaderTab(libraryId,p.id,study?undefined:{hash,page:page||1},study)){
+      const message="请允许研读台打开新标签页。";
+      warn(message);notify(message);
+    }
+  }
+  function local(href:string){
+    const m=/\/readings\/([a-f0-9]{64})\/(?:analysis|overview|abstract)\.md$|([a-f0-9]{64})\.pdf(?:#page=(\d+))?$/i.exec(href);
+    if(!m)return warn("链接未对应本报告的文献。");
+    visit(sources.find(s=>s.hash===(m[1]||m[2])),m[2]?Number(m[3]||1):undefined);
+  }
+  return <div className="lr-reader">
+    <div className="lr-nav">
+      <button aria-label="上一节" disabled={!current} onClick={()=>change(current-1)}><ChevronLeft/></button>
+      <select aria-label="报告章节" value={current} onChange={e=>change(+e.target.value)}>
+        {sections.map((s,i)=><option key={i} value={i}>{i+1} · {s.name}</option>)}
+      </select>
+      <span>{current+1} / {sections.length}</span>
+      <button aria-label="下一节" disabled={current===sections.length-1} onClick={()=>change(current+1)}><ChevronRight/></button>
+    </div>
+    {warning&&<div role="alert">{warning}</div>}
+    <div className="lr-scroll" key={current}>
+      <Markdown text={sections[current].body} onSource={n=>visit(sources[n-1])} onLocal={local}/>
+    </div>
+  </div>;
+}
+
+type Props=BaseProps & {ids:string[];filtered:string[];categories?:Record<string,string>;close:()=>void};
+export default function ResearchReport(props:Props){
+  const {ws,ids,filtered,libraryId,close}=props;
+  const dialog=useRef<HTMLDialogElement>(null),job=useRef<AbortController|null>(null);
+  const [scope,setScope]=useState(ids.length?"picked":filtered.length<ws.papers.length?"filtered":"all");
+  const [selected,pick]=useState(()=>new Set(ids));
+  const [search,find]=useState("");
+  const [title,edit]=useState(""),[keywords,focus]=useState("");
+  const [progress,advance]=useState(0),[running,run]=useState(false);
+  const [report,preview]=useState<Turn & {title:string}>(),[error,warn]=useState("");
+  const [saving,save]=useState(false),[saved,finish]=useState("");
+  const options=[["all","全部文献",ws.papers.length],["picked","已选文献",selected.size],["filtered","当前筛选结果",filtered.length]] as const;
+  const label=options.find(([id])=>id===scope)![1];
+  const set=scope==="picked"?selected:new Set(filtered);
+  const categories=scope==="all"?undefined:props.categories;
+  const papers=scope==="all"?ws.papers:ws.papers.filter(p=>set.has(p.id)).map(p=>
+    categories?.[p.id]?{...p,category:categories[p.id]}:p);
+  const labels=useMemo(()=>scope==="picked"?libraryClassifications(ws,categories):undefined,[ws,categories,scope]);
+  const analyzed=papers.filter(p=>p.readings?.[atlasHash(p,ws)]?.analysis.trim()).length;
+  const words=search.toLowerCase().trim().split(/\s+/);
+  const list=labels?ws.papers.filter(p=>{
+    const {primary,tags}=labels.get(p.id)!;
+    const text=[p.title,p.authors,primary,p.year,...tags,p.atlas?.简称,p.atlas?.编号].join(" ").toLowerCase();
+    return words.every(w=>text.includes(w));
+  }):[];
+  const heading=title.trim()||(scope==="all"?"全库研究分析":label+"研究分析")+" · "+papers.length+" 篇";
+  const terms=unique(keywords.split(/[,，、;；\n]+/).map(s=>s.trim()));
+  useEffect(()=>{
+    const el=dialog.current!;
+    el.showModal();
+    return ()=>{job.current?.abort();el.close()};
+  },[]);
+  async function generate(){
+    if(running||!papers.length)return;
+    const controller=new AbortController();
+    job.current=controller;run(true);advance(0);warn("");
+    try{
+      const turn=await buildLibraryReport(ws,libraryId,papers,{scope:label,title:heading,keywords:terms},controller.signal,advance);
+      if(!controller.signal.aborted)preview({...turn,title:heading});
+    }catch(e){if(!controller.signal.aborted)warn(showError(e))}
+    finally{run(false);job.current=null}
+  }
+  async function store(){
+    if(!report||saving||saved)return;
+    save(true);warn("");
+    try{
+      const folder=await localLibraryPath(libraryId);
+      const id=await saveReport(props,report,report.title);
+      finish(folder+"/research/"+id+".md");
+    }catch(e){warn(showError(e)+" 可先下载 Markdown，预览会保留。")}
+    finally{save(false)}
+  }
+  function dismiss(){
+    if(saving)return;
+    job.current?.abort();close();
+  }
+  function toggle(ids:string[],value:boolean){
+    const next=new Set(selected);
+    for(const id of ids){if(value)next.add(id);else next.delete(id)}
+    pick(next);
+  }
+  return createPortal(<dialog className="lr-dialog" aria-label="全库研究分析" ref={dialog}
+    onCancel={e=>{e.preventDefault();dismiss()}} data-reading={!!report}>
+    <div className="lr-head">
+      <div><h2><ChartNoAxesColumn/>全库研究分析</h2>
+        <small>本机处理 · 不调用模型 · 不发送论文</small></div>
+      <button disabled={saving} onClick={dismiss} aria-label="关闭全库研究分析"><X/></button>
+    </div>
+    {report?<ReportBody {...props} text={report.answer} sources={report.sources}/>:
+    <div className="lr-form">
+      <fieldset disabled={running}><legend>分析范围</legend>
+        <div className="lr-scope">{options.map(([id,name,count])=>
+          <label key={id} data-current={scope===id}>
+            <input type="radio" name="scope" value={id} aria-label={name} checked={id===scope} onChange={()=>setScope(id)}/>
+            <span>{name}<small>{count} 篇</small></span></label>)}</div>
+        {scope==="picked"&&<div className="lr-pick">
+          <div><label><Search/><input type="search" aria-label="搜索报告文献" placeholder="题名、作者或标签" value={search} onChange={e=>find(e.target.value)}/></label>
+          <button onClick={()=>toggle(list.map(p=>p.id),true)}>全选匹配</button>
+          <button onClick={()=>pick(new Set())}>清空</button></div>
+          <section>{list.map(p=><label key={p.id} title={p.title}>
+            <input type="checkbox" checked={selected.has(p.id)} onChange={e=>toggle([p.id],e.target.checked)}/>
+            <span>{shortName(p)}</span></label>)}
+            {!list.length&&<small>没有匹配文献</small>}</section>
+        </div>}
+        <div className="lr-summary"><BookOpen/><span>共 {papers.length} 篇，当前索引中 {analyzed} 篇有深度解析。生成时重新读取磁盘稿，缺稿会标明。</span></div>
+        <label className="lr-field">报告标题<input aria-label="报告标题" value={title} maxLength={120} placeholder={heading} onChange={e=>edit(e.target.value)}/></label>
+        <label className="lr-field">关注关键词（可选）
+          <input aria-label="关注关键词" value={keywords} maxLength={250} placeholder="例如：催促，澄清，urgency，clarification" onChange={e=>focus(e.target.value)}/>
+          <small>用逗号分隔。额外检索题录、摘要、解析和已索引的 PDF，任一词命中即列出，保留整个分析范围。</small>
+        </label>
+        <div className="lr-about"><strong><FileText/>报告内容</strong>
+          <p>方向分布与主题关联、方法及实验对照、待核分歧、候选问题与最小实验、逐篇证据索引。</p>
+          <small>按本地规则提取和归组，不读取个人笔记。建议与原文页码需人工复核。</small></div>
+      </fieldset>
+    </div>}
+    {error&&<div role="alert">{error}</div>}
+    {report&&!saved&&<small className="lr-hint">保存到文献库可回查原文。下载副本移到库外后，附件相对链接可能失效。</small>}
+    {saved&&<div className="lr-saved" role="status"><Check/><span>已保存到 Atlas › 全库 Atlas › 专题研究<small>{saved}</small></span></div>}
+    <div className="lr-footer">
+      {running?<><div role="status">正在整理 {progress} / {papers.length} 篇<progress value={progress} max={papers.length}/></div>
+        <button onClick={()=>job.current?.abort()}>取消生成</button></>:report?<><button disabled={saving} onClick={()=>{preview(undefined);finish("");warn("")}}>返回调整</button>
+        <button onClick={()=>downloadMD(report.title,report.answer)}><Download/>下载 Markdown</button>
+        {saved?<button className="primary" onClick={dismiss}>完成</button>:
+          <button className="primary" disabled={saving} onClick={()=>void store()}><Save/>{saving?"正在保存…":"保存 Markdown"}</button>}</>:
+      <><small>先预览，确认后另存为新文件</small><button className="primary" disabled={!papers.length} onClick={()=>void generate()}>
+        <ChartNoAxesColumn/>生成报告</button></>}
+    </div>
+  </dialog>,document.body);
+}
