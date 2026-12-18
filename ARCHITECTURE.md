@@ -1,5 +1,14 @@
 # 研读台架构导读
 
+## Atlas 发表信息
+
+- `src/publications.ts` 管理当前文献库的查询队列。普通 PDF 导入和首次 Atlas 迁移登记新附件，全文索引完成后按指纹去重、依次查询。切库取消旧队列。打开现有库只读取本机索引，不触发外部检索。
+- `src/AtlasPublication.tsx` 提供题录、筛选器和更新对话框。`src/AtlasDesk.tsx` 依据当前选定的 PDF 版本计算搜索结果与数量。手册、论文编辑字段和已确认标签独立保留。
+- `scripts/publications.mjs` 同时接入开发、预览和正式服务。GET 读取当前库的 `publications.json`，POST 查询单份题录，按库串行写入临时文件后替换索引。文件以 PDF 的 SHA-256 为键，在 `YDT_PDF_ROOT` 或默认文献库下按库隔离，不纳入 Git。
+- `scripts/publication-lookup.mjs` 只向预设的题录服务查询标识符或题名，在本机匹配作者、题名及出版类型。设置 `YDT_PUBLICATION_NETWORK=off` 可关闭服务端联网查询。`src/publicationData.mjs` 统一校验与合并规则，保留更强来源。每份结果先写磁盘，再分批同步至附件缓存。整库 ZIP 包含已同步的题录，旧备份仍可恢复。
+
+## 其他模块
+
 参见[研读工作区](docs/architecture/论文研读工作区.md)、[磁盘稿件](docs/architecture/数据存储与版本管理.md)、[整篇精读](docs/architecture/AI解析流程.md)和[跨论文研究与迁移](docs/architecture/跨论文研究与迁移.md)。
 
 研读台是面向个人科研者的中文桌面 Web 应用。一篇 PDF 从收集箱进入文献库后，用户可以在阅读器里把某段原文存为批注，再从项目矩阵引用这条批注。点击矩阵中的出处，会打开当时引用的 PDF 版本和原段。
