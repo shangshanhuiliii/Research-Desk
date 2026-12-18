@@ -9,7 +9,7 @@ import {readReading,type ReadingDocs} from "./readingFiles";
 import {originalAbstract} from "./summaryPreview";
 import {checkAnalysis} from "./analysisQuality.mjs";
 
-export type ReportPlan={title:string;scope:string;keywords:string[]};
+export type ReportPlan={title:string;scope:string;keywords:string[];fullReading?:boolean};
 const facets:Record<string,RegExp>={
   "澄清与接管":/澄清|求助|接管|控制权交接|用户中断|介入时机|提问策略|主动提问|询问用户|请求确认|用户反馈|clarification|takeover/i,
   "偏好与个性化":/用户偏好|历史偏好|个性化|用户画像|个人偏好|个人上下文|用户历史|personalization/i,
@@ -78,7 +78,7 @@ function studyDetails(markdown:string,terms:string[]){
   return {boundary:boundary(audit)||boundary(sections),setup,experiment:experiments[0],study};
 }
 
-async function collect(ws:Workspace,library:string,p:Paper,n:number,terms:string[],files:Map<string,string>){
+async function collect(ws:Workspace,library:string,p:Paper,n:number,terms:string[],files:Map<string,string>,fullReading=false){
   const hash=atlasHash(p,ws);
   const file=ws.files[hash];
   const folder=await diskPaperId(p.id);
@@ -122,7 +122,7 @@ async function collect(ws:Workspace,library:string,p:Paper,n:number,terms:string
   const tracks=Object.keys(facets).filter(k=>facets[k].test(rawTopics));
   const text=unique([p.title,p.authors,p.year,labels.primary,rawTopics,...fields.关联方向,...fields.研究类型,...fields.核心问题,...platforms,...fields.研究环境]).join("\n");
   const matches:string[]=[];
-  let pdfHit=false;
+  let pdfHit=false,pdfExtract="";
   const indexed=file?.indexing==="ready" && file.texts.some(s=>s.trim());
   if(terms.length){
     for(const [kind,content] of [["题录与标签",text],["摘要",abs],["研读稿",plain(overview+"\n"+analysis+"\n"+(docs?.abstract||""))]]){
@@ -134,7 +134,7 @@ async function collect(ws:Workspace,library:string,p:Paper,n:number,terms:string
         const snippet=hit(page,terms);
         if(snippet){
           matches.push("PDF "+pageLink(j+1)+" · "+snippet);
-          pdfHit=true;break;
+          pdfHit=true;pdfExtract="PDF 文本层第 "+(j+1)+" 页命中片段（可能含参考文献）　"+snippet;break;
         }
       }
     }
@@ -142,7 +142,30 @@ async function collect(ws:Workspace,library:string,p:Paper,n:number,terms:string
   const finding=resultText(overview,draft.results);
   const boundary=detail.boundary || draft.limits;
   const method=methods.join("、") || draft.method;
-  return {n,source,ref,links,references,tracks,topics,methods,platforms,notes,kind,indexed,pdfHit,matches,experiment:detail.experiment,
+  // Only allow explicitly named text fields into the outbound preview. Never
+  // serialize a workspace, a paper object or the local Markdown file links.
+  const field=(name:string,value:string,limit:number)=>{
+    const t=plain(value);
+    return t?name+"　"+(t.length<=limit?t:t.slice(0,limit)+"…"):"";
+  };
+  const card=[
+    field("论文",p.title,350),field("年份",p.year||"",15),
+    "材料　"+[kind,...notes].join(" · "),
+    field("方向与主题"+(labels.preview?"（待审）":""),[labels.primary,...topics].join("、"),160),
+    field("摘要",abs,450),
+    field("研究问题",question||draft.question,200),
+    field("方法",method,230),
+    field("评测平台与环境",[...platforms,...fields.研究环境].join("、"),180),
+    field("实验条件",draft.setup||detail.setup||"",260),
+    field("已有研读稿概览",overview,650),
+    field("结果线索",draft.results,420),
+    field("证据边界线索",boundary,260),
+    field("既有选题设想，待验证",detail.experiment?.title||draft.ideas,180),
+    analysis&&!overview&&!draft.results&&field("解析节选",detail.study,720),
+    matches.find(m=>m.startsWith("研读稿 · ")),pdfExtract,
+    fullReading&&analysis&&"附加研读稿正文（材料内的引用并非本次论文编号）\n"+analysis,
+  ].filter(Boolean).join("\n");
+  return {n,source,ref,links,references,tracks,topics,methods,platforms,notes,kind,indexed,pdfHit,matches,experiment:detail.experiment,card,
     direction:labels.primary,pending:labels.preview,
     question:excerpt(question||draft.question||abs||detail.study,155),method:excerpt(method,120),
     setup:excerpt(draft.setup||detail.setup||[...platforms,...fields.研究环境].join("、"),170),
@@ -283,8 +306,8 @@ function reportText(rows:Row[],plan:ReportPlan,time:number){
   }
   return out.join("\n");
 }
-export async function buildLibraryReport(ws:Workspace,library:string,papers:Paper[],plan:ReportPlan,
-  signal:AbortSignal,progress:(n:number)=>void):Promise<Turn>{
+export async function prepareLibraryReport(ws:Workspace,library:string,papers:Paper[],plan:ReportPlan,
+  signal:AbortSignal,progress:(n:number)=>void):Promise<{local:Turn;cards:string[]}>{
   if(!papers.length)throw Error("请先选择文献。");
   const files=await listLocalPdfs(library).catch(()=>null);
   const paths=new Map(files?.map(f=>[f.paperId+"/"+f.hash,f.name]));
@@ -292,12 +315,12 @@ export async function buildLibraryReport(ws:Workspace,library:string,papers:Pape
   const rows:Row[]=[];
   for(const paper of papers){
     signal.throwIfAborted();
-    rows.push(await collect(ws,library,paper,rows.length+1,terms,paths));
+    rows.push(await collect(ws,library,paper,rows.length+1,terms,paths,plan.fullReading));
     progress(rows.length);
     if(rows.length%8===0)await new Promise(resolve=>setTimeout(resolve,0));
   }
   signal.throwIfAborted();
   const time=Date.now();
-  return {format:"library",model:"本地规则分析",time,question:plan.keywords.join("、")||plan.title,
-    answer:reportText(rows,plan,time),sources:rows.map(r=>r.source)};
+  return {cards:rows.map(r=>r.card),local:{format:"library",model:"本地规则分析",time,question:plan.keywords.join("、")||plan.title,
+    answer:reportText(rows,plan,time),sources:rows.map(r=>r.source)}};
 }

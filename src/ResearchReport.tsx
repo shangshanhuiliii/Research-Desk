@@ -3,7 +3,10 @@ import {createPortal} from "react-dom";
 import {BookOpen,ChartNoAxesColumn,Check,ChevronLeft,ChevronRight,Download,FileText,Save,Search,X} from "lucide-react";
 import type {BaseProps,Turn} from "./assistantData";
 import {downloadMD,saveReport,showError} from "./assistantData";
-import {buildLibraryReport} from "./libraryReport";
+import {prepareLibraryReport} from "./libraryReport";
+import {DEFAULT_ASSISTANT_MODEL,models} from "./assistantEngine";
+import {defaultQuestion,planReports,type ModelPlan} from "./modelReport";
+import ReportPreview from "./ReportPreview";
 import {localLibraryPath} from "./localFiles";
 import {openReaderTab} from "./ReaderWindow";
 import {atlasHash,libraryClassifications,shortName,unique} from "./atlasView";
@@ -64,6 +67,13 @@ export default function ResearchReport(props:Props){
   const [selected,pick]=useState(()=>new Set(ids));
   const [search,find]=useState("");
   const [title,edit]=useState(""),[keywords,focus]=useState("");
+  const [ai,useAI]=useState(true);
+  const [question,ask]=useState(defaultQuestion);
+  const [model,choose]=useState(()=>localStorage.getItem("desk-report-model")||localStorage.getItem("desk-chat-model")||DEFAULT_ASSISTANT_MODEL);
+  const [choices,listModels]=useState<string[]>([]),[loading,load]=useState(false);
+  const [limit,budget]=useState(48000),[fullReading,attach]=useState(false);
+  const [partial,changed]=useState(false);
+  const [plan,inspect]=useState<ModelPlan>(),[sending,busy]=useState(false);
   const [progress,advance]=useState(0),[running,run]=useState(false);
   const [report,preview]=useState<Turn & {title:string}>(),[error,warn]=useState("");
   const [saving,save]=useState(false),[saved,finish]=useState("");
@@ -88,13 +98,22 @@ export default function ResearchReport(props:Props){
     el.showModal();
     return ()=>{job.current?.abort();el.close()};
   },[]);
+  async function discover(){
+    load(true);warn("");
+    try{listModels(await models())}
+    catch(e){warn(showError(e))}
+    finally{load(false)}
+  }
   async function generate(){
-    if(running||!papers.length)return;
+    if(job.current||!papers.length)return;
     const controller=new AbortController();
     job.current=controller;run(true);advance(0);warn("");
     try{
-      const turn=await buildLibraryReport(ws,libraryId,papers,{scope:label,title:heading,keywords:terms},controller.signal,advance);
-      if(!controller.signal.aborted)preview({...turn,title:heading});
+      const {local,cards}=await prepareLibraryReport(ws,libraryId,papers,{scope:label,title:heading,keywords:terms,fullReading:ai&&fullReading},controller.signal,advance);
+      if(controller.signal.aborted)return;
+      if(!ai){preview({...local,title:heading});return}
+      const config={model:model.trim(),question:question.trim(),limit,title:heading,keywords:terms,fullReading};
+      inspect({config,local,batches:planReports(cards,config)});
     }catch(e){if(!controller.signal.aborted)warn(showError(e))}
     finally{run(false);job.current=null}
   }
@@ -108,8 +127,12 @@ export default function ResearchReport(props:Props){
     }catch(e){warn(showError(e)+" 可先下载 Markdown，预览会保留。")}
     finally{save(false)}
   }
+  function abandon(){
+    if(partial&&!window.confirm("离开会清除已完成的批次，再次分析可能重复计费。确定离开吗？"))return false;
+    changed(false);return true;
+  }
   function dismiss(){
-    if(saving)return;
+    if(saving||sending||!abandon())return;
     job.current?.abort();close();
   }
   function toggle(ids:string[],value:boolean){
@@ -118,14 +141,25 @@ export default function ResearchReport(props:Props){
     pick(next);
   }
   return createPortal(<dialog className="lr-dialog" aria-label="全库研究分析" ref={dialog}
-    onCancel={e=>{e.preventDefault();dismiss()}} data-reading={!!report}>
+    onCancel={e=>{e.preventDefault();dismiss()}} data-reading={!!report||!!plan}>
     <div className="lr-head">
       <div><h2><ChartNoAxesColumn/>全库研究分析</h2>
-        <small>本机处理 · 不调用模型 · 不发送论文</small></div>
-      <button disabled={saving} onClick={dismiss} aria-label="关闭全库研究分析"><X/></button>
+        <small>{ai?(report?"模型报告 · "+report.model:plan?"发送预览 · 确认后才请求模型":"先在本机整理 · 确认后发送文本给模型"):"本机处理 · 不调用模型 · 不发送论文"}</small></div>
+      <button disabled={saving||sending} onClick={dismiss} aria-label="关闭全库研究分析"><X/></button>
     </div>
+    {plan?<ReportPreview plan={plan} reset={()=>{if(abandon())inspect(undefined)}} busy={busy} onProgress={()=>changed(true)} complete={value=>{
+      try{localStorage.setItem("desk-report-model",value.model)}catch{/* optional preference */}
+      changed(false);inspect(undefined);preview(value);
+    }}/>:<>
     {report?<ReportBody {...props} text={report.answer} sources={report.sources}/>:
     <div className="lr-form">
+      <fieldset disabled={running}>
+        <legend>分析方式</legend>
+        <div className="lr-mode">
+          <label data-current={ai}><input type="radio" name="report-mode" checked={ai} aria-label="大模型分析" onChange={()=>{useAI(true);warn("")}}/>大模型分析</label>
+          <label data-current={!ai}><input type="radio" name="report-mode" checked={!ai} aria-label="仅本地整理" onChange={()=>{useAI(false);warn("")}}/>仅本地整理</label>
+        </div>
+      </fieldset>
       <fieldset disabled={running}><legend>分析范围</legend>
         <div className="lr-scope">{options.map(([id,name,count])=>
           <label key={id} data-current={scope===id}>
@@ -141,14 +175,36 @@ export default function ResearchReport(props:Props){
             {!list.length&&<small>没有匹配文献</small>}</section>
         </div>}
         <div className="lr-summary"><BookOpen/><span>共 {papers.length} 篇，当前索引中 {analyzed} 篇有深度解析。生成时重新读取磁盘稿，缺稿会标明。</span></div>
+        {ai&&<label className="lr-field">研究问题
+          <textarea aria-label="研究问题" value={question} onChange={e=>ask(e.target.value)} maxLength={2500} rows={3} placeholder="描述想比较的问题、证据或研究假设"/>
+        </label>}
         <label className="lr-field">报告标题<input aria-label="报告标题" value={title} maxLength={120} placeholder={heading} onChange={e=>edit(e.target.value)}/></label>
         <label className="lr-field">关注关键词（可选）
           <input aria-label="关注关键词" value={keywords} maxLength={250} placeholder="例如：催促，澄清，urgency，clarification" onChange={e=>focus(e.target.value)}/>
           <small>用逗号分隔。额外检索题录、摘要、解析和已索引的 PDF，任一词命中即列出，保留整个分析范围。</small>
         </label>
+        {ai&&<div className="lr-model">
+          <label className="lr-attach"><input type="checkbox" checked={fullReading} onChange={e=>attach(e.target.checked)}/>
+            附加完整研读稿正文
+          </label>
+          <small>{fullReading?"将附加每篇可用的 analysis.md 原文，包括外部编辑过的内容。请求次数和费用可能增加，请逐批核对。":"默认发送逐篇要点。需要核对方法和实验细节时，可附加完整解析。不会上传 PDF 文件。"}</small>
+          <div><label htmlFor="lr-model-name">报告模型</label>
+            <div><input id="lr-model-name" aria-label="报告模型" value={model} maxLength={400} onChange={e=>choose(e.target.value)}/>
+              <button disabled={loading} onClick={()=>void discover()}>{loading?"读取中…":"读取模型"}</button>
+            </div>
+          </div>
+          <label>单次输入上限<select aria-label="单次输入上限" value={limit} onChange={e=>budget(+e.target.value)}>
+            {[16000,48000,96000].map(n=><option key={n} value={n}>{n.toLocaleString()} 字符</option>)}
+          </select></label>
+          {!!choices.length&&<select className="lr-available" aria-label="可用模型" value={choices.includes(model)?model:""} onChange={e=>choose(e.target.value)}>
+            <option disabled value="">从 {choices.length} 个可用模型中选择</option>
+            {choices.map(m=><option key={m} value={m}>{m}</option>)}
+          </select>}
+          <small>可输入网关模型名或 ollama:模型名。字符数不等于 Token，请为模型输出预留上下文。</small>
+        </div>}
         <div className="lr-about"><strong><FileText/>报告内容</strong>
           <p>方向分布与主题关联、方法及实验对照、待核分歧、候选问题与最小实验、逐篇证据索引。</p>
-          <small>按本地规则提取和归组，不读取个人笔记。建议与原文页码需人工复核。</small></div>
+          <small>{ai?"逐篇提取题录、摘要、研读稿与关键词命中片段。仅发送确认过的文字，不读取独立的个人笔记或历史对话。网关可能转发并计费。":"按本地规则提取和归组，不读取个人笔记。建议与原文页码需人工复核。"}</small></div>
       </fieldset>
     </div>}
     {error&&<div role="alert">{error}</div>}
@@ -160,8 +216,10 @@ export default function ResearchReport(props:Props){
         <button onClick={()=>downloadMD(report.title,report.answer)}><Download/>下载 Markdown</button>
         {saved?<button className="primary" onClick={dismiss}>完成</button>:
           <button className="primary" disabled={saving} onClick={()=>void store()}><Save/>{saving?"正在保存…":"保存 Markdown"}</button>}</>:
-      <><small>先预览，确认后另存为新文件</small><button className="primary" disabled={!papers.length} onClick={()=>void generate()}>
-        <ChartNoAxesColumn/>生成报告</button></>}
+      <><small>{ai?"预览仅在本机进行，不调用模型":"先预览，确认后另存为新文件"}</small>
+        <button className="primary" disabled={!papers.length||ai&&(!model.trim()||!question.trim()||loading)} onClick={()=>void generate()}>
+        <ChartNoAxesColumn/>{ai?"预览发送内容":"生成报告"}</button></>}
     </div>
+    </>}
   </dialog>,document.body);
 }

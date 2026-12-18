@@ -20,7 +20,7 @@ globalThis.fetch=async(url,init)=>{
   assert.equal(url,"http://127.0.0.1:3425/v1/responses");
   const {model,input}=JSON.parse(init.body);
   const pdf=input[0].content.some(item=>item.type==="input_file");
-  requests.push({pdf,input});
+  requests.push({pdf,input,model});
   return Response.json({model,status:"completed",usage:{input_tokens:23,output_tokens:12},output_text:pdf?
     "论文原题：Action Repair\n## 摘要中译\n测试摘要\n## 论文概览\n研究失败任务的恢复。\n## 论文解析\n### 失败恢复\n示例操作 $4/10=40$ 个百分点 [图 2 · 第 1 页](#page=1 \"chart text\")\n### 分类建议\n主类：机器人运动控制\n研究主题：任务重试、状态还原\n核心问题：发生中断，如何恢复？\n技术机制：任务回退\n研究环境：浏览器\n评测平台：ExampleBench\n关联方向：状态追踪、环境、仿真与世界模型、部署、成本与安全；自测、组合\n研究类型：消融实验":
     "### 对比结果\n模拟分析。证据来自第一份材料 [1]，需要进一步验证。"});
@@ -148,6 +148,7 @@ try {
   await shot("atlas-pending");
   const report=page.getByRole("dialog",{name:"全库研究分析"});
   await button("全库研究分析").click();
+  await report.getByRole("radio",{name:"仅本地整理",exact:true}).check();
   assert(await report.getByRole("radio",{name:"当前筛选结果"}).isChecked());
   await report.getByLabel("关注关键词").fill("未命中的词，任务回退");
   await button("生成报告",report).click();
@@ -215,6 +216,7 @@ try {
     for(const title of picked)await page.getByLabel("选择来源 "+title,{exact:true}).check();
     const scope=picked.length?"已选文献":"全部文献", title=scope+"离线报告";
     await button("全库研究分析",desk).click();
+    await report.getByRole("radio",{name:"仅本地整理",exact:true}).check();
     assert(await report.getByRole("radio",{name:scope,exact:true}).isChecked());
     await report.getByLabel("报告标题").fill(title);
     await button("生成报告",report).click();
@@ -321,6 +323,29 @@ try {
   await button("关闭解析任务").click();
   await count(2);
   assert.equal(requests.length,3);
+  await button("全库研究分析",desk).click();
+  assert(await report.getByRole("radio",{name:"大模型分析",exact:true}).isChecked());
+  const question="哪些证据可以区分失败恢复与人工接管？",model="mock/research-report";
+  await report.getByLabel("研究问题",{exact:true}).fill(question);
+  await report.getByLabel("报告模型",{exact:true}).fill(model);
+  await report.getByLabel("附加完整研读稿正文").check();
+  await button("预览发送内容",report).click();
+  const prompt=await report.locator(".lr-preview pre").textContent();
+  assert(prompt.includes(question));
+  assert(prompt.includes("### 失败恢复"));
+  for(const [i,title] of names.entries())assert.equal(prompt.includes(title),i<2,title);
+  assert.equal(requests.length,3);
+  await button("确认发送并分析",report).click();
+  await button("保存 Markdown",report).click();
+  await report.getByText(/已保存/).first().waitFor();
+  assert.equal(requests.length,4);
+  assert.equal(requests[3].model,model);
+  assert(!requests[3].pdf);
+  assert.equal(requests[3].input[0].content[0].text,prompt);
+  const reportId=await page.evaluate(async()=>(await (await import("/src/storage.ts")).openWorkspace()).reports[0].id);
+  const reportText=await readFile(join(root,record[0],"research",reportId+".md"),"utf8");
+  assert(!reportText.includes("未调用模型"));
+  assert.match(reportText,/模拟分析。证据来自第一份材料 \[1\]\(#source-1\)/);
   await page.reload();
   await nav("AI 助手");
   await page.setViewportSize({width:390,height:844});
@@ -348,13 +373,14 @@ try {
   assert.deepEqual(await restored.evaluate(async()=>{
     const ws=await (await import("/src/storage.ts")).openWorkspace();
     return [ws.reports.length,ws.atlasSpaces.length,ws.chats[0].turns.length,ws.directions.length,ws.directions.at(-1).aliases];
-  }),[3,1,2,13,["自测、组合","新名称"]]);
+  }),[4,1,2,13,["自测、组合","新名称"]]);
   const other=await restored.evaluate(async()=> (await import("/src/storage.ts")).currentId());
   assert.notEqual(other,record[0]);
   assert.match(await readFile(join(root,other,"research",record[1]+".md"),"utf8"),/外部补注/);
-  assert.equal(requests.length,3);
+  assert.equal(await readFile(join(root,other,"research",reportId+".md"),"utf8"),reportText);
+  assert.equal(requests.length,4);
   assert.deepEqual(errors,[]);
-  console.log("PASS: synthetic PDFs, offline research reports, scoped preview, batch, pending and approved Atlas facets, sourced multi-turn chat, topic, external Markdown, backup restore, mobile, dark.");
+  console.log("PASS: synthetic PDFs, offline and mock-model research reports, scoped preview, batch, pending and approved Atlas facets, sourced multi-turn chat, topic, external Markdown, backup restore, mobile, dark.");
 } catch(e){
   await shot("assistant-error").catch(()=>{});
   console.error(errors);

@@ -184,7 +184,7 @@ export default function AssistantDesk(props:Props) {
           <div className="ai-tools-meta"><span>{docs.length} / {ids.length} 已精读</span><button onClick={()=>launch([])}><History/>任务记录</button></div>
           <progress max={Math.max(ids.length,1)} value={docs.length}/>
           <button className="ai-tool" aria-label="全库研究分析" disabled={busy} onClick={()=>showAnalysis(true)}>
-            <i><ChartNoAxesColumn/></i><span>全库研究分析<small>全库或选篇 · 本地报告</small></span><ChevronRight/></button>
+            <i><ChartNoAxesColumn/></i><span>全库研究分析<small>全库或选篇 · 模型综述</small></span><ChevronRight/></button>
           <button className="ai-tool" disabled={busy} onClick={()=>showQuality(true)}>
             <i><ListChecks/></i><span>质量检查<small>全库或已选 · 本机核对原文与解析</small></span><ChevronRight/></button>
           {pending.length>0&&<button onClick={()=>check(true)} className="ai-review"><Tags/>审核分类建议 · {pending.length}</button>}

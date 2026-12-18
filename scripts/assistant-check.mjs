@@ -99,6 +99,34 @@ try {
   await assert.rejects(retrieve(ws,ids,"handoff",{...options,signal:AbortSignal.abort()}),{name:"AbortError"});
   assert.equal(upstream.length,0);
 
+  const {planReports,synthesisPrompt,modelReport}=await vite.ssrLoadModule("/src/modelReport.ts");
+  const config={model,question:"接管后哪些步骤需要复核？",title:"接管与恢复",limit:32000,keywords:["接管"]};
+  const numbers=Array.from({length:290},(_,i)=>i+1);
+  const cards=numbers.map(n=>"样本-"+n+"｜"+"接管案例的恢复条件".repeat(100));
+  const batches=planReports(cards,config);
+  assert.ok(batches.length>1);
+  assert.deepEqual(batches.flatMap(batch=>batch.ids),numbers);
+  for(const batch of batches){
+    assert.ok(batch.prompt.length<=config.limit);
+    const included=Array.from(batch.prompt.matchAll(/样本-(\d+)｜/g),m=>Number(m[1]));
+    assert.deepEqual(included,batch.ids);
+  }
+  assert.ok(batches.at(-1).prompt.includes("样本-290｜"));
+  const answers=batches.map((batch,i)=>"## 批次证据-"+i+"号\n\n["+batch.ids[0]+"] "+"模拟发现".repeat(1000));
+  const summary=synthesisPrompt(batches,answers,config);
+  assert.ok(summary.prompt.length<=config.limit);
+  answers.forEach((_,i)=>assert.ok(summary.prompt.includes("批次证据-"+i+"号")));
+  const localDraft={format:"library",sources:numbers.map(n=>({paperId:"id"+n})),answer:"# 样本\n\n## 研究概览\n\n证据索引"};
+  const final=modelReport({local:localDraft,config,batches},answers.map(text=>({text})),{batch:summary,reply:{text:"结论 [1] [2] [999]"}},batches.length+1);
+  assert(final.answer.includes("结论 [1](#source-1) 〔未核编号 2〕 〔未核编号 999〕"));
+  assert(final.answer.includes("证据索引"));
+  assert.throws(()=>synthesisPrompt(batches,answers.slice(1),config));
+  assert.throws(()=>planReports(["长文".repeat(20000)],config));
+  const one=planReports([cards[0]],config);
+  assert.equal(one.length,1);
+  assert.ok(one[0].prompt.includes(config.question));
+  assert.equal(upstream.length,0);
+
   const vectorOptions={...options,balanced:false,semantic:true};
   const translated=await retrieve(ws,ids,"跨语检索",vectorOptions);
   assert.ok(translated.some(e=>e.kind==="PDF 原文" && e.text.includes("handoff")));
