@@ -157,9 +157,14 @@ async function preview(input) {
         throw invalid("本机题名校验信息无效，请重新预览。");
       sources.set(file.hash, { title, firstPage, requireTitle: firstPage.trim().length >= 80 && prompt.includes("论文原题：") });
     }
+    // A pending reservation can become a success under the same receipt ID.
+    // Only a settled, most recent failure is eligible for grouped retry.
+    const running = active.has(path + file.hash);
+    const retryable = !running && !!last && ["review","failed"].includes(last.status)
+      && past.find(r => r.hash === file.hash)?.id === last.id;
     list.set(file.hash, {
       hash: file.hash, pages: file.pages, previous: last?.id, status: last?.status,
-      blocked: Boolean(last && file.repeat !== last.id),
+      running, retryable, blocked: running || Boolean(last && file.repeat !== last.id),
     });
   }
   const ticket = randomUUID();

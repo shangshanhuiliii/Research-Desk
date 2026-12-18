@@ -86,6 +86,7 @@ try {
   await call(route(stale.ticket, 0), pdfs[0], 409);
   const resume = await call("preview", plan);
   assert.equal(resume.files[0].blocked, true);
+  assert.equal(resume.files[0].retryable, false);
   assert.equal(resume.files[1].blocked, false);
   fail = true;
   const uncertain = await call(route(resume.ticket, 1), pdfs[1]);
@@ -244,6 +245,11 @@ try {
   await call("run/"+queueWithTimeout.ticket+"/"+batch.files[5].hash,docs[5],409);
   const next=await call("preview",{ ...mixed, timeoutMinutes:60 });
   assert.deepEqual(next.files.map(f=>f.blocked),[true,true,true,true,true,false]);
+  assert.deepEqual(next.files.map(f=>f.retryable),[true,false,true,true,true,false]);
+  const recheck=await call("preview",{...mixed,files:mixed.files.map((f,i)=>({
+    ...f,repeat:next.files[i].retryable?next.files[i].previous:undefined
+  }))});
+  assert.deepEqual(recheck.files.map(f=>f.blocked),[false,true,false,false,false,false]);
   assert.equal(calls.length,startCount+5);
   fail=false;
   replyText=answer;

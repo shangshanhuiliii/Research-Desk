@@ -9,7 +9,7 @@ import { splitAnalysis } from "./analysisMarkdown.mjs";
 
 export type FilePlan = {
   hash: string; pages: number; previous?: string;
-  blocked: boolean; status?: Receipt["status"];
+  blocked: boolean; running?:boolean; retryable?:boolean; status?: Receipt["status"];
 };
 export type Preview = {
   directions?:string[];

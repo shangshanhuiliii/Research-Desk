@@ -55,7 +55,7 @@ const server = await createServer({
     load(id){ if(id==="/fixture.jsx")return harness; },
   }],
 });
-let browser, release, calls=0;
+let browser, release, calls=0, recoveredGateway=false;
 const sent=[];
 const original = globalThis.fetch;
 globalThis.fetch = async (url, init) => {
@@ -63,7 +63,7 @@ globalThis.fetch = async (url, init) => {
   const { model,input } = JSON.parse(init.body);
   sent.push(input[0].content[1].text);
   if(++calls===1) await new Promise(resolve => { release=resolve; });
-  return Response.json({model,status:"completed",output_text:model==="fixture/unreadable"
+  return Response.json({model,status:"completed",output_text:model==="fixture/unreadable" && !recoveredGateway
     ? "## 论文概览\n无法读取 PDF，只收到 [attachment application/pdf]。\n## 论文解析\n无法读取。"
     : "## 摘要中译\n测试摘要\n## 论文概览\n测试概览\n## 论文解析\n### 研究背景\n测试正文\n### 分类建议\n主类：测试",
     usage:{input_tokens:102,output_tokens:21}});
@@ -171,7 +171,9 @@ try {
   await paper(0).uncheck();
   await page.getByLabel("跳过已有解析").uncheck();
   await button("预览发送内容").click();
-  await button("确认发送 0 份").waitFor();
+  await button("允许此篇重新计费").first().waitFor();
+  assert.equal(await button("确认发送 0 份").count(),0);
+  assert.equal(await button("允许重试").count(),0);
   assert.deepEqual(plans.at(-1).files.map(f=>f.hash),hashes.slice(1));
   assert.equal(await button("允许此篇重新计费").count(),2);
   assert.ok(await page.locator(".at-scroll").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
@@ -194,7 +196,9 @@ try {
   await page.getByLabel("每篇附加任务").fill("");
   await button("预览发送内容").click();
   await button("允许此篇重新计费").waitFor();
-  assert.ok(await button("确认发送 0 份").isDisabled());
+  assert.equal(await button("确认发送 0 份").count(),0);
+  await button("允许此篇重新计费").click();
+  await button("确认发送 1 份").waitFor();
   assert.equal(calls,3);
   await button("返回调整").click();
   await page.getByLabel("每篇附加任务").fill("比较所有对照实验");
@@ -262,6 +266,23 @@ try {
       boxes=>boxes.map(box=>box.getAttribute("aria-label")).sort());
   }
   assert.deepEqual(await selected(),["选择文献 Example 0","选择文献 Example 1","选择文献 Example 2"]);
+  // Same model, same prompt, no draft. One action rebuilds a billable preview;
+  // no PDF leaves the client before the user confirms. Changing limits revokes it.
+  await button("预览发送内容").click();
+  await button("允许重试 3 篇并预览").click();
+  await button("确认发送 3 份").waitFor();
+  assert.equal(calls,start+3);
+  assert.equal(new Set(plans.at(-1).files.map(f=>f.repeat)).size,3);
+  assert.equal(await page.getByText("将重发",{exact:true}).count(),3);
+  await button("返回调整").click();
+  await page.getByLabel("本轮请求上限").fill("1");
+  await button("预览发送内容").click();
+  await button("允许重试 3 篇并预览").click();
+  await button("确认发送 1 份").waitFor();
+  assert.equal(await page.getByText("将重发",{exact:true}).count(),1);
+  assert.equal(calls,start+3);
+  await button("返回调整").click();
+  await page.getByLabel("本轮请求上限").fill("5");
   await page.getByLabel("Responses 模型").fill("fixture/readable");
   await button("仅选 Example 1").click();
   await button("预览发送内容").click();
@@ -276,6 +297,21 @@ try {
   await button("重新解析异常文献").click();
   assert.deepEqual(await selected(),["选择文献 Example 0","选择文献 Example 2"]);
   assert.equal(calls,start+4);
+  await page.getByLabel("Responses 模型").fill("fixture/unreadable");
+  await button("预览发送内容").click();
+  await button("仅允许此篇重试并预览").first().click();
+  await button("确认发送 1 份").waitFor();
+  await button("允许重试 1 篇并预览").click();
+  await button("确认发送 2 份").waitFor();
+  assert.equal(calls,start+4);
+  recoveredGateway=true;
+  await button("确认发送 2 份").click();
+  await page.getByText(/本轮结束。已保存 2 篇/).waitFor();
+  assert.equal(calls,start+6);
+  assert.deepEqual(runs.slice(-2).sort(),[isolatedHashes[0],isolatedHashes[2]].sort());
+  await page.reload();
+  await page.getByText(/当前库共 6 次/).waitFor();
+  assert.equal(await button("重新解析异常文献").count(),0);
   console.log("OK: isolated UI, quality pause, explicit retry, selection, preview invalidation, explicit resume, manual start, pause, parallel resume, templates, extra task, edition, skip, repeat guard, prompt parity, reader link");
 } finally {
   release?.();
