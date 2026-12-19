@@ -7,6 +7,13 @@
 - `scripts/publications.mjs` 同时接入开发、预览和正式服务。GET 读取当前库的 `publications.json`，POST 查询单份题录，按库串行写入临时文件后替换索引。文件以 PDF 的 SHA-256 为键，在 `YDT_PDF_ROOT` 或默认文献库下按库隔离，不纳入 Git。
 - `scripts/publication-lookup.mjs` 只向预设的题录服务查询标识符或题名，在本机匹配作者、题名及出版类型。设置 `YDT_PUBLICATION_NETWORK=off` 可关闭服务端联网查询。`src/publicationData.mjs` 统一校验与合并规则，保留更强来源。每份结果先写磁盘，再分批同步至附件缓存。整库 ZIP 包含已同步的题录，旧备份仍可恢复。
 
+## Atlas 发表统计
+
+- `src/AtlasDesk.tsx` 将当前库或专题的文献、主方向和当前 PDF 版本的题录传给 `src/atlasStats.ts`。统计只在统计页或相关结果列表中计算，独立于文献探索的搜索框和勾选项。
+- 先用标准化的正式 DOI 建立分组，再通过 arXiv 编号关联缺少 DOI 的记录。一个预印本有多个不同正式 DOI 时保留各个 DOI，避免传递合并。优先使用更强的发表证据，再比较版本号和核对时间。无标识符时按文献 ID 区分。
+- `src/AtlasStatistics.tsx` 根据同一份数据绘制概况、年份、状态、渠道和研究方向。点击后把分组条件交给文献探索重新计算 ID 集合，允许进一步筛选、阅读、比较或建立专题。切换文献库或专题时重置统计范围。
+- 视图不写入论文，不额外存储聚合结果，不引入图表库、模型调用或新的联网请求。
+
 ## 其他模块
 
 参见[研读工作区](docs/architecture/论文研读工作区.md)、[磁盘稿件](docs/architecture/数据存储与版本管理.md)、[整篇精读](docs/architecture/AI解析流程.md)和[跨论文研究与迁移](docs/architecture/跨论文研究与迁移.md)。
