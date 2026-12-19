@@ -1,5 +1,11 @@
 # 研读台架构导读
 
+## 想法库
+
+- [IdeaBank](src/IdeaBank.tsx) 由工作空间导航打开，按当前文献库加载。允许独立创建，关联本库论文后可通过已有工作区写入器复制为 ResearchQuestion。用同一 ID 识别已复制的条目。
+- [ideaFiles](src/ideaFiles.ts) 使用文件头记录阶段、标签、星标、论文 ID 和时间。Markdown 分区存放原话、问题、查新、实验和笔记。只识别固定的章节标记，正文可以有自己的标题。获取列表后按库写入现有研读缓存，离线回退只读。
+- [本机研读服务](scripts/readings.mjs) 提供 `/api/readings/<library>/ideas` 列表和 `ideas/<UUID>.md` 文档。首次写入防重名，更新携带文件 SHA-256 作为 If-Match，按库目录串行核对后原子替换。备份按文件校验并在新库重建。
+
 ## Atlas 发表信息
 
 - `src/publications.ts` 管理当前文献库的查询队列。普通 PDF 导入和首次 Atlas 迁移登记新附件，全文索引完成后按指纹去重、依次查询。切库取消旧队列。打开现有库只读取本机索引，不触发外部检索。
