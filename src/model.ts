@@ -1,5 +1,5 @@
 export type Status = "待读" | "在读" | "已读";
-export type Area = "home" | "import" | "inbox" | "assistant" | "atlas" | "library" | "projects" | "notes";
+export type Area = "home" | "import" | "inbox" | "assistant" | "atlas" | "ideas" | "library" | "projects" | "notes";
 export interface Paper {
   atlas?:Record<string,string>;
   id: string;

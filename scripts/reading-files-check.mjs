@@ -60,6 +60,22 @@ try {
     return [cached.offline,cached.analysis];
   }),[true,"# Final"]);
   await page.context().setOffline(false);
+  const idea = await page.evaluate(async () => {
+    const url = "/api/readings/" + args[0] + "/ideas", id = crypto.randomUUID();
+    const headers = { "X-Research-Workspace": "readings" };
+    const put = (body, match) => fetch(url + "/" + id + ".md", {
+      method: "PUT", body, headers: match ? { ...headers, "If-Match": match } : headers,
+    });
+    const initial = await (await put("# 初稿")).json();
+    const edited = await (await put("# 修订", initial.sha256)).json();
+    const conflicts = [(await put("覆盖")).status, (await put("过期", initial.sha256)).status];
+    const list = async path => (await (await fetch(path, {headers})).json()).items;
+    return {id, conflicts, current: await list(url), revision: edited.sha256,
+      other: await list("/api/readings/" + crypto.randomUUID() + "/ideas")};
+  });
+  assert.deepEqual(idea.conflicts, [409,409]);
+  assert.deepEqual(idea.other, []);
+  assert.deepEqual(idea.current, [{id:idea.id, markdown:"# 修订", revision:idea.revision}]);
   const download = page.waitForEvent("download");
   await page.evaluate(()=>b.exportBackup());
   await page.locator("input").setInputFiles(await (await download).path());
@@ -68,6 +84,7 @@ try {
     return s.currentId();
   });
   assert.notEqual(restored,id);
+  assert.equal(await readFile(join(temp,restored,"ideas",idea.id+".md"),"utf8"),"# 修订");
   const newFolder = join(temp,restored,paper,"readings",hash);
   for (const name of ["analysis.md","raw.md","history/"+result[1]+"/analysis.md","figures/图1.png"])
     assert.deepEqual(await readFile(join(folder,name)), await readFile(join(newFolder,name)));
@@ -88,7 +105,7 @@ try {
     await run(); await run();
     return [cleared,!!stale,await indexed()];
   }),[true,false,"New"]);
-  console.log("OK: external conflict, offline cache, history, figures, isolated ZIP restore, revision-specific discard");
+  console.log("OK: external conflict, offline cache, history, figures, idea revisions and isolation, ZIP restore, revision-specific discard");
 } finally {
   await browser?.close();
   await server.close();

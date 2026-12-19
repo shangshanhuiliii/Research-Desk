@@ -2,7 +2,7 @@ import { syncMissingReadings } from "./readingIndex";
 import { PublicationContext, usePublicationController } from "./publications";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  House, Network, Sparkles,
+  House, Network, Sparkles, Lightbulb,
   Inbox as InboxIcon,
   LibraryBig,
   Folder,
@@ -35,6 +35,7 @@ import { RagSettings } from "./RagSettings";
 import { openReaderTab } from "./ReaderWindow";
 import { useAppTheme, useNotice, workspaceShortcut } from "./windowUi";
 import Home from "./Home";
+import IdeaBank from "./IdeaBank";
 import AtlasImport from "./AtlasImport";
 import AtlasDesk from "./AtlasDesk";
 import AssistantDesk from "./AssistantDesk";
@@ -68,6 +69,7 @@ const nav = [
   { id: "library", name: "文献库", icon: LibraryBig },
   { id: "assistant", name: "AI 助手", icon: Sparkles },
   { id: "atlas", name: "Atlas", icon: Network },
+  { id: "ideas", name: "想法库", icon: Lightbulb },
   { id: "projects", name: "项目", icon: Folder },
   { id: "notes", name: "笔记", icon: NotebookPen },
 ] as const;
@@ -91,7 +93,7 @@ export default function App() {
   const [reportId,openReport]=useState<string>();
   const [aiStart,startAI] = useState<{library:string; ids:string[]; question?:string; context?:string; key:number}>();
   const [drawer,showDrawer] = useState<typeof aiStart>();
-  const [area, setArea] = useState<Area>("home"),
+  const [area, setArea] = useState<Area>(()=>location.hash==="#ideas" ? "ideas" : "home"),
     [special, setSpecial] = useState(""),
     [query, setQuery] = useState(""),
     [projectId, setProjectId] = useState<string | null>(null);
@@ -193,6 +195,7 @@ export default function App() {
     if (a !== area) {showDrawer(undefined);startAI(undefined);openReport(undefined)}
     if (a !== area && contentRef.current)
       contentRef.current.scrollTop = 0;
+    if (a==="ideas" || location.hash==="#ideas") history.replaceState(null,"",location.pathname+location.search+(a==="ideas"?"#ideas":""));
     setArea(a);
     setSpecial(s);
     setModal(null);
@@ -558,6 +561,7 @@ export default function App() {
           ) : (
             <PublicationContext.Provider value={publications}>
             <div className={area==="atlas" || area==="assistant" ? "content showing-atlas" : "content"} ref={contentRef} key={libraryId}>
+              {area==="ideas" && <IdeaBank {...common}/>}
               {area==="assistant" && <AssistantDesk key={aiStart?.key??libraryId} {...{ws,libraryId,change,notify,onImport}}
                 initial={aiStart?.library===libraryId?aiStart:undefined} atlas={id=>{go("atlas");openReport(id)}}/>}
               {drawer?.library===libraryId && <AssistantDrawer key={drawer.key} {...{ws,libraryId,change,notify}} ids={drawer.ids} question={drawer.question} context={drawer.context}

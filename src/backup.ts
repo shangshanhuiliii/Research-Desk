@@ -260,6 +260,7 @@ async function versionPaths(workspace: Workspace) {
 }
 
 function validReading(name: string, versions: Set<string>) {
+  if (name.startsWith("ideas/")) return /^ideas\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.md$/.test(name);
   if(name.startsWith("research/")) return versions.has(name);
   const [paper, hash, ...parts] = name.split("/");
   if (!versions.has(paper + "/" + hash)) return false;

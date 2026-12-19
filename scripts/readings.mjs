@@ -9,6 +9,7 @@ const defaultRoot = fileURLToPath(new URL("../文献库", import.meta.url));
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const sha = /^[0-9a-f]{64}$/;
 const isPaper = id => uuid.test(id) || sha.test(id);
+const libraryDoc = name => name?.endsWith(".md") && uuid.test(name.slice(0, -3));
 const documents = ["abstract", "overview", "analysis", "raw"];
 const isDoc = name => documents.some(key => name === key + ".md");
 const isPicture = name => /^[\p{L}\p{N}_-][\p{L}\p{N}._ -]{0,115}\.(?:png|jpe?g|webp|gif)$/iu.test(name)
@@ -49,6 +50,11 @@ async function readRegular(path) {
   return readFile(path);
 }
 
+function decodeMarkdown(data) {
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(data); }
+  catch { throw new ApiError(422, "请将 Markdown 文件另存为 UTF-8 编码后再试。"); }
+}
+
 async function snapshot(folder) {
   const bytes = new Map();
   const docs = { abstract: "", overview: "", analysis: "" };
@@ -57,8 +63,7 @@ async function snapshot(folder) {
       const data = await readRegular(join(folder, key + ".md"));
       if (data === undefined) continue;
       bytes.set(key, data);
-      try { docs[key] = new TextDecoder("utf-8", { fatal: true }).decode(data); }
-      catch { throw new ApiError(422, "请将研读稿另存为 UTF-8 编码后再试。"); }
+      docs[key] = decodeMarkdown(data);
     }
   }
   docs.revision = bytes.size ? hashOf(JSON.stringify([...bytes].map(([key, data]) => [key, hashOf(data)]))) : "";
@@ -144,16 +149,28 @@ async function inventory(folder, prefix = []) {
   return entries;
 }
 
+async function libraryDocs(folder) {
+  if (!folder) return [];
+  const entries = await readdir(folder, { withFileTypes: true });
+  return entries.filter(file => file.isFile() && libraryDoc(file.name)).map(file => file.name);
+}
+
+async function listIdeas(folder) {
+  const items = [];
+  for (const name of await libraryDocs(folder)) {
+    const bytes = await readRegular(join(folder, name));
+    if (bytes) items.push({ id: name.slice(0, -3), markdown: decodeMarkdown(bytes), revision: hashOf(bytes) });
+  }
+  return { items };
+}
+
 async function listFiles(folder) {
   const files = [];
   if (!folder) return files;
   for (const paper of await readdir(folder)) {
-    if (paper === "research") {
+    if (paper === "research" || paper === "ideas") {
       const source = await locate(folder, [paper]);
-      for (const file of await readdir(source, {withFileTypes:true})) {
-        if (file.isFile() && file.name.endsWith(".md") && uuid.test(file.name.slice(0,-3)))
-          files.push("research/"+file.name);
-      }
+      for (const name of await libraryDocs(source)) files.push(paper + "/" + name);
       continue;
     }
     if (!isPaper(paper)) continue;
@@ -178,7 +195,7 @@ export async function moveReading(sourceFolder, targetFolder, hash) {
   });
 }
 
-async function saveAsset(req, path) {
+async function saveAsset(req, path, idea = false) {
   const chunks = [];
   let size = 0;
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
@@ -187,7 +204,23 @@ async function saveAsset(req, path) {
     chunks.push(chunk);
   }
   const bytes = Buffer.concat(chunks);
-  await createOnce(path, bytes);
+  if (idea) decodeMarkdown(bytes);
+  const expected = idea ? req.headers["if-match"] : undefined;
+  if (expected === undefined) {
+    await createOnce(path, bytes);
+  } else {
+    if (!sha.test(expected)) throw new ApiError(400, "想法版本号无效。");
+    const temp = path + "." + randomUUID() + ".tmp";
+    try {
+      await writeFile(temp, bytes, { flag: "wx" });
+      const previous = await readRegular(path);
+      if (!previous || hashOf(previous) !== expected)
+        throw new ApiError(409, "这条想法已在其他窗口或磁盘上更改，请重新载入后再保存。");
+      await rename(temp, path);
+    } finally {
+      await unlink(temp).catch(() => {});
+    }
+  }
   return { sha256: hashOf(bytes) };
 }
 
@@ -215,14 +248,19 @@ export async function handleReadings(req, res, next) {
           .map(({paper,hash,revision})=>({paper,hash,revision})),
       });
     }
-    // Reports belong to the library. Save immutable Markdown editions without overwriting external edits.
-    if (paper==="research" && hash?.endsWith(".md") && uuid.test(hash.slice(0,-3)) && !parts.length) {
-      const write=req.method==="PUT";
-      if(!write && req.method!=="GET") throw new ApiError(405,"不支持的专题操作。");
-      const folder=await locate(root,[id,paper],write);
-      if (write) return send(res,200,await serialize(folder,()=>saveAsset(req,join(folder,hash))));
-      const bytes=folder && await readRegular(join(folder,hash));
-      if(!bytes) throw new ApiError(404,"未找到专题文件。");
+    if (paper === "ideas" && hash === undefined && req.method === "GET") {
+      const folder = await locate(root, [id, paper]);
+      return send(res, 200, folder ? await serialize(folder, () => listIdeas(folder)) : { items: [] });
+    }
+    // Ideas can exist before any PDF. Reports remain immutable, even with If-Match.
+    if ((paper === "research" || paper === "ideas") && libraryDoc(hash) && !parts.length) {
+      const write = req.method === "PUT";
+      if (!write && req.method !== "GET") throw new ApiError(405, "不支持的文档操作。");
+      if (write) await dir(root, true);
+      const folder = await locate(root, [id, paper], write);
+      if (write) return send(res, 200, await serialize(folder, () => saveAsset(req, join(folder, hash), paper === "ideas")));
+      const bytes = folder && await readRegular(join(folder, hash));
+      if (!bytes) throw new ApiError(404, "未找到文档。");
       res.writeHead(200,{"Content-Type":"text/markdown; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"});
       return res.end(bytes);
     }
