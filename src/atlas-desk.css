@@ -13,7 +13,7 @@
   justify-content:space-between; padding:0 18px;
   border-bottom:1px solid var(--line); gap:16px;
 }
-.ga-head nav { align-self:stretch; gap:clamp(6px,1.3cqi,24px); }
+.ga-head nav { align-self:stretch; gap:clamp(6px,1.05cqi,22px); overflow-x:auto; scrollbar-width:thin; }
 .ga-head nav button {
   min-height:60px; padding:0 3px; border:0;
   border-radius:0; background:none; position:relative; white-space:nowrap; color:var(--muted);
@@ -177,7 +177,7 @@
 .ga-table th button { display:inline; border:0; background:none; color:var(--muted); padding:4px; vertical-align:middle; }
 .ga-table th .ga-link { font-weight:650; text-align:left; color:var(--accent); }
 .ga-mobile, .ga-back, .ga-scrim { display:none; }
-@container atlas (max-width:1190px) {
+@container atlas (max-width:1290px) {
   .ga-head { padding-inline:12px; }
   .ga-switcher select { max-width:148px; }
   .ga-actions button[aria-label="Atlas 我的收藏"] span { display:none; }
@@ -185,7 +185,7 @@
   .ga-topics > button { padding-inline:7px; gap:7px; }
   .ga-head nav button { font-size:13px; gap:6px; }
 }
-@container atlas (max-width:1060px) {
+@container atlas (max-width:1130px) {
   .ga-head nav button svg,.ga-actions button[aria-label="文献对比"] span,.ga-scope-start button span {display:none}
   .ga-head nav {gap:7px}
   .ga-scope {padding:7px 10px}
@@ -204,7 +204,7 @@
   .ga-scope-picker {max-width:42cqi}
   .ga-scope-start {flex:auto}
 }
-@container atlas (max-width:755px) {
+@container atlas (max-width:850px) {
   .ga-head { flex-direction:column; align-items:stretch; gap:6px; padding:0 9px 8px; }
   .ga-head nav { justify-content:space-between; gap:2px; }
   .ga-head nav button { min-height:43px; }

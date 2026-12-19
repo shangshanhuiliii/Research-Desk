@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { FolderOpen, FolderPlus, NotebookText, PencilLine, Sparkles, ArrowLeft, Bookmark, BookOpen, Boxes, Brain, ChartNoAxesColumn, CheckCircle,
+import { FolderOpen, FolderPlus, NotebookText, PencilLine, Sparkles, ArrowLeft, Bookmark, BookOpen, Boxes, Brain, ChartNoAxesColumn, ChartPie, CheckCircle,
   ChevronDown, Columns2, Compass, CornerDownRight, Database, Download, Focus,
   Import, Layers, LayoutGrid, LibraryBig, Lightbulb, ListFilter, MoreHorizontal,
   Network, PanelLeft, Plus, RefreshCw, Search, ShieldCheck, Shuffle, SlidersHorizontal,
@@ -22,6 +22,8 @@ import AtlasSpaceEditor from "./AtlasSpaceEditor";
 import AtlasSpaceSplit from "./AtlasSpaceSplit";
 import { atlasView, previousSpace, rememberSpace, type AtlasSpace } from "./atlasSpaces";
 import AtlasGraph from "./AtlasGraph";
+import AtlasStats from "./AtlasStatistics";
+import { atlasStats, defaultStats, subset, type Drill } from "./atlasStats";
 import AtlasIdeas from "./AtlasIdeas";
 import AtlasCompare from "./AtlasCompare";
 import OrganizePapers from "./OrganizePapers";
@@ -39,7 +41,7 @@ interface Props {
   busy:boolean; switchLibrary:(id:string)=>void;
 }
 const modes = [
-  ["library","文献探索", LibraryBig], ["map","主题图谱",Network],
+  ["library","文献探索", LibraryBig], ["stats","发表统计", ChartPie], ["map","主题图谱",Network],
   ["ideas","选题灵感",Lightbulb], ["reports","专题研究", NotebookText], ["index","扩展索引",Compass],
 ] as const;
 type Mode = typeof modes[number][0];
@@ -135,6 +137,9 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
   const [checked, setChecked] = useState<string[]>([]);
   const grid = useRef<HTMLDivElement>(null);
   const [mode,setMode]=useState<Mode>(initialReport ? "reports":"library");
+  const [statsOptions,setStatsOptions]=useState(defaultStats);
+  const [drill,setDrill]=useState<Drill>();
+  const statsScroll=useRef(0);
   const [f,set]=useState<Filters>(defaults);
   const [sort,setSort]=useState(sorts[0]);
   const [selected,select]=useState("");
@@ -189,7 +194,14 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
     return {keys,rows,categories,directions,labels,awaiting,related,resolve};
   },[source.papers,ws.papers,ws.reading,space,catalog]);
   const notes=useMemo(()=>new Set(ws.notes.filter(n=>n.paperId && byId.has(n.paperId) && n.kind!=="bookmark").map(n=>n.paperId)),[ws.notes,byId]);
-  const choices=useMemo(()=>known.rows.filter(r=>!f.cat||r.cat===f.cat),[known,f.cat]);
+  const stats=useMemo(()=>mode==="stats" || drill ? atlasStats(known.rows.map(({p,cat,info})=>({
+    id:p.id, cat, preview:info.labels.preview, pub:get(p,info.hash),
+  })),statsOptions) : undefined,[known,get,statsOptions,mode,drill]);
+  // Re-evaluate the clicked group against current records on publication or direction edits.
+  const choices=useMemo(()=>{
+    const ids=drill && stats && new Set(subset(stats.rows,drill.criteria).map(r=>r.id));
+    return known.rows.filter(r=>(!ids||ids.has(r.p.id))&&(!f.cat||r.cat===f.cat));
+  },[known,f.cat,drill,stats]);
   const facets=useMemo(()=>{
     if(!advanced)return [];
     const labels=choices.map(r=>r.info.labels);
@@ -266,7 +278,7 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
   const pickedSet=new Set(picked);
   const results=shown.map(r=>r.p.id);
   const allChecked=results.length>0 && results.every(id=>pickedSet.has(id));
-  const hasFilters=Object.values(f).some(Boolean);
+  const hasFilters=!!drill || Object.values(f).some(Boolean);
   const hasResults=mode==="library";
   const targets=hasResults ? (picked.length ? picked : results) : ws.papers.map(p=>p.id);
   const targetName=hasResults && picked.length ? "已选" : hasResults && hasFilters ? "筛选" : space ? "专题" : "全库";
@@ -276,6 +288,7 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
     setChecked([...next]);
   }
   function switchSpace(id:string) {
+    setStatsOptions(defaultStats);statsScroll.current=0;
     setScopeId(id); rememberSpace(libraryId,id); reset(); setChecked([]);
     expand(false); searchFilters(""); showCompare(false);
   }
@@ -296,6 +309,7 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
   const starred=ws.papers.filter(p=>p.favorite);
   const pending=ws.papers.filter(p=>p.inbox);
   const reset=(patch:Partial<Filters>={})=>{
+    setDrill(undefined);
     set({...defaults,...patch});select("");showTopics(false);showReading(false);setMode("library");
   };
   function filter(patch:Partial<Filters>) {
@@ -305,6 +319,7 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
     filter({sub:labelKey(value)===labelKey(f.sub) ? "" : value});
   }
   function switchEdition(id:string,hash:string) {
+    setDrill(undefined);
     setEditions(current=>({...current,[id]:hash}));
     // A different attachment can fall outside the current filters.
     set(defaults);select(id);showReading(true);
@@ -400,6 +415,10 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
     } catch(e){notify(onError(e))}
   };
   const navMode=(m:Mode)=>{setMode(m);showTopics(false);showReading(false)};
+  function viewGroup(group:Drill) {
+    reset();setDrill(group);expand(false);searchFilters("");setChecked([]);
+    requestAnimationFrame(()=>list.current?.focus({preventScroll:true}));
+  }
   const selection=compared.flatMap(id=>byId.get(id)??[]);
   return <main className="ga-desk" aria-label="Atlas">
     <div className="ga-head">
@@ -458,6 +477,10 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
           <button aria-label="对比已选文献" disabled={picked.length>4} title="最多同时对比 4 篇论文"
             onClick={()=>compare(picked,true)}><Columns2/>对比</button>
         </>}
+        {mode==="stats" && <div className="ga-stats-switch" role="group" aria-label="统计单位">
+          {[true,false].map(dedup=><button key={String(dedup)} aria-pressed={statsOptions.dedup===dedup}
+            onClick={()=>setStatsOptions(o=>({...o,dedup}))}>{dedup?"按论文去重":"按文献记录"}</button>)}
+        </div>}
         {hasResults && <button aria-label="更新发表信息" title="按当前筛选、勾选或全库核对发表信息" onClick={()=>showUpdate({})}>
           <RefreshCw/>{progress.running ? `查询中 ${progress.done}/${progress.total}` : "更新发表信息"}
           {!progress.running && progress.failed>0 && <span className="ga-pub-error">{progress.failed} 失败</span>}
@@ -467,9 +490,11 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
         {hasResults?<button className="ga-bulk-ai" disabled={!picked.length} onClick={()=>analyzeSelection(picked)}
           title={picked.length?"在 AI 助手中核对已选文献并分析":"请先勾选文献，或全选当前筛选结果"}>
           <Sparkles/>AI 分析所选 · {picked.length}</button>:
-          <button className="ga-bulk-ai" onClick={()=>navMode("library")}><Sparkles/>选择文献分析</button>}
+          mode!=="stats" && <button className="ga-bulk-ai" onClick={()=>navMode("library")}><Sparkles/>选择文献分析</button>}
       </div>
     </div>
+    {mode==="stats" && stats && <AtlasStats key={scopeId} data={stats} options={statsOptions}
+      change={patch=>setStatsOptions(o=>({...o,...patch}))} view={viewGroup} scroll={statsScroll}/>}
     {mode==="reports" && <AtlasReports library={source} initialReport={initialReport} key={scopeId} {...{ws,libraryId,change,notify,open,assist}}/>}
     {mode==="map" && <AtlasGraph key={scopeId} papers={ws.papers} labels={known.labels} order={known.keys} links={known.related} open={open} browse={(cat,tag,topic)=>reset(topic ? {cat,sub:tag||""} : {cat,tag:tag||""})}/>}
     {(mode==="ideas" || mode==="index") && <AtlasIdeas key={mode+scopeId}
@@ -492,6 +517,11 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
       </aside>
       <AtlasSpaceSplit side="topics" grid={grid}/>
       <section className="ga-middle" aria-label="Atlas 文献列表">
+        {drill && <div className="ga-stat-result">
+          <button onClick={()=>navMode("stats")}><ArrowLeft/>返回统计</button>
+          <span title={drill.name}>{drill.name}</span>
+          <button aria-label="移除统计筛选" title="移除统计筛选" onClick={()=>setDrill(undefined)}><X/></button>
+        </div>}
         <div className="ga-query">
           <button className="ga-mobile" aria-label="选择主题" onClick={()=>showTopics(true)}><PanelLeft/></button>
           <label><Search/><input type="search" aria-label="搜索 Atlas 文献" value={f.q} placeholder="论文、作者、会议、DOI…"

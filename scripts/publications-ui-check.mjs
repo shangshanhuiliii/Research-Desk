@@ -131,10 +131,10 @@ try {
   // Newer local metadata should sync without a POST, then survive loss of the local API.
   index[hashes[1]]={...publication(),doi:"10.1234/fixture",checkedAt:Date.now()+1};
   await page.reload();
-  await page.waitForFunction(async hash=>{
-    const ws=await (await import("/src/storage.ts")).openWorkspace();
-    return ws.files[hash].publication?.doi==="10.1234/fixture";
-  },hashes[1]);
+  await atlas();
+  await card(1).locator(".ga-entry").click();
+  await detail.locator('a[href="https://doi.org/10.1234/fixture"]').waitFor({state:"attached"});
+  assert.equal((await snapshot())[hashes[1]].doi,"10.1234/fixture");
   offline=true;
   await page.reload();
   await atlas();
@@ -164,6 +164,49 @@ try {
     page.waitForEvent("download"),
     page.evaluate(async()=> (await import("/src/backup.ts")).exportBackup())
   ]);
+
+  // Keep the backup fixture intact. Two versions of one conference paper and
+  // one journal paper exercise counts and the exact records behind each chart.
+  index[hashes[0]]=index[hashes[1]]={...publication(),year:2025,doi:"10.1234/fixture"};
+  index[hashes[2]]={...publication(),venue:"TMLR",type:"期刊论文",doi:"10.1234/journal"};
+  await page.evaluate(async()=>{
+    const {updateWorkspace}=await import("/src/storage.ts");
+    await updateWorkspace(ws=>{
+      for(const file of Object.values(ws.files))delete file.publication;
+    });
+  });
+  await page.reload();
+  await atlas();
+  await line(2).filter({hasText:"TMLR"}).waitFor();
+  await button("发表统计",page.getByRole("navigation",{name:"Atlas 功能"})).click();
+  const stats=page.locator(".ga-stats");
+  async function counts(expected) {
+    const values=await Promise.all(["total","published","conference","journal"].map(async key=>
+      Number(await stats.getByTestId("stat-"+key).innerText())));
+    assert.deepEqual(values,expected);
+  }
+  async function drill(name,n,venue) {
+    await button("查看 "+name+" 的文献",stats).click();
+    await button("返回统计").waitFor();
+    assert.equal(await page.locator(".ga-card").count(),n,name);
+    if(venue)assert.equal(await page.locator(".ga-card .ga-pub-line").filter({hasText:venue}).count(),n,name);
+    await button("返回统计").click();
+    await stats.waitFor();
+  }
+  await counts([2,2,1,1]);
+  await drill("ICLR",1,"ICLR");
+  await button("按文献记录").click();
+  await counts([3,3,2,1]);
+  await drill("2025 年",2,"ICLR");
+  await counts([3,3,2,1]);
+  await button("按论文去重").click();
+  await drill("未分类",2);
+  await page.setViewportSize({width:390,height:840});
+  await button("期刊",stats).click();
+  assert(await stats.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await drill("TMLR",1,"TMLR");
+  await button("查看 TMLR 的文献",stats).waitFor();
+  assert.equal(posts.length,total+1);
   const restored=await page.evaluate(async({base64,hash})=>{
     const {restoreBackup}=await import("/src/backup.ts");
     const file=new File([Uint8Array.from(atob(base64),c=>c.charCodeAt(0))],"test.zip");
@@ -171,7 +214,7 @@ try {
   },{base64:(await readFile(await download.path())).toString("base64"),hash:hashes[1]});
   assert.equal(restored.doi,"10.1234/fixture");
   assert.deepEqual(errors,[]);
-  console.log("OK: automatic PDF lookup, opt-out, four update scopes, failure preservation, startup sync, offline cache, cancellation and ZIP restore");
+  console.log("OK: automatic PDF lookup, opt-out, four update scopes, failure preservation, startup sync, offline cache, cancellation, statistics, chart navigation and ZIP restore");
 } finally {
   await browser?.close();
   await server?.close();
