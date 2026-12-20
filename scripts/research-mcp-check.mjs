@@ -8,12 +8,13 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { PDFDocument } from "pdf-lib";
+import { coverage } from "./coverage.mjs";
 import { rebuild } from "./knowledge-build.mjs";
 
 const root=await mkdtemp(join(tmpdir(),"desk mcp 测试-"));
 const library=randomUUID(), other=randomUUID();
 const entry=fileURLToPath(new URL("./research-mcp.mjs",import.meta.url));
-const client=new Client({name:"desk-isolated-check",version:"1.0.0"});
+let client=new Client({name:"desk-isolated-check",version:"1.0.0"});
 const forbidden="OtherLibraryOnly", hidden="HiddenRawReceipt";
 const section="### 实验结果\n人工接管的成功率提升了 10 个百分点。\n";
 const analysis=section+"### 附录\n📄"+"分页读到这一段。\n".repeat(740)+"附录结束";
@@ -107,6 +108,49 @@ try {
   await blocked("desk_compare",{hashes:[hash,three.hash]});
   await blocked("desk_rebuild",{});
   assert.equal((await call("stats")).papers,2);
+  const taskInfo=await coverage("create",{library,topic:"人工接管",terms:["接管"]},root);
+  const task=taskInfo.task;
+  const another=(await coverage("create",{library,topic:"另一个任务"},root)).task;
+  await blocked("desk_task_status",{});
+  async function reconnect(){
+    await client.close();
+    client=new Client({name:"task-runner",version:"1.0.0"});
+    await client.connect(new StdioClientTransport({
+      command:process.execPath,args:[entry,"--library",library,"--task",task],cwd:root,
+      env:{YDT_PDF_ROOT:root,YDT_PUBLICATION_NETWORK:"off"},
+    }));
+  }
+  await reconnect();
+  const writeNames=(await client.listTools()).tools.filter(t=>t.annotations?.readOnlyHint===false).map(t=>t.name);
+  assert.deepEqual(writeNames.sort(),["desk_task_finding","desk_task_review","desk_task_step"]);
+  await blocked("desk_task_status",{task:another});
+  assert.equal((await call("task_status")).processed,0);
+  assert.equal((await call("task_step",{processed:0,batch:1})).processed,1);
+  await blocked("desk_task_step",{processed:0,batch:1});
+  const row=(await call("task_queue")).items[0];
+  const paper={n:row.n,hash:row.hash};
+  assert.equal((await call("task_material",paper)).card.hash,row.hash);
+  await blocked("desk_task_material",{...paper,hash:three.hash});
+  const review={...paper,revision:0,relevance:"high",summary:"记录配对结果",page:2,quote:row.hash===one.hash?"Second page one":"Second page two"};
+  await blocked("desk_task_review",{...review,page:1});
+  assert.equal((await call("task_review",review)).verified,1);
+  await blocked("desk_task_review",review);
+  await reconnect();
+  const checkpoint=await call("task_status");
+  assert.equal(checkpoint.revision,1);
+  assert.equal(checkpoint.processed,1);
+  await call("task_step",{processed:1});
+  const remaining=(await call("task_queue")).items;
+  assert.equal(remaining.length,1);
+  await call("task_review",{n:remaining[0].n,hash:remaining[0].hash,revision:1,relevance:"insufficient",summary:"缺少完整对照"});
+  const finding={revision:2,kind:"conflict",text:"两项研究的评测条件尚不一致。",papers:[1,2]};
+  await blocked("desk_task_finding",{...finding,papers:[1]});
+  await call("task_finding",finding);
+  const latest=await call("task_report");
+  assert.ok(latest.markdown.includes(finding.text) && latest.completed && latest.reviewed===2);
+  assert.equal((await call("task_report",{revision:1})).reviewed,1);
+  assert.equal((await coverage("status",{library,task:another},root)).processed,0);
+  console.log("MCP tasks OK: explicit scope, stale step/review rejection, snapshot, verified quote, restart and history.");
   console.log("MCP stdio OK: handshake, scoped tools, prompts, PDF page, long analysis, exclusions and rejected calls.");
 } finally {
   await client.close();

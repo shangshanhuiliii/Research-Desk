@@ -245,19 +245,26 @@ function report(db,t) {
   return lines.concat(details).join("\n");
 }
 
-async function step(db,dir,batch) {
+async function snapshot(dir,n,expected) {
+  const path=join(dir,n + ".json");
+  const file=await info(path);
+  if (!file?.isFile() || file.nlink!==1) fail("缺少任务的普通快照文件 P"+n+"。",409);
+  const data=await readFile(path);
+  if (digest(data)!==expected) fail("材料快照 P"+n+" 已变化，已保留上批进度。",409);
+  return JSON.parse(data.toString("utf8"));
+}
+
+async function step(db,dir,batch,processed) {
   db.exec("BEGIN IMMEDIATE");
   try {
     const t = status(db);
+    if (processed!==undefined && processed!==t.processed)
+      fail("筛查进度已改变，请重新读取任务状态再继续。",409);
     if (!t.completed) {
       const update = db.prepare("UPDATE papers SET finding=?,relevant=?,matched=?,missing=?,support=?,counter=? WHERE n=?");
       const rows = db.prepare("SELECT n,digest FROM papers WHERE finding IS NULL ORDER BY n LIMIT ?").all(batch);
       for (const {n,digest:expected} of rows) {
-        const path = join(dir,n + ".json");
-        if (!(await info(path))?.isFile()) fail("缺少任务的普通快照文件 P" + n + "。",409);
-        const data = await readFile(path);
-        if (digest(data) !== expected) fail("材料快照 P" + n + " 已变化，已保留上批进度。",409);
-        const result = examine(n,JSON.parse(data.toString("utf8")),t.terms);
+        const result = examine(n,await snapshot(dir,n,expected),t.terms);
         for (const key of ["support","counter"]) result[key] = result.clues.some(c => c.role === key);
         update.run(JSON.stringify(result),...stats.map(key => Number(result[key])),n);
         t.processed++;
@@ -304,7 +311,20 @@ async function access(base,task,library,action,opts) {
     if (action !== "step") db.exec("BEGIN");
     const t = status(db);
     if (t.task !== task || t.library !== library) fail("任务与文献库不一致。",409);
-    if (action === "step") return await step(db,dir,integer(opts.batch,20,1,100));
+    if (action === "step") return await step(db,dir,integer(opts.batch,20,1,100),opts.processed);
+    if (action==="material") {
+      const n=integer(opts.n,0,1,t.total);
+      if (!n || typeof opts.hash!=="string" || !sha.test(opts.hash)) fail("请指定篇号和完整附件指纹。");
+      const row=db.prepare("SELECT id,hash,paperId,digest FROM papers WHERE n=? AND finding IS NOT NULL").get(n);
+      if (!row || opts.hash!==row.hash) fail("该版本不在任务已筛查的清单中。",409);
+      const {card,evidence}=await snapshot(dir,n,row.digest);
+      if (card.hash!==row.hash || card.id!==row.id || card.paperId!==row.paperId || card.libraryId!==library)
+        fail("材料与任务归属不符。",409);
+      const offset=integer(opts.offset,0,0,Number.MAX_SAFE_INTEGER);
+      const limit=integer(opts.limit,5,1,30);
+      return {card,total:evidence.length,items:evidence.slice(offset,offset+limit),
+        next:offset+limit<evidence.length ? offset+limit : null};
+    }
     if (action === "report") return {...t,markdown:report(db,t)};
     if (action === "items") {
       const offset = integer(opts.offset,0,0,Number.MAX_SAFE_INTEGER);
@@ -321,7 +341,7 @@ async function access(base,task,library,action,opts) {
 }
 
 export async function coverage(action,opts,root=knowledgeRoot()) {
-  if (!["create","list","status","step","report","items"].includes(action)) fail("未知研究任务操作。",404);
+  if (!["create","list","status","step","report","items","material"].includes(action)) fail("未知研究任务操作。",404);
   if (typeof opts?.library !== "string" || !uuid.test(opts.library)) fail("需要有效的文献库 ID。");
   const {library,task} = opts;
   if (!["create","list"].includes(action) && (typeof task !== "string" || !uuid.test(task))) fail("需要有效的任务 ID。");

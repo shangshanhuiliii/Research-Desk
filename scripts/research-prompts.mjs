@@ -12,7 +12,7 @@ const recipes = [
 export function researchPrompts(task=false) {
   return recipes.map(([name,title,example,steps])=>{
     const mode=name!=="review_library" ? "" : task ?
-      "按本次授权的任务继续，先检查任务主题是否与请求一致。不一致则停止并说明。" :
+      "先调用 desk_task_status，核对授权任务、主题和分母。若任务不符就停止。每批以当前 processed 调 desk_task_step。用 desk_task_queue 获取 pending，按 n 和 hash 从 desk_task_material 阅读冻结知识卡与证据。用 desk_read 查原 PDF 页，核对后以最新 revision 逐篇调用 desk_task_review，注明相关性、方法、局限和待核实内容。找不到证据也要记录，禁止虚构引文。每次更新后从头取 pending。用 desk_task_finding 引用具体 P 编号记录专题发现，用 desk_task_report 取回报告。遇到版本冲突重新读取状态和已存内容，不盲目重发。如本轮无法完成，说明进度与待办。" :
       "使用 desk_list 的 next 分页至结束，按 ID 逐项读取知识卡，核对未处理清单。当前连接只读，长任务建议在研读台先建全覆盖研究任务并单独授权。";
     const render=question=>[title+" · "+question,common,mode,steps].filter(Boolean).join("\n\n");
     return {name,title,render,text:render(example)};

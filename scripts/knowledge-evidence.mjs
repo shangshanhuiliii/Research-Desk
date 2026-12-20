@@ -31,7 +31,7 @@ const bench = /\b(?:WebArena(?:-Lite)?|VisualWebArena|Mind2Web|AndroidWorld|Mobi
 const modelName = /\b(?:Qwen|GPT|Llama|Gemini|Claude|DeepSeek|UI-TARS)[-\d][\w.-]*\b/gi;
 
 const fold = text => text.normalize("NFKC").toLowerCase().replace(/\s+/gu, "");
-function referenceCheck(pages) {
+export function referenceCheck(pages) {
   const available = new Map(pages.map(p => [Number(p.locator), p.text]));
   const cache = new Map();
   return ({page, quote, conflicting}) => {
