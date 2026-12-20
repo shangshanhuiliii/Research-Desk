@@ -36,8 +36,18 @@ async function manage(req,res) {
 }
 
 export async function handleKnowledge(req,res,next) {
-  if (req.url !== maintenance && !req.url?.startsWith(base)) return next();
+  const research = /^\/api\/knowledge\/(coverage)\/([a-z]+)$/.exec(req.url);
+  if (!research && req.url !== maintenance && !req.url?.startsWith(base)) return next();
   try {
+    if (research) {
+      const [,scope,action] = research;
+      if (!isWorkspaceRequest(req,"knowledge-"+scope)) return send(res,403,{error:"请使用本机研究入口。"});
+      if (req.method !== "POST") return send(res,405,{error:"请通过本机操作面板发起请求。"});
+      const body = await readJson(req,1024*1024,"请提供有效的研究参数。");
+      if (!body || typeof body !== "object" || Array.isArray(body)) throw new ApiError(400,"研究参数格式错误。");
+      const { coverage } = await import("./coverage.mjs");
+      return send(res,200,await coverage(action,body));
+    }
     if (req.url === maintenance) return await manage(req,res);
     if (!isWorkspaceRequest(req,"knowledge")) return send(res,403,{error:"只允许本机知识库查询。"});
     if (req.method !== "GET") return send(res,405,{error:"Agent 查询接口只读。"});

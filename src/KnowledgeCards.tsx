@@ -1,3 +1,4 @@
+import CoveragePanel from "./CoveragePanel";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, BookOpen, Columns2, Download, FileText, RefreshCw, Search, X } from "lucide-react";
 import type { Jump, Workspace } from "./model";
@@ -368,7 +369,13 @@ export default function KnowledgeCards({ws,libraryId,overrides,initialHash,pdf,o
       <div className="kc-heading">
         <strong>知识卡 · {filtered.length} / {rows.length} 版</strong>{refresh}
       </div>
-      <small>索引更新于 {new Date(data.generatedAt).toLocaleString()}</small>
+      <div className="kc-heading">
+        <small>索引更新于 {new Date(data.generatedAt).toLocaleString()}</small>
+        <CoveragePanel libraryId={libraryId} hashes={filtered.map(r=>r.hash)} pdf={(hash,page,quote)=>{
+          const owner=ws.papers.find(p=>p.files.includes(hash));
+          if (owner && page>0 && page<=ws.files[hash]?.pages) pdf(owner.id,{hash,page,...(quote ? {quote} : {})});
+        }}/>
+      </div>
       <label className="kc-search"><Search size={17}/><input type="search" aria-label="搜索知识卡"
         placeholder="搜论文、作者、标签或摘录" value={filters.q} onChange={e=>change({q:e.target.value})}/></label>
       <div className="kc-options">

@@ -66,6 +66,21 @@ try {
   assert.equal(ev.items[0].verification,"unverified");
   assert.equal(cli("evidence","--library",b,"--key",ev.items[0].key).total,0);
   assert.equal((await ask("evidence?kind=invalid")).status,400);
+  const operate=(area,action,body,marker="knowledge-"+area)=>fetch(base+area+"/"+action,{
+    method:"POST",headers:{"content-type":"application/json","x-research-workspace":marker},body:JSON.stringify(body)
+  });
+  const job={library:a,topic:"人工接管",hashes:[hash]};
+  assert.equal((await operate("coverage","create",job,"knowledge")).status,403);
+  assert.equal((await operate("coverage","create",{...job,hashes:[]})).status,400);
+  const task=await (await operate("coverage","create",job)).json();
+  assert.equal(task.total,1,task.error);
+  assert.equal(task.processed,0);
+  const step=cli("coverage","step","--library",a,"--task",task.task);
+  assert.equal(step.completed,true);
+  assert.equal(step.relevant,1);
+  assert.equal(cli("coverage","run","--library",a,"--task",task.task).processed,1);
+  assert.equal((await operate("coverage","items",{library:b,task:task.task})).status,404);
+  assert.match((await (await operate("coverage","report",{library:a,task:task.task})).json()).markdown,/人工接管/);
   const hit = await (await ask("search?q=人工接管")).json();
   assert.equal(hit.papers,1);
   assert.equal(hit.items[0].libraryId,a);
