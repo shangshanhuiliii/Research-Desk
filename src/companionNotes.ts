@@ -1,10 +1,13 @@
 import Papa from "papaparse";
+import type { Workspace } from "./model";
 import { digest } from "./storage";
 
 export const companionList = "论文与笔记对照.csv";
 export type Companion = {
   hash: string;
   title?: string;
+  arxiv?:string;
+  doi?:string;
   notes: { id: string; body: string }[];
 };
 export type CompanionPlan = {
@@ -54,7 +57,7 @@ export async function parseCompanions(files: File[], progress?: (done:number,tot
     progress?.(linkCount,pairs.length);
     let entry = entries.get(pdf);
     if (!entry) {
-      entry = {hash:await digest(pdf),title:row?.论文标题?.trim(),notes:[]};
+      entry = {hash:await digest(pdf),title:row?.论文标题?.trim(),arxiv:row?.arXiv编号,doi:row?.DOI,notes:[]};
       entries.set(pdf,entry);
     }
     let text = texts.get(md);
@@ -77,4 +80,28 @@ export async function parseCompanions(files: File[], progress?: (done:number,tot
   }
   return {entries,linkCount,noteCount:texts.size,
     omitted:files.filter(f=>/\.pdf$/i.test(f.name)).length-entries.size};
+}
+
+// Different PDF revisions deserve a review, never silently discard or attach them.
+export function companionMatches(ws:Workspace,plan:CompanionPlan) {
+  const keys=(title?:string,arxiv?:string,doi?:string)=>{
+    const text=title?.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu,"");
+    const preprint=arxiv?.match(/\b\d{4}\.\d{4,5}(?:v\d+)?\b/i)?.[0].replace(/v\d+$/i,"");
+    const id=doi?.toLowerCase().trim().replace(/^https?:\/\/(?:dx\.)?doi\.org\//,"");
+    return [preprint&&"arXiv "+preprint,id&&"DOI "+id,text&&"同题 "+text].filter((k):k is string=>!!k);
+  };
+  const previous=new Map<string,string>();
+  for(const p of ws.papers)for(const h of p.files){
+    const file=ws.files[h],pub=file?.publication;
+    for(const k of keys(p.title,pub?.arxiv||file?.name.replaceAll("_"," "),pub?.doi||file?.doi))previous.set(k,p.title);
+  }
+  const matches:string[]=[];
+  for(const [file,entry] of plan.entries){
+    if(ws.files[entry.hash])continue;
+    const indexes=keys(entry.title,entry.arxiv,entry.doi);
+    const match=indexes.find(k=>previous.has(k));
+    if(match)matches.push(file.name+" · "+match.split(" ")[0]+" 匹配「"+previous.get(match)+"」");
+    for(const k of indexes)previous.set(k,entry.title||file.name);
+  }
+  return matches;
 }

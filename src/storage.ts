@@ -1,4 +1,5 @@
 import type { Companion } from "./companionNotes";
+import { guideMeta } from "./noteSources";
 import { emptyWorkspace, type Attachment, type Workspace } from "./model";
 import { loadPdf, pageText, paperMetadata } from "./pdf";
 import {
@@ -490,7 +491,9 @@ export async function importFiles(
         const owners = draft.papers.filter(p => p.files.includes(hash));
         if (owners.length !== 1) throw Error("无法唯一确定附件所属论文，已跳过笔记。");
         for (const note of companion.notes) {
-          if (draft.notes.some(n => n.id === note.id)) continue;
+          const url=guideMeta(note)?.url;
+          if (draft.notes.some(n => n.id === note.id ||
+              (url && n.paperId===owners[0].id && n.id.startsWith("md-"+hash+"-") && guideMeta(n)?.url===url))) continue;
           draft.notes.push({...note,kind:"note",paperId:owners[0].id,updated:Date.now()});
           attached++;
         }

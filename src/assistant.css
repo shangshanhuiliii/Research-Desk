@@ -14,6 +14,14 @@
 .ai-sources>header svg,.ai-chat>header strong svg,.ai-tools>header svg {height:18px;width:18px;color:var(--accent)}
 .ai-sources>header,.ai-tools>header,.ai-pick-head,.ai-tools-meta,.ai-sources>footer,.ai-compose>div {justify-content:space-between}
 .ai-chat>header small {flex:1}
+.ai-chat button.ai-source-toggle {font-size:12px;color:var(--accent);white-space:nowrap}
+.ai-chat .ai-options .knowledge-sources {margin-top:0}
+.ai-evidence article a {font-size:12px;color:var(--accent)}
+@media(max-width:450px){
+  .ai-chat>header {gap:3px;padding-left:9px}
+  .ai-chat>header small,.ai-drawer .ai-chat>header strong svg {display:none}
+  .ai-chat .ai-source-toggle {margin-left:auto}
+}
 .ai-desk small,.ai-chat small,.ai-reports small,.ai-desk p,.ai-chat>footer {font-size:12px;color:var(--muted);line-height:1.6}
 .ai-desk button,.ai-drawer button,.ai-reports button {font-size:13px}
 .ai-mini,.ai-pick-head button,.ai-sources>footer button,.ai-tools-meta button,.ai-compose button:not(.primary),.ai-drawer>div>button {padding:6px;border:0;background:transparent;color:var(--muted)}

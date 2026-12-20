@@ -12,12 +12,15 @@ import { indexReading } from "./readingIndex";
 import { openLocalPaperFolder } from "./localFiles";
 import { originalAbstract } from "./summaryPreview";
 import { abstractParts, askFromPane, type ReadingQuestion } from "./readingContext";
+import GuidePane,{paperGuides} from "./GuidePane";
+import BriefResults from "./BriefResults";
 import ResearchNotes from "./ResearchNotes";
 import Markdown from "./Markdown";
 import "./Study.css";
 
 const modes = [
   ["overview", "论文概览", BookOpen],
+  ["guide", "博主导读", BookOpen],
   ["analysis", "论文解析", FileText],
   ["topics", "选题与笔记", NotebookPen],
   ["pdf", "PDF 原文", FileText],
@@ -25,12 +28,13 @@ const modes = [
 ] as const;
 export type StudyMode = typeof modes[number][0];
 
-export function StudyNav({ mode, selectMode }: {
+export function StudyNav({ mode, selectMode,hasGuide }: {
+  hasGuide:boolean;
   mode: StudyMode;
   selectMode: (mode: StudyMode) => void;
 }) {
   return <nav className="study-nav" aria-label="论文研读">
-    {modes.map(([value, label, Icon]) =>
+    {modes.filter(([v])=>v!=="guide" || hasGuide || mode===v).map(([value, label, Icon]) =>
       <button key={value} type="button" aria-pressed={mode === value}
         onClick={() => selectMode(value)}>
         <Icon /> {label}
@@ -133,11 +137,12 @@ export default function StudyPane({
   const sameEdition = hash === (paper.atlas?.SHA256 || paper.files[0]);
   const abstract = originalAbstract({ ...paper, files: [hash], abstract: sameEdition ? paper.abstract : "" }, ws);
   const { original, translated, byAI } = abstractParts(docs?.abstract, abstract);
+  const guides=mode==="guide" ? paperGuides(ws,paper.id,hash) : [];
   const section: Section = mode === "overview" ? "overview" : "analysis";
   const dirty = !!edit && draft !== docs?.[edit];
-  const editing = !!edit && (edit === section || (edit === "abstract" && mode === "overview")) && mode !== "topics";
+  const editing = !!edit && (edit === section || (edit === "abstract" && mode === "overview")) && mode !== "topics" && mode !== "guide";
   const compare = mode === "compare";
-  const key = ["study-position", libraryId, hash, mode === "topics" ? mode : section].join(":");
+  const key = ["study-position", libraryId, hash, mode === "topics" || mode === "guide" ? mode : section].join(":");
   const file = ws.files[hash];
 
   const loadIndex = useCallback(async (data: ReadingDocs) => {
@@ -243,9 +248,9 @@ export default function StudyPane({
   }
   const summary = sameEdition && (paper.manualSummary || paper.aiSummary?.text);
   const locked = !docs || docs.offline || working;
-  const exportText = editing ? draft : docs?.[section];
+  const exportText = mode==="guide" ? guides.map(n=>n.body).join("\n\n---\n\n") : editing ? draft : docs?.[section];
   const ask = () => {
-    const view = editing ? labels[edit!] : mode === "topics" ? "选题与笔记" : "论文" + labels[section];
+    const view = mode==="guide" ? "博主导读" : editing ? labels[edit!] : mode === "topics" ? "选题与笔记" : "论文" + labels[section];
     onAsk(askFromPane(editing ? text.current : scroll.current, hash, view));
   };
 
@@ -260,7 +265,7 @@ export default function StudyPane({
           <button className="study-primary" onClick={save} disabled={locked || !dirty}><Save /> 保存</button>
         </> : <>
           <span className="study-version" title={file?.name}>PDF · {file?.pages} 页 · {hash.slice(0, 8)}</span>
-          {mode !== "topics" && <>
+          {mode !== "topics" && mode !== "guide" && <>
             <Command name="导入 Markdown" run={() => upload.current?.click()} disabled={locked}><Import /></Command>
             <Command name="编辑研读稿" run={() => start(section)} disabled={locked}><PencilLine /></Command>
           </>}
@@ -273,7 +278,7 @@ export default function StudyPane({
           }}><FolderOpen /></Command>
         </>}
         <Command name="导出 Markdown" disabled={!exportText}
-          run={() => saveText(paper.title.slice(0, 55) + "-" + labels[editing ? edit! : section] + ".md", exportText!)}>
+          run={() => saveText(paper.title.slice(0, 55) + "-" + (mode==="guide"?"博主导读":labels[editing ? edit! : section]) + ".md", exportText!)}>
           <Download />
         </Command>
         <button className="study-ask" aria-label="研读稿问 AI" title="问 AI · 可先选中研读稿中的一段文字"
@@ -282,7 +287,7 @@ export default function StudyPane({
       {docs?.offline && <div className="study-state">离线阅读。启动本机服务后重新载入即可编辑。</div>}
       {error && <div className="study-error" role="alert">{error}</div>}
       {working && <div className="study-state" role="status">正在处理研读稿…</div>}
-      {cite && !editing && <div className="study-cite">
+      {cite && !editing && mode!=="guide" && <div className="study-cite">
         <button title={cite.quote} onClick={() => onCite(cite.page, cite.quote)}>原文 · 第 {cite.page} 页</button>
         <button onClick={() => onSaveSource(cite)}><NotebookPen /> 引用到笔记</button>
         <Command name="关闭引用" run={() => setCite(undefined)}><X /></Command>
@@ -327,7 +332,8 @@ export default function StudyPane({
               <p>{summary || "暂无概览。可导入 Markdown 或用上方编辑按钮撰写。"}</p>
             </>}
             <button className="study-primary" onClick={onRead}>阅读论文解析 <ArrowRight /></button>
-          </> : mode === "topics" ? <>
+          <BriefResults paper={paper} hash={hash}/>
+          </> : mode==="guide" ? <GuidePane notes={guides}/> : mode === "topics" ? <>
             <ResearchNotes key={hash} {...{ws,paper,libraryId,hash,change,notify,onCite}} analysis={docs?.analysis || ""}/>
             <button onClick={onRead} className="study-primary">查看完整解析 <ArrowRight /></button>
           </> : docs?.analysis ? show(docs.analysis) : !working && (

@@ -1,0 +1,12 @@
+fieldset.knowledge-sources {
+  min-width: 0; margin: 10px 0; padding: 8px 12px 12px;
+  border-radius: 10px; border: 1px solid var(--line, #8a889b55); color: inherit;
+}
+.knowledge-sources legend { font-size: 13px; font-weight: 600; padding: 0 5px; }
+.knowledge-sources > div { display: flex; flex-wrap: wrap; gap: 7px 16px; }
+fieldset.knowledge-sources > div > label {
+  display: inline-flex; align-items: center; gap: 5px; font-size: 13px;
+  font-weight: 400; white-space: nowrap; margin: 0; cursor: pointer;
+}
+fieldset.knowledge-sources input[type=checkbox] { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); }
+.knowledge-sources small { display: block; margin-top: 6px; color: var(--accent); }

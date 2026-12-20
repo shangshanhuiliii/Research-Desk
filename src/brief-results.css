@@ -1,0 +1,24 @@
+.brief-results {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+  min-width: 0;
+}
+.brief-results details {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 16px;
+  overflow-wrap: anywhere;
+}
+.brief-results summary {
+  cursor: pointer;
+  font-size: 14px;
+  color: var(--accent);
+  font-weight: 600;
+}
+.brief-results small {
+  display: block;
+  color: var(--muted);
+  margin: 10px 0;
+}

@@ -1,0 +1,10 @@
+.guide-pane { line-height: 1.8; overflow-wrap: anywhere; }
+.guide-pane .guide-heading, .guide-pane header, .guide-pane header a { display:flex; align-items:center; gap:6px; }
+.guide-pane .guide-heading { color:var(--muted); font-weight:600; font-size:13px; }
+.guide-pane article { margin:18px 0; padding-top:16px; border-top:1px solid var(--line); }
+.guide-pane article header { flex-wrap:wrap; justify-content:space-between; font-size:14px; color:var(--accent); }
+.guide-pane header span { padding:2px 10px; background:var(--accent-soft); border-radius:6px; font-weight:600; }
+.guide-pane h2 { font-size:20px; margin:14px 0 4px; line-height:1.5; }
+.guide-pane small { display:block; color:var(--muted); margin-bottom:20px; }
+.ga-paper-tabs[data-guide=true] { gap:clamp(8px,2cqi,20px); }
+@container (max-width:600px) { .ga-paper-tabs[data-guide=true] button {font-size:13px;} }

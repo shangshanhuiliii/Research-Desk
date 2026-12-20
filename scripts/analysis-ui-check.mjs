@@ -14,6 +14,8 @@ const harness = `
   import {createRoot} from "react-dom/client";
   import {digest,verifyAndStoreFile} from "/src/storage.ts";
   import AnalysisTasks from "/src/AnalysisTasks.tsx";
+  import LabelReview from "/src/LabelReview.tsx";
+  import BriefResults from "/src/BriefResults.tsx";
   const params = new URLSearchParams(location.search), safety = params.has("safety");
   const libraryId = safety ? "${safetyLibrary}" : "${library}", ws = {papers:[],files:{},reading:{}};
   window.ws = ws;
@@ -23,6 +25,23 @@ const harness = `
     await verifyAndStoreFile(libraryId,hash,pdf);
     ws.papers.push({id:String(i),title:"Example "+i, abstract:"Author abstract "+i, files:[hash]});
     ws.files[hash]={name:"sample-"+i+".pdf",hash,pages:1};
+  }
+  if (params.has("brief")) {
+    const p=ws.papers[0], hash=p.files[0];
+    p.tags=["user tag"];
+    p.category="已确认分类";
+    window.review=()=>{
+      document.querySelector(".analysis-tasks").close();
+      const area=createRoot(document.body.appendChild(document.createElement("div")));
+      area.render(<LabelReview ids={[p.id]} ws={ws} change={f=>f(ws)} notify={()=>{}}
+        close={()=>area.render(<BriefResults paper={p} hash={hash}/>)} />);
+    };
+    p.readings={[hash]:{analysis:"Full draft",revision:"already-read"}};
+    ws.notes=[
+      {id:"md-"+hash+"-guide",paperId:p.id,body:"# Note\\n- 博主 · WebAgentLab\\n- [小红书原帖](https://www.xiaohongshu.com/explore/123456789012345678901234)\\n## 笔记正文\\nPublic guide example"},
+      {id:"md-"+hash+"-private",paperId:p.id,body:"Private companion"},
+      {id:"private",paperId:p.id,body:"Personal data"}
+    ];
   }
   const versionTest = location.search === "?version";
   if(versionTest){
@@ -61,6 +80,16 @@ const original = globalThis.fetch;
 globalThis.fetch = async (url, init) => {
   assert.equal(url,"http://127.0.0.1:3425/v1/responses");
   const { model,input } = JSON.parse(init.body);
+  const content=input[0].content;
+  if(content[0].type==="input_text"){
+    calls++;
+    assert.deepEqual(content.map(x=>x.type),["input_text","input_text"]);
+    sent.push(content[0].text);
+    const output_text=content[1].text.includes("研究价值分析")
+      ?"## 研究价值分析\n摘要提示存在误差，建议阅读原文中的基线设置和消融。未见全文，尚不确定是否有足够证据。"
+      :"### 分类建议\n主类：待审核方向\n研究主题：界面元素";
+    return Response.json({model,status:"completed",output_text});
+  }
   sent.push(input[0].content[1].text);
   if(++calls===1) await new Promise(resolve => { release=resolve; });
   return Response.json({model,status:"completed",output_text:model==="fixture/unreadable" && !recoveredGateway
@@ -312,6 +341,52 @@ try {
   await page.reload();
   await page.getByText(/当前库共 6 次/).waitFor();
   assert.equal(await button("重新解析异常文献").count(),0);
+  await page.goto(origin+"fixture?brief");
+  await button("仅选 Example 0").click();
+  const beforeBrief=calls;
+  await button("快速分类").click();
+  await button("预览发送内容").click();
+  await page.getByText(/核对文字材料/).click();
+  const material=await page.locator(".at-paper pre").innerText();
+  assert.match(material,/Author abstract 0/);
+  assert.match(material,/Public guide example/);
+  assert.doesNotMatch(material,/Full draft|Personal|Private|xiaohongshu/);
+  assert.equal(calls,beforeBrief);
+  await button("确认发送 1 份文字材料").click();
+  await page.getByText(/本轮结束。已保存 1 篇/).waitFor();
+  assert.equal(sent.at(-1),material);
+  const labels=await page.evaluate(async()=>{
+    const { suggestions }=await import("/src/atlasLabels.ts");
+    const p=window.ws.papers[0];
+    return [p.category,p.tags,suggestions(p)[0].rows[0].names];
+  });
+  assert.deepEqual(labels,["已确认分类",["user tag"],["待审核方向"]]);
+  await button("预览发送内容").click();
+  await page.getByText(/已有本模式结果的论文默认跳过/).waitFor();
+  await button("研究价值分析").click();
+  await button("预览发送内容").click();
+  await button("确认发送 1 份文字材料").click();
+  await page.getByText(/本轮结束。已保存 1 篇/).waitFor();
+  assert.equal(calls,beforeBrief+2);
+  assert.deepEqual(await page.evaluate(()=>{
+    const p=window.ws.papers[0],h=p.files[0];
+    return [Object.keys(p.briefs[h]).sort(),p.readings[h].analysis];
+  }),[["classify","value"],"Full draft"]);
+  await button("全文精读").click();
+  await button("预览发送内容").click();
+  await page.getByText(/全部所选版本均有解析稿/).waitFor();
+  assert.equal(calls,beforeBrief+2);
+  await page.evaluate(()=>window.review());
+  await page.getByLabel("研究主题",{exact:true}).check();
+  await button("保存所选").click();
+  await page.getByText("研究价值分析 · 待原文核实",{exact:true}).click();
+  const [download]=await Promise.all([page.waitForEvent("download"),button("导出研究价值分析 Markdown").click()]);
+  assert.match(download.suggestedFilename(),/研究价值分析\.md$/);
+  assert.deepEqual(await page.evaluate(()=>{
+    const p=window.ws.papers[0];
+    return [p.category,p.tags,p.briefs[p.files[0]].classify.reviewed];
+  }),["已确认分类",["user tag","界面元素"],true]);
+  console.log("OK: text-only preview, private notes excluded, independent results, reviewed tags and Markdown export");
   console.log("OK: isolated UI, quality pause, explicit retry, selection, preview invalidation, explicit resume, manual start, pause, parallel resume, templates, extra task, edition, skip, repeat guard, prompt parity, reader link");
 } finally {
   release?.();

@@ -30,8 +30,17 @@ export function parseLabels(markdown:string, catalog=seedDirections) {
   return fields;
 }
 
+// Quick suggestions get their own decision. Reviewing one must not revive
+// declined full readings or silently dismiss a separate pending review.
+export function quickSuggestion(p:Paper,hash:string) {
+  const quick=p.briefs?.[hash]?.classify;
+  return quick?.reviewed ? undefined : quick;
+}
+
 // A review concludes the entire revision, including declined and unchecked fields.
 function pendingFields(p:Paper,hash:string,catalog=seedDirections): Partial<Labels> {
+  const quick=quickSuggestion(p,hash);
+  if(quick)return parseLabels(quick.text,catalog);
   const reading=p.readings?.[hash], review=p.labelReviews?.[hash];
   if(!reading || (review && review.revision===reading.revision))return {};
   return parseLabels(reading.analysis,catalog);
@@ -45,7 +54,8 @@ export function suggestions(p:Paper,catalog=seedDirections) {
       return names?.length ? [{key,names}] : [];
     });
     if(!rows.length)return [];
-    return [{id:p.id,hash,revision:p.readings![hash].revision,title:p.title,category:p.category,rows}];
+    const quick=quickSuggestion(p,hash);
+    return [{id:p.id,hash,quick:!!quick,revision:quick?.id ?? p.readings![hash].revision,title:p.title,category:p.category,rows}];
   });
 }
 export function pendingLabels(p:Paper){return p.files.some(hash=>Object.keys(pendingFields(p,hash)).length>0)}

@@ -1181,6 +1181,7 @@ function normalTitle(title: string) {
 
 function mergeAttachment(draft: Workspace, source: Paper, target: Paper) {
   target.files = [...new Set([...target.files, ...source.files])];
+  if(source.briefs)target.briefs={...source.briefs,...target.briefs};
   if(source.labelReviews)target.labelReviews={...source.labelReviews,...target.labelReviews};
   if(source.atlas && !target.atlas)target.atlas=source.atlas;
   const remap = (ids:string[])=>[...new Set(ids.map(id=>id===source.id?target.id:id))];

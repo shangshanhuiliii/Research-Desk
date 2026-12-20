@@ -4,6 +4,7 @@ import { readingEntry, restoreReadingEntry } from "./readingFiles";
 
 export interface Turn {
   format?:"library";
+  scopeKey?:string;
   question:string; answer:string; model:string; time:number; sources:Evidence[]; usage?:string; sensitive?:boolean;
 }
 export interface Chat {id:string; ids:string[]; turns:Turn[]}
@@ -19,7 +20,8 @@ export function documentText(turn:Turn,title:string) {
     "## 研究分析",turn.answer,"## 检索材料",
     ...turn.sources.map((s,i)=>["### ["+(i+1)+"] "+s.title,
       [s.kind,s.page && "PDF 第 "+s.page+" 页", s.heading, s.hash && "SHA256 "+s.hash].filter(Boolean).join(" · "),
-      "> "+s.text.replace(/\n/g,"\n> ")].join("\n\n"))].join("\n\n");
+      s.guideUrl && /^https:\/\/www\.xiaohongshu\.com\/explore\/[a-f0-9]{24}$/i.test(s.guideUrl) ? "[导读原帖]("+s.guideUrl+")" : "",
+      "> "+s.text.replace(/\n/g,"\n> ")].filter(Boolean).join("\n\n"))].join("\n\n");
 }
 export async function saveReport(props:BaseProps, turn:Turn, title:string) {
   const id=crypto.randomUUID();

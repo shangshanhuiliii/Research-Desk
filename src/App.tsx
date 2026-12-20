@@ -41,7 +41,7 @@ import AtlasDesk from "./AtlasDesk";
 import AssistantDesk from "./AssistantDesk";
 import AssistantDrawer from "./AssistantDrawer";
 import ImportPdfs from "./ImportPdfs";
-import {hasCompanionList, parseCompanions, type CompanionPlan} from "./companionNotes";
+import {hasCompanionList, companionMatches, parseCompanions, type CompanionPlan} from "./companionNotes";
 import {
   emptyWorkspace,
   type Workspace,
@@ -631,6 +631,7 @@ export default function App() {
                   drag={drag}
                   result={importResult}
                   pairPlan={pairPlan}
+                  matches={pairPlan?companionMatches(ws,pairPlan):[]}
                   existing={pairPlan ? [...pairPlan.entries.values()].filter(p=>ws.files[p.hash]).length : 0}
                   stage={importStage}
                   onPreview={previewFolder}

@@ -51,7 +51,8 @@ const defaults={q:"",cat:"",env:"",tag:"",year:"",type:"",venue:"",status:"",dep
 type Filters=typeof defaults;
 const sorts=["导读顺序","最近添加","最新优先","最早优先","手册编号","名称 A-Z"];
 const resources=["有原文精读","有 PDF 直读","有双模型复核","有代码","有配套资源","有本地 PDF"];
-const scope=["我的收藏","有笔记","待整理","已入库","新增文献","AI 待审"];
+import {isGuide} from "./noteSources";
+const scope=["我的收藏","有笔记","待整理","已入库","新增文献","AI 待审","有博主导读"];
 const rank=(p:Paper)=>{
   if(!p.atlas) return -1;
   const idx=guideOrder.indexOf(Number(p.atlas.编号));
@@ -193,6 +194,7 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
     const awaiting=rows.filter(r=>r.info.labels.pending);
     return {keys,rows,categories,directions,labels,awaiting,related,resolve};
   },[source.papers,ws.papers,ws.reading,space,catalog]);
+  const guides=useMemo(()=>new Set(ws.notes.filter(n=>n.paperId && byId.has(n.paperId) && isGuide(n)).map(n=>n.paperId)),[ws.notes,byId]);
   const notes=useMemo(()=>new Set(ws.notes.filter(n=>n.paperId && byId.has(n.paperId) && n.kind!=="bookmark").map(n=>n.paperId)),[ws.notes,byId]);
   const stats=useMemo(()=>mode==="stats" || drill ? atlasStats(known.rows.map(({p,cat,info})=>({
     id:p.id, cat, preview:info.labels.preview, pub:get(p,info.hash),
@@ -228,7 +230,7 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
       if (f.tag && !labels.tags.some(t=>labelKey(t)===labelKey(f.tag)) ||
         f.year && f.year!==year || f.type && f.type!==type ||
         f.depth && f.depth!==p.atlas?.核读范围 || !matchesResource(p,f.resource)) return false;
-      if(f.only && ![p.favorite,notes.has(p.id),p.inbox,!p.inbox,!p.atlas,labels.pending][scope.indexOf(f.only)])return false;
+      if(f.only && ![p.favorite,notes.has(p.id),p.inbox,!p.inbox,!p.atlas,labels.pending,guides.has(p.id)][scope.indexOf(f.only)])return false;
       for(const key of facetKeys) {
         if(!f[key] || facetValues(labels,key).some(t=>labelKey(t)===labelKey(f[key])))continue;
         if(key==="related" && known.related.get(p.id)?.includes(f.related))continue;
@@ -512,8 +514,8 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
         {known.awaiting.length>0&&<p className="ga-legend"><Sparkles/>含 AI 建议，审核后写入文献库</p>}
         <PublicationFilters rows={matched} venue={f.venue} status={f.status} filter={filter}/>
         <h3>文献整理</h3>
-        {[scope[4],scope[2],scope[1]].map((k,i)=><button key={k} aria-pressed={f.only===k} onClick={()=>reset({only:f.only===k?"":k})}>
-          <ListFilter/>{k}<small>{[ws.papers.filter(p=>!p.atlas).length,pending.length,notes.size][i]}</small></button>)}
+        {[scope[4],scope[2],scope[1],scope[6]].map((k,i)=><button key={k} aria-pressed={f.only===k} onClick={()=>reset({only:f.only===k?"":k})}>
+          <ListFilter/>{k}<small>{[ws.papers.filter(p=>!p.atlas).length,pending.length,notes.size,guides.size][i]}</small></button>)}
       </aside>
       <AtlasSpaceSplit side="topics" grid={grid}/>
       <section className="ga-middle" aria-label="Atlas 文献列表">
@@ -566,6 +568,7 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
                 <div><b style={{color}}>{cat}</b>
                   {info.labels.pending && <em><Sparkles size={12}/>AI 待审</em>}
                   {p.inbox && <em>待整理</em>}
+                  {guides.has(p.id) && <em><BookOpen size={12}/>博主导读</em>}
                   {Object.values(p.readings??{}).some(r=>r.analysis) && <em><BookOpen size={12}/>精读</em>}
                 </div>
               </button>

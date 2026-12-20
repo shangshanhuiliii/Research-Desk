@@ -13,6 +13,7 @@ interface Props {
   result: string;
   pairPlan?: CompanionPlan & {library:{name:string}};
   existing: number;
+  matches: string[];
   stage: string;
   onPreview: (files: File[])=>void;
   onConfirm: ()=>void;
@@ -30,7 +31,7 @@ export default function ImportPdfs({
   busy,
   drag,
   result,
-  pairPlan, existing, stage, onPreview, onConfirm, onCancel,
+  pairPlan, existing, matches, stage, onPreview, onConfirm, onCancel,
   interrupted,
   pending,
   onPick,
@@ -150,8 +151,13 @@ export default function ImportPdfs({
           <strong>导入到「{pairPlan.library.name}」</strong>
           <p>{pairPlan.entries.size} 份 PDF · {pairPlan.noteCount} 份 Markdown · {pairPlan.linkCount} 条笔记关联</p>
           <p>新论文 {pairPlan.entries.size-existing} 篇将进入收集箱，已有 {existing} 篇只补缺少的笔记。已编辑的笔记将保留。</p>
+          {!!matches.length && <details>
+            <summary>{matches.length} 份文件指纹不同，但编号或题名相同。展开核对</summary>
+            <p>为保留不同版本，这些 PDF 仍将进入收集箱。请在入库前核对，避免重复。</p>
+            <ul>{matches.map(s=><li key={s}>{s}</li>)}</ul>
+          </details>}
           {!!pairPlan.omitted && <p>跳过 {pairPlan.omitted} 份未配对的 PDF。</p>}
-          <p>导入后在「选题与笔记」中查看。原始 Markdown 文件不会被修改。</p>
+          <p>拾阅笔记可在「博主导读」中阅读，所有副本可在「选题与笔记」管理。原文件不会被修改。</p>
           <div className="import-disk-actions">
             <button className="primary" disabled={busy} onClick={onConfirm}>确认导入论文与笔记</button>
             <button disabled={busy} onClick={onCancel}>取消</button>

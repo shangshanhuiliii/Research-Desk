@@ -41,6 +41,7 @@ import type { Change, Jump, Workspace } from "./model";
 import "./reader.css";
 import AssistantDrawer from "./AssistantDrawer";
 import { readingQuestion, type ReadingQuestion } from "./readingContext";
+import {isGuide} from "./noteSources";
 import StudyPane, { StudyNav, type StudyMode } from "./StudyPane";
 
 type OutlineItem = { title: string; page: number; depth: number };
@@ -259,7 +260,7 @@ function ReadingSession({
   const [zoom, setZoom] = useState(saved?.zoom ?? 1);
   const [laneWidth, setLaneWidth] = useState(0);
   const [workspace, setWorkspace] = useState(study);
-  const [mode, setMode] = useState<StudyMode>(study && new URLSearchParams(location.hash.slice(1)).has("topics") ? "topics" : study && !target
+  const [mode, setMode] = useState<StudyMode>(study && new URLSearchParams(location.hash.slice(1)).has("guide") ? "guide" : study && new URLSearchParams(location.hash.slice(1)).has("topics") ? "topics" : study && !target
     ? fromSearch?.get("section") === "analysis" ? "analysis" : "overview" : "pdf");
   const showPdf = mode === "pdf" || mode === "compare";
   const [left, setLeft] = useState(() => !study && window.innerWidth > 820);
@@ -813,7 +814,7 @@ function ReadingSession({
         </>
       )}
       {!focus && workspace && (
-        <StudyNav mode={mode} selectMode={selectMode} />
+        <StudyNav mode={mode} selectMode={selectMode} hasGuide={ws.notes.some(n=>n.paperId===paper?.id && n.id.startsWith("md-"+hash+"-") && isGuide(n))} />
       )}
       <div className="rd-work">
         {workspace && paper && hash && (

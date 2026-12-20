@@ -2,7 +2,7 @@ import {useEffect,useMemo,useRef,useState} from "react";
 import {Download,Send,Square} from "lucide-react";
 import {ask} from "./assistantEngine";
 import {downloadMD,showError,type Turn} from "./assistantData";
-import {modelReport,synthesisPrompt,type ModelPlan,type Reply} from "./modelReport";
+import {modelReport,selectedSources,synthesisPrompt,type ModelPlan,type Reply} from "./modelReport";
 
 type Props={
   plan:ModelPlan;
@@ -35,6 +35,7 @@ export default function ReportPreview({plan,reset,complete,busy,onProgress}:Prop
   const chars=summary?.prompt.length??batches.slice(done.length).reduce((n,b)=>n+b.prompt.length,0);
   const analyzed=local.sources.filter(s=>s.kind==="深度解析").length;
   const thin=local.sources.filter(s=>s.kind==="仅题录").length;
+  const missing=local.sources.filter(s=>s.kind==="缺少所选材料").length;
   const label=summary?"汇总报告":multi?"分批分析":"研究分析";
   async function execute(){
     if(active.current||!next)return;
@@ -73,7 +74,9 @@ export default function ReportPreview({plan,reset,complete,busy,onProgress}:Prop
     <div className="lr-preview">
       <div className="lr-plan">
         <strong>{label} · {local.sources.length} 篇 · {config.model}</strong>
-        <div>{config.fullReading?"附加可用研读稿正文":"提取逐篇要点"} · 待发送 {chars.toLocaleString()} 字符。有精读稿 {analyzed} 篇{thin?"，仅题录 "+thin+" 篇":""}。{multi?
+        <div>取材范围 · {selectedSources(config.sources)}</div>
+        {(config.sources.notes||config.sources.ideas)&&<div><strong>已选私人资料。请逐批核对，发送后可能进入模型回答和保存的报告。</strong></div>}
+        <div>{config.fullReading?"附加可用研读稿正文":"提取逐篇要点"} · 待发送 {chars.toLocaleString()} 字符。有精读稿 {analyzed} 篇{thin?"，仅题录 "+thin+" 篇":""}{missing?"，缺少所选材料 "+missing+" 篇":""}。{multi?
           "方案共 "+requestCount+" 次请求，含 "+batches.length+" 批分析和 1 次汇总。已完成 "+done.length+" 批。":"本次 1 次请求。"}
           {attempts.current>0&&" 已尝试 "+attempts.current+" 次。"}</div>
         <div>{config.model.startsWith("ollama:")?"本机 Ollama。":"本机网关可能转发到上游并计费。"}

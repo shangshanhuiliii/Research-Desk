@@ -26,7 +26,8 @@ export default function AnswerText({ws,libraryId,notify,text,sources,expanded}:P
       return notify("研读稿已有修订，请先在检索材料里核对保存的原摘录。");
     const abstract=ref.hash && ref.kind==="摘要" && !hit ?
       {hash:ref.hash,section:"abstract" as const,chapter:-1,revision:p.readings?.[ref.hash]?.revision||"",heading:"",snippet:""} : undefined;
-    if(!openReaderTab(libraryId,p.id,jump,hit||abstract||(!jump)))notify("请允许研读台打开新标签页。");
+    const pane=ref.kind==="第三方导读" ? "guide" : ref.kind==="个人笔记";
+    if(!openReaderTab(libraryId,p.id,jump,hit||abstract||(!jump),pane))notify("请允许研读台打开新标签页。");
   }
   return <>
     {text && <Markdown text={text.replace(/\[(\d+)\](?!\()/g,(m,n)=>sources[n-1]?"["+n+"](#source-"+n+")":m)} onSource={show}/>}
@@ -36,6 +37,8 @@ export default function AnswerText({ws,libraryId,notify,text,sources,expanded}:P
         <button onClick={()=>visit(s)} disabled={!ws.papers.some(p=>p.id===s.paperId)}>
           <b>[{i+1}]</b> {s.title} <ArrowUpRight/></button>
         <small>{[s.kind,s.page && "第 "+s.page+" 页",s.heading,s.fallback && "背景材料",s.truncated && "节选"].filter(Boolean).join(" · ")}</small>
+        {s.guideUrl && /^https:\/\/www\.xiaohongshu\.com\/explore\/[a-f0-9]{24}$/i.test(s.guideUrl) &&
+          <a href={s.guideUrl} target="_blank" rel="noopener noreferrer">查看导读原帖</a>}
         <p>{s.text}</p>
       </article>)}
     </details>

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash, randomUUID } from "node:crypto";
@@ -255,6 +255,31 @@ try {
   replyText=answer;
   assert.equal((await submit(5,next)).status,"completed");
   assert.equal(calls.length,startCount+6);
+  // Lightweight tickets accept only the exact previewed text and remain
+  // independent of full-reading and other modes for the same PDF.
+  const text="## 论文题名\nExample\n\n## 第三方导读 1\nWebsite reading";
+  const light={ ...plan, libraryId:randomUUID(), mode:"classify",prompt:"Classify",
+    files:[{...files[0],inputHash:createHash("sha256").update(text).digest("hex")}] };
+  const quick=await call("preview",light);
+  const target=route(quick.ticket,0);
+  const beforeLight=calls.length;
+  await call(target,pdfs[0],400);
+  await call(target,{text:text+" edited"},400);
+  assert.equal(calls.length,beforeLight);
+  replyText="### 分类建议\n主类：视觉感知与元素定位\n研究主题：目标检测";
+  const accepted=await call(target,{text});
+  assert.equal(accepted.status,"completed");
+  assert.equal(accepted.mode,"classify");
+  assert.deepEqual(calls.at(-1).body.input[0].content,[
+    {type:"input_text",text},{type:"input_text",text:light.prompt}]);
+  assert.match(await readFile(join(root,light.libraryId,".analysis",accepted.id+".md"),"utf8"),/目标检测/);
+  assert.equal((await call("preview",light)).files[0].blocked,true);
+  assert.equal((await call("preview",{...plan,libraryId:light.libraryId})).files[0].blocked,false);
+  const value=await call("preview",{...light,mode:"value"});
+  assert.equal(value.files[0].blocked,false);
+  assert.equal((await call(route(value.ticket,0),{text})).status,"review");
+  assert.equal((await call("history/"+light.libraryId)).find(r=>r.mode==="classify").status,"completed");
+  console.log("OK: text-only preview binding, per-mode deduplication and Markdown output");
   console.log("OK: timeout settings, mixed failure pause, manual recovery, simulated gateway, raw PDF, receipt recovery, quota, stale preview, library isolation, directions 12→13, incomplete and invalid replies, ticket isolation, stable duplicate checks, local aliases, 286 dispatches with rolling expiry");
 } finally {
   Date.now = originalNow;

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { cleanLabel, labelKey, uniqueLabels } from "./organization";
-import { canonical, fieldValues, suggestions } from "./atlasLabels";
+import { canonical, fieldValues, quickSuggestion, suggestions } from "./atlasLabels";
 import type { Workspace, Change } from "./model";
 import "./labels.css";
 
@@ -31,7 +31,8 @@ export default function LabelReview({ws,ids,hash,change,notify,close}:Props) {
         const chosen=new Map<string,string>();
         const reviews=selectedItems.map(item=>{
           const p=draft.papers.find(p=>p.id===item.id);
-          if(!p || p.readings?.[item.hash]?.revision!==item.revision || p.category!==item.category)
+          const revision=p && (quickSuggestion(p,item.hash)?.id ?? p.readings?.[item.hash]?.revision);
+          if(!p || revision!==item.revision || p.category!==item.category)
             throw Error("论文或分类已更新，请重新打开建议。");
           return {p,item};
         });
@@ -58,7 +59,9 @@ export default function LabelReview({ws,ids,hash,change,notify,close}:Props) {
               applied[row.key]=uniqueLabels([...(applied[row.key]??[]),...newTags]);
             }
           }
-          (p.labelReviews??={})[item.hash]={revision:item.revision,applied};
+          if (item.quick) quickSuggestion(p,item.hash)!.reviewed=true;
+          const revision=item.quick ? p.labelReviews?.[item.hash]?.revision ?? "" : item.revision;
+          (p.labelReviews??={})[item.hash]={revision,applied};
         }
       });
       notify((skip?"已拒绝 ":"已审核 ")+selectedItems.length+" 份建议");
@@ -75,10 +78,10 @@ export default function LabelReview({ws,ids,hash,change,notify,close}:Props) {
       <button onClick={()=>choose({})}>清除</button>
     </div>
     <section>
-      {!items.length&&<p>当前范围没有待审建议。精读完成后，稿件末尾的分类建议会出现在这里。</p>}
+      {!items.length&&<p>当前范围没有待审建议。快速分类和全文精读的分类建议会出现在这里。</p>}
       {items.map(item=><fieldset key={item.hash}>
         <legend>{item.title}</legend>
-        <small>当前主类 · {item.category||"未分类"}　附件 · {item.hash.slice(0,8)}</small>
+        <small>{item.quick?"快速分类 · 未读全文":"全文精读"}　当前主类 · {item.category||"未分类"}　附件 · {item.hash.slice(0,8)}</small>
         {item.rows.map(row=>{
           const k=item.hash+row.key;
           return <div className="lr-row" key={k}>

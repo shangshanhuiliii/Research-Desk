@@ -161,8 +161,15 @@ try {
   assert(await button("生成报告",report).isDisabled());
   await report.getByLabel("搜索报告文献").fill("任务重试");
   await button("全选匹配",report).click();
-  assert.equal(await report.getByRole("checkbox").count(),1);
-  assert(await report.getByRole("checkbox").isChecked());
+  const selection=report.locator(".lr-pick").getByRole("checkbox");
+  assert.equal(await selection.count(),1);
+  assert(await selection.isChecked());
+  const knowledge=report.locator(".knowledge-sources");
+  assert(await knowledge.getByLabel("第三方导读").isChecked());
+  assert(!await knowledge.getByLabel("个人笔记").isChecked());
+  assert(!await knowledge.getByLabel("关联想法").isChecked());
+  for(const item of await knowledge.getByRole("checkbox").all())await item.uncheck();
+  assert(await button("生成报告",report).isDisabled());
   await shot("report-select");
   await page.keyboard.press("Escape");
   await report.waitFor({state:"hidden"});
@@ -328,6 +335,52 @@ try {
   const question="哪些证据可以区分失败恢复与人工接管？",model="mock/research-report";
   await report.getByLabel("研究问题",{exact:true}).fill(question);
   await report.getByLabel("报告模型",{exact:true}).fill(model);
+  // Preview and local Markdown must honor the same source switches, including
+  // matches found via keywords. All personal fixtures stay in this temporary library.
+  const materials=await page.evaluate(async()=>{
+    const {currentId,openWorkspace}=await import("/src/storage.ts");
+    const {prepareLibraryReport}=await import("/src/libraryReport.ts");
+    const {newIdea,writeIdea}=await import("/src/ideaFiles.ts");
+    const {defaultSources}=await import("/src/noteSources.ts");
+    const library=await currentId(),ws=await openWorkspace();
+    const paper=ws.papers.find(p=>p.title==="Action Repair");
+    const hash=paper.files[0],paperId=paper.id;
+    paper.briefs={[hash]:{classify:{text:"主类：pending-sample"},value:{text:"value-sample"}}};
+    paper.manualSummary="private-manual";
+    paper.authors="abstract-sample";
+    ws.files[hash].texts=["pdf-sample"];
+    const guide="# Example\n- 博主 · WebAgentLab\n- [小红书原帖](https://www.xiaohongshu.com/explore/"+"a".repeat(24)+")\n## 笔记正文\n";
+    ws.notes.push({id:"md-"+hash+"-fromblog",paperId,kind:"note",body:guide+"guide-sample"},
+      {id:"md-"+hash+"-private",paperId,kind:"note",body:"private-sample"},
+      {id:"md-"+"b".repeat(64)+"-old",paperId,kind:"note",body:guide+"wrong-edition"});
+    await writeIdea(library,{...newIdea(),title:"linked",original:"idea-sample",paperIds:[paperId]});
+    await writeIdea(library,{...newIdea(),title:"separate",original:"unrelated-idea",paperIds:[]});
+    const run=async sources=>{
+      const result=await prepareLibraryReport(ws,library,[paper],
+        {sources,title:"Proof",scope:"Selected",fullReading:true,keywords:["sample","manual","任务回退"]},
+        new AbortController().signal,()=>{});
+      return [result.cards[0],result.local.answer];
+    };
+    return Promise.all([run(defaultSources),
+      run({abstract:false,analysis:false,pdf:false,guide:true,notes:false,ideas:false}),
+      run({abstract:false,analysis:false,pdf:false,guide:false,notes:true,ideas:true})]);
+  });
+  for(const material of materials[0]){
+    assert.match(material,/guide-sample/);
+    assert.match(material,/pdf-sample/);
+    assert.match(material,/value-sample/);
+    assert.doesNotMatch(material,/private-|idea-sample|wrong-edition/);
+  }
+  for(const material of materials[1]){
+    assert.match(material,/guide-sample/);
+    assert.doesNotMatch(material,/Action Repair|abstract-sample|pdf-sample|private-|idea-sample|wrong-edition|失败任务的恢复|value-sample|pending-sample/);
+  }
+  for(const material of materials[2]){
+    assert.match(material,/private-sample/);
+    assert.match(material,/private-manual/);
+    assert.match(material,/idea-sample/);
+    assert.doesNotMatch(material,/guide-sample|pdf-sample|abstract-sample|unrelated-idea|wrong-edition/);
+  }
   await report.getByLabel("附加完整研读稿正文").check();
   await button("预览发送内容",report).click();
   const prompt=await report.locator(".lr-preview pre").textContent();

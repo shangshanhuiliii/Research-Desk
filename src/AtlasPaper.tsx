@@ -14,6 +14,8 @@ import { indexReading } from "./readingIndex";
 import { readingChapters, type ReadingHit } from "./search";
 import Markdown from "./Markdown";
 import { abstractParts, askFromPane } from "./readingContext";
+import GuidePane,{paperGuides} from "./GuidePane";
+import BriefResults from "./BriefResults";
 import ResearchNotes from "./ResearchNotes";
 import { PublicationInfo } from "./AtlasPublication";
 import "./atlas-paper.css";
@@ -42,7 +44,7 @@ type Props = {
   assist: (ids: string[], question?: string, context?: string) => void;
 };
 
-const tabs = ["论文概览", "论文解析", "选题与笔记"] as const;
+const tabs = ["论文概览", "博主导读", "论文解析", "选题与笔记"] as const;
 type Tab = typeof tabs[number];
 
 function Link({ url, children }: { url?: string; children: ReactNode }) {
@@ -97,6 +99,7 @@ function PaperDetail({
   const bar = useRef<HTMLDivElement>(null);
   const {hash,labels:classification}=labels;
   const groups=facetKeys.filter(k=>k!=="sub" && facetValues(classification,k).length>0);
+  const guides=paperGuides(ws,paper.id,hash);
   const file = ws.files[hash];
   const row = paper.atlas;
   // The hand-edited claims describe the main PDF only, not every linked preprint.
@@ -288,8 +291,8 @@ function PaperDetail({
       </div>
     </div>
     <div ref={bar} className="ga-paper-bar">
-      <div className="ga-paper-tabs" role="group" aria-label="Atlas 解读">
-        {tabs.map(t => <button key={t} aria-pressed={tab===t} onClick={()=>setTab(t)}>{t}</button>)}
+      <div className="ga-paper-tabs" data-guide={!!guides.length} role="group" aria-label="Atlas 解读">
+        {tabs.filter(t=>t!=="博主导读" || guides.length || tab===t).map(t => <button key={t} aria-pressed={tab===t} onClick={()=>setTab(t)}>{t}</button>)}
       </div>
       <div className="ga-paper-flips">
         <button className="ga-paper-ask" aria-label="问 AI" title="问 AI · 可先选中一段文字"
@@ -301,6 +304,7 @@ function PaperDetail({
     <div className="ga-paper-body" key={hash + tab}>
       {tab === "论文概览" && <>
         {quickRead}
+        <BriefResults paper={paper} hash={hash}/>
         {analysis || handbook ? <button className="ga-paper-deep" onClick={()=>setTab("论文解析")}>
           <BookOpen/>阅读论文解析
         </button> : deepActions}
@@ -310,6 +314,7 @@ function PaperDetail({
           <button onClick={organize}><PencilLine/>编辑分类与标签</button>
         </div>
       </>}
+      {tab === "博主导读" && <GuidePane notes={guides}/>}
       {tab === "选题与笔记" && <>
         {proposal}
         <Section icon={Target} title="手册建议复核">{handbook?.原调研建议复核}</Section>

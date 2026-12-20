@@ -108,6 +108,11 @@ function validateWorkspace(raw: unknown): Workspace {
     if(p.readings!==undefined)requireValue(record(p.readings) && Object.entries(p.readings).every(([hash,r])=>
       p.files.includes(hash) && record(r) && [r.abstract,r.overview,r.analysis,r.revision].every(s=>typeof s==="string")
     ),"论文研读稿索引错误。");
+    if(p.briefs!==undefined)requireValue(record(p.briefs) && Object.entries(p.briefs).every(([hash,entries])=>
+      p.files.includes(hash) && record(entries) && Object.entries(entries).every(([mode,r])=>
+        (mode==="classify" || mode==="value") && record(r) && number(r.started) &&
+        [r.id,r.model,r.text].every(v=>typeof v==="string") && (r.reviewed===undefined || typeof r.reviewed==="boolean"))
+    ),"轻量分析记录损坏。");
     if(p.labelReviews!==undefined)requireValue(record(p.labelReviews) && Object.entries(p.labelReviews).every(([hash,r])=>
       p.files.includes(hash) && record(r) && typeof r.revision==="string" && record(r.applied) && Object.values(r.applied).every(strings)
     ),"分类审核信息错误。");

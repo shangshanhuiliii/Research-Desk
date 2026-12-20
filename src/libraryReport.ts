@@ -8,8 +8,9 @@ import {diskPaperId,listLocalPdfs} from "./localFiles";
 import {readReading,type ReadingDocs} from "./readingFiles";
 import {originalAbstract} from "./summaryPreview";
 import {checkAnalysis} from "./analysisQuality.mjs";
+import {guideMeta,loadLinkedIdeas,sourceNames,type KnowledgeSources} from "./noteSources";
 
-export type ReportPlan={title:string;scope:string;keywords:string[];fullReading?:boolean};
+export type ReportPlan={title:string;scope:string;keywords:string[];fullReading?:boolean;sources:KnowledgeSources};
 const facets:Record<string,RegExp>={
   "澄清与接管":/澄清|求助|接管|控制权交接|用户中断|介入时机|提问策略|主动提问|询问用户|请求确认|用户反馈|clarification|takeover/i,
   "偏好与个性化":/用户偏好|历史偏好|个性化|用户画像|个人偏好|个人上下文|用户历史|personalization/i,
@@ -78,7 +79,39 @@ function studyDetails(markdown:string,terms:string[]){
   return {boundary:boundary(audit)||boundary(sections),setup,experiment:experiments[0],study};
 }
 
-async function collect(ws:Workspace,library:string,p:Paper,n:number,terms:string[],files:Map<string,string>,fullReading=false){
+type Ideas = Awaited<ReturnType<typeof loadLinkedIdeas>>;
+
+// Only identify a companion with its original PDF edition after an attachment merge.
+function companions(ws:Workspace,p:Paper,hash:string,sources:KnowledgeSources,ideas:Ideas){
+  const guides:string[]=[],personal:string[]=[],links:string[]=[];
+  if(sources.notes && p.files.length<=1 && p.manualSummary?.trim())personal.push("手写总结 · "+p.manualSummary);
+  if(sources.guide||sources.notes)for(const note of ws.notes){
+    if(note.paperId!==p.id||note.kind==="bookmark"||!note.body.trim())continue;
+    const edition=note.source?.hash || /^md-([a-f0-9]{64})-/.exec(note.id)?.[1];
+    if(edition && edition!==hash)continue;
+    const guide=guideMeta(note);
+    if(guide){
+      if(sources.guide&&guide.text){
+        guides.push(guide.author+" · "+guide.text);
+        links.push("["+esc(guide.author)+" 原帖 "+guides.length+"]("+guide.url+")");
+      }
+    }else if(sources.notes){
+      personal.push((note.source?"第 "+note.source.page+" 页批注 · ":"")+note.body);
+    }
+  }
+  const linked=ideas.filter(i=>i.paperIds.includes(p.id)).map(i=>i.title+" · "+i.body);
+  const extra=[
+    {label:sourceNames.guide,text:guides.join("\n\n"),limit:1800},
+    {label:"研究价值分析 · 待核",text:sources.analysis?p.briefs?.[hash]?.value?.text||"":"",limit:780},
+    {label:sourceNames.notes,text:personal.join("\n\n"),limit:850},
+    {label:sourceNames.ideas,text:linked.join("\n\n"),limit:850},
+  ].filter(m=>m.text);
+  return {extra,links};
+}
+
+async function collect(ws:Workspace,library:string,p:Paper,n:number,terms:string[],files:Map<string,string>,
+  plan:ReportPlan,ideas:Ideas){
+  const {sources,fullReading}=plan;
   const hash=atlasHash(p,ws);
   const file=ws.files[hash];
   const folder=await diskPaperId(p.id);
@@ -86,59 +119,73 @@ async function collect(ws:Workspace,library:string,p:Paper,n:number,terms:string
   const pdf=filename?"../"+folder+"/"+encodeURIComponent(filename).replaceAll("(","%28").replaceAll(")","%29"):"";
   const notes:string[]=[];
   let docs:ReadingDocs|undefined;
-  if(hash){
+  if(hash && (sources.analysis||sources.abstract)){
     try {
       docs=await readReading(library,p.id,hash);
       if(docs.offline)notes.push(docs.revision?"服务离线，使用本机缓存":"服务离线，未找到缓存稿");
     } catch {notes.push("磁盘读取失败，未采用旧稿");}
+    if(!docs?.offline && !docs?.revision && p.readings?.[hash]?.revision)notes.push("磁盘无现稿");
   }
-  let analysis=docs?.analysis.trim()||"",overview=docs?.overview.trim()||"";
+  let analysis=sources.analysis?docs?.analysis.trim()||"":"",overview=sources.analysis?docs?.overview.trim()||"":"";
   const problem=(analysis||overview) && checkAnalysis("## 论文概览\n"+overview+"\n## 论文解析\n"+analysis);
   if(problem && problem.code!=="structure"){
     notes.push("解析异常，已排除解读");analysis="";overview="";
   }
-  if(!docs?.offline && !docs?.revision && p.readings?.[hash]?.revision)notes.push("磁盘无现稿");
-  // Work on the chosen edition alone. Never use the combined search corpus (it includes personal notes).
-  const paper:Paper={...p,files:hash?[hash]:[],abstract:p.files.length<=1?p.abstract:"",
-    readings:docs?{[hash]:{overview,analysis,revision:docs.revision,abstract:docs.abstract}}:{}};
-  const abs=originalAbstract(paper,ws);
+  // Rebuild the per-edition view before extracting labels or matching keywords.
+  // In particular, a disabled reading must not surface via a pending AI label.
+  const title=sources.abstract?p.title:"文献 "+n;
+  const paper:Paper={...p,title,files:hash?[hash]:[],abstract:sources.abstract&&p.files.length<=1?p.abstract:"",
+    ...(!sources.analysis&&{atlas:undefined,briefs:undefined,category:undefined,labelReviews:undefined,tags:[]}),
+    readings:docs?{[hash]:{overview,analysis,revision:docs.revision,abstract:sources.abstract?docs.abstract:""}}:{}};
+  const abs=sources.abstract?originalAbstract(paper,ws):"";
   const {labels,question}=metadata(paper,hash,directionCatalog(ws));
   const fields=labels.fields;
   const draft=readingComparison(paper,hash);
   const detail=studyDetails(analysis,terms);
   const methods=fields.技术机制;
   const classified=new Set(Object.values(fields).flat().map(canonical));
-  const topics=unique([...fields.细分方向,...p.tags.map(canonical).filter(t=>!classified.has(t))]);
+  const topics=unique([...fields.细分方向,...paper.tags.map(canonical).filter(t=>!classified.has(t))]);
   const platforms=fields.评测平台;
-  const kind=analysis?"深度解析":overview?"仅概览":(abs||docs?.abstract.trim())?"仅摘要":"仅题录";
-  const section=analysis?"analysis":overview?"overview":docs?.abstract?"abstract":undefined;
-  const source:Evidence={paperId:p.id,title:p.title,kind,hash,section,revision:docs?.revision,text:question||kind};
+  const {extra,links:guideLinks}=companions(ws,p,hash,sources,ideas);
+  const section=analysis?"analysis":overview?"overview":sources.abstract&&docs?.abstract&&abs?"abstract":undefined;
   const ref="["+n+"](#source-"+n+")";
-  const links=[pdf && "[PDF]("+pdf+")",section && !docs?.offline && "[研读稿](../"+folder+"/readings/"+hash+"/"+section+".md)"].filter(Boolean);
+  const links=[pdf && "[PDF]("+pdf+")",section && !docs?.offline && "[研读稿](../"+folder+"/readings/"+hash+"/"+section+".md)",...guideLinks].filter(Boolean);
   const pageLink=(v:number)=>pdf?"[p."+v+"]("+pdf+"#page="+v+")":"p."+v;
   const references=unique(Array.from((overview+"\n"+analysis).matchAll(/\]\(#page=(\d+)\b/g),m=>m[1]))
     .filter(v=>+v>0 && +v<=(file?.pages||0)).slice(0,3).map(v=>pageLink(+v));
-  const rawTopics=[...topics,...methods,question||draft.question||p.title].join("\n");
-  const tracks=Object.keys(facets).filter(k=>facets[k].test(rawTopics));
-  const text=unique([p.title,p.authors,p.year,labels.primary,rawTopics,...fields.关联方向,...fields.研究类型,...fields.核心问题,...platforms,...fields.研究环境]).join("\n");
+  const meta=sources.abstract?[title,p.authors,p.year].join("\n"):"";
+  const labelsText=sources.analysis?unique([labels.primary,...topics,...methods,question,...fields.关联方向,
+    ...fields.研究类型,...fields.核心问题,...platforms,...fields.研究环境]).join("\n"):"";
   const matches:string[]=[];
-  let pdfHit=false,pdfExtract="";
-  const indexed=file?.indexing==="ready" && file.texts.some(s=>s.trim());
+  const indexed=sources.pdf && file?.indexing==="ready" && file.texts.some(s=>s.trim());
+  let pdfHit=false,page:number|undefined,pdfExtract="";
   if(terms.length){
-    for(const [kind,content] of [["题录与标签",text],["摘要",abs],["研读稿",plain(overview+"\n"+analysis+"\n"+(docs?.abstract||""))]]){
+    for(const [label,content] of [["题录",meta],["分类标签",labelsText],["摘要",abs],["研读稿",plain(overview+"\n"+analysis)],
+      ...extra.map(m=>[m.label,m.text])]){
       const snippet=hit(content,terms);
-      if(snippet)matches.push(kind+" · "+snippet);
-    }
-    if(indexed){
-      for(const [j,page] of file.texts.entries()){
-        const snippet=hit(page,terms);
-        if(snippet){
-          matches.push("PDF "+pageLink(j+1)+" · "+snippet);
-          pdfHit=true;pdfExtract="PDF 文本层第 "+(j+1)+" 页命中片段（可能含参考文献）　"+snippet;break;
-        }
-      }
+      if(snippet)matches.push(label+" · "+snippet);
     }
   }
+  if(indexed){
+    if(terms.length)for(const [j,content] of file.texts.entries()){
+      const snippet=hit(content,terms);
+      if(snippet){
+        page=j+1;pdfHit=true;pdfExtract=snippet;
+        matches.push("PDF "+pageLink(page)+" · "+snippet);break;
+      }
+    }
+    if(!page){
+      const results=file.texts.findIndex(t=>/(?:\b(?:results and discussion|experimental results|main results)\b|主要结果|实验结果)/i.test(t));
+      page=1+(results>=0?results:file.texts.findIndex(t=>t.trim()));
+      pdfExtract=excerpt(file.texts[page-1],430);
+    }
+  }
+  const rawTopics=[...topics,...methods,question||draft.question,sources.abstract?p.title:"",abs,
+    ...extra.map(m=>m.text),pdfExtract].join("\n");
+  const tracks=Object.keys(facets).filter(k=>facets[k].test(rawTopics));
+  const kind=analysis?"深度解析":overview?"仅概览":extra[0]?.label||
+    (page?sourceNames.pdf:abs?"仅摘要":sources.abstract?"仅题录":labelsText&&labelsText!=="未分类"?"分类标签":"缺少所选材料");
+  const source:Evidence={paperId:p.id,title,kind,hash,section,page,revision:docs?.revision,text:question||kind};
   const finding=resultText(overview,draft.results);
   const boundary=detail.boundary || draft.limits;
   const method=methods.join("、") || draft.method;
@@ -149,9 +196,9 @@ async function collect(ws:Workspace,library:string,p:Paper,n:number,terms:string
     return t?name+"　"+(t.length<=limit?t:t.slice(0,limit)+"…"):"";
   };
   const card=[
-    field("论文",p.title,350),field("年份",p.year||"",15),
+    sources.abstract&&field("论文",title,350),sources.abstract&&field("作者",p.authors,160),sources.abstract&&field("年份",p.year||"",15),
     "材料　"+[kind,...notes].join(" · "),
-    field("方向与主题"+(labels.preview?"（待审）":""),[labels.primary,...topics].join("、"),160),
+    sources.analysis&&field("方向与主题"+(labels.preview?"（待审）":""),[labels.primary,...topics].join("、"),160),
     field("摘要",abs,450),
     field("研究问题",question||draft.question,200),
     field("方法",method,230),
@@ -162,11 +209,16 @@ async function collect(ws:Workspace,library:string,p:Paper,n:number,terms:string
     field("证据边界线索",boundary,260),
     field("既有选题设想，待验证",detail.experiment?.title||draft.ideas,180),
     analysis&&!overview&&!draft.results&&field("解析节选",detail.study,720),
-    matches.find(m=>m.startsWith("研读稿 · ")),pdfExtract,
+    ...extra.map(m=>field(m.label,m.text,m.limit)),
+    ...matches.filter(t=>!t.startsWith("PDF ")),
+    page&&"PDF 原文第 "+page+" 页节选　"+pdfExtract,
     fullReading&&analysis&&"附加研读稿正文（材料内的引用并非本次论文编号）\n"+analysis,
   ].filter(Boolean).join("\n");
+  const extracts=extra.map(m=>[m.label,excerpt(m.text,320)]);
+  if(page)extracts.push(["PDF 原文",pageLink(page)+" · "+pdfExtract]);
+  const clue=extra[0]?extra[0].label+" · "+excerpt(extra[0].text,180):pdfExtract?"PDF 第 "+page+" 页 · "+pdfExtract:"";
   return {n,source,ref,links,references,tracks,topics,methods,platforms,notes,kind,indexed,pdfHit,matches,experiment:detail.experiment,card,
-    direction:labels.primary,pending:labels.preview,
+    extracts,clue,direction:labels.primary,pending:labels.preview,
     question:excerpt(question||draft.question||abs||detail.study,155),method:excerpt(method,120),
     setup:excerpt(draft.setup||detail.setup||[...platforms,...fields.研究环境].join("、"),170),
     result:excerpt(finding,225),limits:excerpt(boundary,180),ideas:detail.experiment?.title || excerpt(draft.ideas,150)};
@@ -207,15 +259,22 @@ function reportText(rows:Row[],plan:ReportPlan,time:number){
       ...data.map(cells=>"| "+cells.map(c=>c||"—").join(" | ")+" |"),"");
   };
   out.push("# "+esc(plan.title),"",plan.scope+" · "+rows.length+" 篇 · "+new Date(time).toLocaleString("zh-CN")+" · 本地规则分析","",
-    "> 按篇统计，采用 Atlas 当前附件版本。分析来自已有研读稿、题录和标签。未调用模型，未重新验证论文结论。数字与页码需回查，线索不能证明创新性。","",
+    "> 按篇统计，采用 Atlas 当前附件版本。未调用模型，未重新验证论文结论。数字与页码需回查，线索不能证明创新性。","",
     "## 研究概览","",
-    "覆盖 **"+rows.length+" 篇**，其中深度解析 "+read+" 篇，仅概览 "+count(r=>r.kind==="仅概览")+" 篇，仅摘要 "+count(r=>r.kind==="仅摘要")+" 篇，仅题录 "+count(r=>r.kind==="仅题录")+" 篇。"+count(r=>r.pending)+" 篇使用待审核主类。","",
-    "研究方向按人工分类优先、待审分类补充的顺序统计。收录最多的方向为 "+digest(rows,r=>[r.direction])+"。当前分布只描述所选文献。","",
+    "覆盖 **"+rows.length+" 篇**，缺少所选材料 "+count(r=>r.kind==="缺少所选材料")+" 篇。各来源可以重叠。","",
+    "取材范围 · "+[
+      plan.sources.abstract&&"题名与摘要",
+      plan.sources.analysis&&("AI 精读（深度解析 "+read+" 篇，仅概览 "+count(r=>r.kind==="仅概览")+" 篇，价值分析 "+count(r=>r.extracts.some(([name])=>name==="研究价值分析 · 待核"))+" 篇，待审核主类 "+count(r=>r.pending)+" 篇）"),
+      ...(["guide","pdf","notes","ideas"] as const).map(k=>plan.sources[k]&&
+        sourceNames[k]+" "+count(r=>r.extracts.some(([name])=>name===sourceNames[k]))+" 篇"),
+    ].filter(Boolean).join("、")+"。导读、AI 精读和价值分析属于二手解读，个人记录和想法只作研究线索。","",
+    plan.sources.analysis?"研究方向按人工分类优先、待审分类补充的顺序统计。收录最多的方向为 "+digest(rows,r=>[r.direction])+"。当前分布只描述所选文献。":"未选择精读与分类标签，方向和方法栏可能为空。","",
     "重复出现的技术机制 "+(digest(rows,r=>r.methods.filter(k=>recurringMethods.has(norm(k))))||"—")+"。共 "+recurring(byPlatform).length+" 个评测平台在多篇文献中出现。","",
     "从研读稿提取到结果或概览 "+count(r=>r.result)+" 篇、证据边界或限制表述 "+count(r=>r.limits)+" 篇、选题线索 "+count(r=>r.ideas)+" 篇。限制表述按章节和措辞识别，可能涉及对照工作。缺失项以空栏标出。","");
   if(plan.keywords.length){
     out.push("## 专题检索","", "任一词命中即列出，范围仍为全部入选文献。检索词为 "+plan.keywords.map(esc).join("、")+"。","",
-      "共 "+focus.length+" 篇命中。其中 "+count(r=>r.indexed)+" 篇有可搜索的 PDF 索引，"+count(r=>r.pdfHit)+" 篇原文命中。每篇每种材料展示首个片段。PDF 文本可能含参考文献或识别误差。","");
+      "共 "+focus.length+" 篇命中。每篇每种材料展示首个片段。"+(plan.sources.pdf?
+        count(r=>r.indexed)+" 篇有可搜索的 PDF 索引，"+count(r=>r.pdfHit)+" 篇原文命中。PDF 文本可能含参考文献或识别误差。":""),"");
     for(let i=0;i<focus.length;i+=15){
       if(i)out.push("## 专题检索 · 续 "+(i/15+1),"");
       table(["来源","命中片段"],focus.slice(i,i+15).map(r=>[r.ref+" "+excerpt(r.source.title,52),r.matches.join(" ／ ")]));
@@ -224,7 +283,7 @@ function reportText(rows:Row[],plan:ReportPlan,time:number){
   out.push("## 方向与技术路线","");
   table(["方向","篇数","常见主题（篇）","技术机制（篇）","示例"],byDirection.map(({key,items})=>[
     esc(key),String(items.length),digest(items,r=>r.topics),digest(items,r=>r.methods),refs(items,3)]));
-  out.push("### 跨方向线索","","按主题、标签、问题和机制中的词组匹配，允许交叉。合并同名主题和已知别名，不按语义猜测同义词。","");
+  out.push("### 跨方向线索","","按所选材料中的词组匹配，允许交叉。合并同名主题和已知别名，不按语义猜测同义词。","");
   const clusters=[...byTrack,...recurring(byTopic).slice(0,10)];
   if(clusters.length)table(["线索或共同标签","篇数","分布（篇）","示例"],clusters.map(({key,items})=>[
     esc(key),String(items.length),digest(items,r=>[r.direction]),refs(items)]));
@@ -253,7 +312,7 @@ function reportText(rows:Row[],plan:ReportPlan,time:number){
   const seen=new Set<string>(),pairs:{key:string;a:Row;b:Row}[]=[];
   const priority=(r:Row)=>(r.matches.length?8:0)+(r.result?4:0)+(r.setup?2:0)+(r.limits?1:0);
   for(const {key,items} of candidates){
-    const best=items.filter(r=>r.result || r.method || r.setup).sort((a,b)=>priority(b)-priority(a));
+    const best=items.filter(r=>r.result || r.method || r.setup || r.clue).sort((a,b)=>priority(b)-priority(a));
     const a=best[0],b=best.find(r=>r!==a&&!seen.has([a.n,r.n].sort().join("-")));
     if(!a||!b)continue;
     seen.add([a.n,b.n].sort().join("-"));pairs.push({key,a,b});
@@ -262,8 +321,8 @@ function reportText(rows:Row[],plan:ReportPlan,time:number){
   if(!pairs.length)out.push("缺少至少两篇共享线索且有方法、条件或结果的论文，暂不推断分歧。可对照逐篇材料补齐条件。","");
   for(const {key,a,b} of pairs.slice(0,6)){
     out.push("### "+esc(key),"");
-    table(["来源","方法与条件","结果或概览摘录","证据边界线索"],[a,b].map(r=>[r.ref+" "+excerpt(r.source.title,50),
-      [r.method,r.setup].filter(Boolean).join(" ／ "),r.result,r.limits]));
+    table(["来源","方法与条件","结果或材料摘录","证据边界线索"],[a,b].map(r=>[r.ref+" "+excerpt(r.source.title,50),
+      [r.method,r.setup].filter(Boolean).join(" ／ "),r.result||r.clue,r.limits]));
     const common=a.platforms.filter(t=>b.platforms.some(u=>norm(u)===norm(t)));
     const mixed=[a,b].some((r,i)=>/下降|降低|退化/.test(r.result)&&/上升|提高|提升|增益|增加/.test([b,a][i].result));
     out.push((common.length?"平台同名（"+esc(common.join("、"))+"），请再对齐版本、样本和指标分母。":"未发现完全同名的平台，应先检查任务与输入是否一致。")+
@@ -290,8 +349,8 @@ function reportText(rows:Row[],plan:ReportPlan,time:number){
   if(!ideas)out.push("未识别出独立的实验提案。可从逐篇材料中核实问题、强基线与停止条件。","");
   if(leads.length)table(["来源","研读稿中的研究机会 · 待验证"],leads.slice(0,8).map(r=>[r.ref,r.ideas]));
   out.push("## 材料覆盖与复核","",
-    "未使用个人笔记、手写总结或历史回答。每篇只统计选定附件。原文页码来自研读稿中最先出现的有效范围链接，供查证，不自动对应本报告的每个结论。","",
-    "使用缓存、读稿失败或发现异常的记录共 "+count(r=>r.notes.length)+" 篇。逐篇列在后附材料中。"+(plan.keywords.length?" 未完成索引的 PDF 可能漏检。":""),"");
+    "每篇只统计选定附件。未使用历史对话。PDF 摘录标注文本层页码。另列的研读稿页码仅供回查，不能证明分析已核实。","",
+    "使用缓存、读稿失败或发现异常的记录共 "+count(r=>r.notes.length)+" 篇。逐篇列在后附材料中。"+(plan.sources.pdf?" 未完成索引的 PDF 不参与原文检索。":""),"");
   for(let i=0;i<rows.length;i+=15){
     out.push("## 逐篇材料 · "+(i+1)+"–"+Math.min(i+15,rows.length),"");
     for(const r of rows.slice(i,i+15)){
@@ -300,6 +359,7 @@ function reportText(rows:Row[],plan:ReportPlan,time:number){
       for(const [label,value] of [["问题或摘要",r.question],["方法",r.method],["条件",r.setup],["结果或概览",r.result],["证据边界线索",r.limits],["研究机会",r.ideas]]){
         if(value)out.push("- **"+label+"**　"+value);
       }
+      for(const [label,value] of r.extracts)out.push("- **"+label+"**　"+value);
       if(r.source.hash)out.push("- 附件指纹　"+r.source.hash);
       out.push("");
     }
@@ -309,18 +369,21 @@ function reportText(rows:Row[],plan:ReportPlan,time:number){
 export async function prepareLibraryReport(ws:Workspace,library:string,papers:Paper[],plan:ReportPlan,
   signal:AbortSignal,progress:(n:number)=>void):Promise<{local:Turn;cards:string[]}>{
   if(!papers.length)throw Error("请先选择文献。");
-  const files=await listLocalPdfs(library).catch(()=>null);
+  if(!Object.values(plan.sources).some(Boolean))throw Error("请至少选择一种知识来源。");
+  const ideas=plan.sources.ideas?await loadLinkedIdeas(library):[];
+  const files=plan.sources.pdf?await listLocalPdfs(library).catch(()=>null):null;
   const paths=new Map(files?.map(f=>[f.paperId+"/"+f.hash,f.name]));
   const terms=plan.keywords.map(norm);
   const rows:Row[]=[];
   for(const paper of papers){
     signal.throwIfAborted();
-    rows.push(await collect(ws,library,paper,rows.length+1,terms,paths,plan.fullReading));
+    rows.push(await collect(ws,library,paper,rows.length+1,terms,paths,plan,ideas));
     progress(rows.length);
     if(rows.length%8===0)await new Promise(resolve=>setTimeout(resolve,0));
   }
   signal.throwIfAborted();
+  if(rows.every(r=>r.kind==="缺少所选材料"))throw Error("所选论文没有对应材料，请调整知识来源或文献范围。");
   const time=Date.now();
-  return {cards:rows.map(r=>r.card),local:{format:"library",model:"本地规则分析",time,question:plan.keywords.join("、")||plan.title,
+  return {cards:rows.map(r=>r.card),local:{format:"library",sensitive:plan.sources.notes||plan.sources.ideas,model:"本地规则分析",time,question:plan.keywords.join("、")||plan.title,
     answer:reportText(rows,plan,time),sources:rows.map(r=>r.source)}};
 }

@@ -67,7 +67,8 @@ try {
   }
   const ids=ws.papers.slice(0,8).map(p=>p.id);
   const messages=[];
-  const options={libraryId:"test",notes:false,semantic:false,balanced:true,onStatus:s=>messages.push(s)};
+  const {defaultSources}=await vite.ssrLoadModule("/src/noteSources.ts");
+  const options={libraryId:"test",sources:defaultSources,semantic:false,balanced:true,onStatus:s=>messages.push(s)};
   const selected=await retrieve(ws,ids,"handoff",options);
   assert.equal(selected.length,MAX_EVIDENCE);
   assert.deepEqual(selected.slice(0,8).map(e=>e.paperId),ids);
@@ -84,20 +85,73 @@ try {
   assert.match(prompt,/历史问答/);
   assert.match(prompt,/自定义研究范围/);
   assert.doesNotMatch(prompt,/hidden|private/);
-  assert.ok((await retrieve(ws,ids,"private",{...options,notes:true})).some(e=>e.kind==="个人笔记"));
+  assert.ok((await retrieve(ws,ids,"private",{...options,sources:{...defaultSources,notes:true}})).some(e=>e.kind==="个人笔记"));
   assert.equal((await retrieve(ws,ids,"private",{...options,balanced:false})).length,0);
   const single=ws.papers[0];
   single.files.push("new");
   ws.files.new={texts:["  selectedversion handoff"]};
   single.readings.new={analysis:"# 当前版本\nhandoff"};
   ws.notes.push({paperId:single.id,kind:"note",id:"version",source:{hash:"new"},body:"version note handoff"});
-  const latest=await retrieve(ws,[single.id],"handoff",{...options,hash:"new",notes:true});
+  const latest=await retrieve(ws,[single.id],"handoff",{...options,hash:"new",sources:{...defaultSources,notes:true}});
   assert.equal(latest.length,3);
   assert.doesNotMatch(JSON.stringify(latest),/hash0|private|Abstract|Results/);
   assert.equal((await retrieve(ws,[single.id],"handoff",{...options,hash:"missing"})).length,0);
   assert.ok((await retrieve(ws,ids,"总结",{...options,balanced:false})).every(e=>e.fallback));
   await assert.rejects(retrieve(ws,ids,"handoff",{...options,signal:AbortSignal.abort()}),{name:"AbortError"});
   assert.equal(upstream.length,0);
+
+  // Imported Markdown with no collector provenance stays private. Each
+  // channel must be selectable without leaking the other five.
+  const solo=key=>({...options,sources:Object.fromEntries(Object.keys(defaultSources).map(k=>[k,k===key]))});
+  const post="https://www.xiaohongshu.com/explore/"+"b".repeat(24);
+  const sample=ws.papers[1];
+  const guides={...ws,notes:[...ws.notes,
+    {paperId:sample.id,kind:"note",id:"md-external",body:"# Entry\n- 博主 · Reader\n- [小红书原帖]("+post+")\n## 笔记正文\nhandoff blog"},
+    {paperId:sample.id,kind:"note",id:"md-private",body:"private handoff Markdown"},
+  ]};
+  const lookup=kind=>retrieve(guides,[sample.id],"handoff",solo(kind));
+  const guide=await lookup("guide");
+  assert.equal(guide.length,1);
+  assert.equal(guide[0].kind,"第三方导读");
+  assert.equal(guide[0].guideUrl,post);
+  assert.equal(guide[0].text,"handoff blog");
+  const guidePrompt=buildPrompt("总结",guide,"","",false);
+  assert.match(guidePrompt,/第三方导读 · Reader/);
+  assert.doesNotMatch(guidePrompt,/private|xiaohongshu|Title 1|Abstract handoff/);
+  const personal=await lookup("notes");
+  assert(personal.every(e=>e.kind==="个人笔记"));
+  assert(personal.some(e=>e.text==="private handoff Markdown"));
+  assert(!personal.some(e=>e.text.includes("blog")));
+  for(const [key,kinds] of [["pdf",["PDF 原文"]],["analysis",["论文概览","论文解析"]],["abstract",["摘要","题录"]]]){
+    const results=await lookup(key);
+    assert(results.length && results.every(e=>kinds.includes(e.kind)),key);
+  }
+  const {ideaMarkdown}=await vite.ssrLoadModule("/src/ideaFiles.ts");
+  const idea=paper=>({id:paper,revision:"test",markdown:ideaMarkdown({
+    title:"Assumption",original:"handoff "+paper,created:1,updated:2,stage:"灵感",tags:[],starred:false,paperIds:[paper],
+    question:"",review:"",experiment:"",notes:"",
+  })});
+  const mockFetch=globalThis.fetch;
+  let loads=0;
+  globalThis.caches={open:async()=>null};
+  globalThis.fetch=async url=>{
+    assert.equal(url,"/api/readings/test/ideas"); loads++;
+    return Response.json({items:[idea(sample.id),idea("unselected")]});
+  };
+  try{
+    const standard=await retrieve(guides,[sample.id],"handoff",options);
+    assert(standard.some(e=>e.kind==="第三方导读"));
+    assert.doesNotMatch(JSON.stringify(standard),/private|关联想法/);
+    assert.equal(loads,0);
+    const linked=await lookup("ideas");
+    assert.equal(loads,1);
+    assert.equal(linked.length,1);
+    assert.equal(linked[0].kind,"关联想法");
+    assert.match(linked[0].text,/handoff paper1/);
+  } finally {
+    globalThis.fetch=mockFetch;
+    delete globalThis.caches;
+  }
 
   const {planReports,synthesisPrompt,modelReport}=await vite.ssrLoadModule("/src/modelReport.ts");
   const config={model,question:"接管后哪些步骤需要复核？",title:"接管与恢复",limit:32000,keywords:["接管"]};

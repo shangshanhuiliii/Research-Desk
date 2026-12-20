@@ -69,7 +69,7 @@ export default function QualityCheck({ws,libraryId,ids,close,select,change,notif
   const reset=()=>{more(30);open("");panel.current?.scrollTo(0,0);};
   async function history(signal:AbortSignal){
     try {
-      const list=await analysisApi<Receipt[]>("history/"+libraryId);
+      const list=(await analysisApi<Receipt[]>("history/"+libraryId)).filter(r=>!r.mode);
       if(!signal.aborted){setReceipts(list);warn(false);}
       return new Map([...list].reverse().map(r=>[r.hash,r]));
     } catch {if(!signal.aborted)warn(true);}

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { Agent } from "undici";
 import { checkAnalysis } from "../src/analysisQuality.mjs";
 import { splitAnalysis } from "../src/analysisMarkdown.mjs";
-import { directionPrompt, proposedDirection, directionKey, validDirection } from "../src/directionRules.mjs";
+import { directionPrompt, proposedDirection, directionKey, validDirection, labelLines } from "../src/directionRules.mjs";
 import { ApiError, isWorkspaceRequest, readJson, send } from "./local-ai.mjs";
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -63,6 +63,18 @@ async function receipt(path, id) {
 
 function assess(record, source) {
   if (record.status !== "completed") return record;
+  if (record.mode) {
+    const text=record.text || "";
+    const valid=record.mode==="classify"
+      ? labelLines(text).some(([field,name])=>field==="主类" && validDirection(name))
+      : text.trim().length>=40 && /^#{1,4}\s*研究价值/m.test(text);
+    if(!valid) {
+      record.status="review";
+      record.issue="structure";
+      record.error=record.mode==="classify" ? "没有可审核的分类主类。" : "缺少研究价值章节或内容过短。";
+    }
+    return record;
+  }
   const issue = checkAnalysis(record.text || "", source);
   if (issue) {
     record.status = "review";
@@ -128,7 +140,8 @@ function extendDirections(plan, record) {
 }
 
 async function preview(input) {
-  const { files, libraryId, prompt, model, limit, timeoutMinutes = 15 } = input;
+  const { files, libraryId, prompt, model, limit, mode, timeoutMinutes = 15 } = input;
+  if (mode !== undefined && !["classify","value"].includes(mode)) throw invalid("未知的解析模式。");
   if (!Number.isInteger(timeoutMinutes) || timeoutMinutes < 1 || timeoutMinutes > 60)
     throw invalid("单篇超时请填写 1 到 60 之间的整数分钟。");
   const base = gateway(input.baseUrl);
@@ -143,13 +156,14 @@ async function preview(input) {
   const initialPrompt = requestPrompt(prompt, directions);
   const path = await ledger(libraryId);
   // Growing the vocabulary alone must never unlock a repeat request.
-  const version = hashOf(prompt);
+  const version = hashOf(mode ? mode+"\n"+prompt : prompt);
   const list = new Map(), cache = new Map(), sources = new Map();
   const past = await history(path, cache);
   for (const file of files) {
     if (!sha.test(file?.hash) || !Number.isInteger(file.pages) || file.pages < 1 ||
         list.has(file.hash)) throw invalid("PDF 指纹、页数无效或同一列表中有重复附件。");
-    const last = past.find(r => r.hash === file.hash && r.version === version && r.model === model);
+    if (mode && !sha.test(file.inputHash)) throw invalid("轻量分析材料缺少指纹。");
+    const last = past.find(r => r.hash === file.hash && r.version === version && r.model === model && r.mode === mode);
     // Local evidence is kept out of the outgoing model payload and the ledger.
     if (file.source) {
       const { title, firstPage } = file.source;
@@ -161,19 +175,20 @@ async function preview(input) {
     // Only a settled, most recent failure is eligible for grouped retry.
     const running = active.has(path + file.hash);
     const retryable = !running && !!last && ["review","failed"].includes(last.status)
-      && past.find(r => r.hash === file.hash)?.id === last.id;
+      && past.find(r => r.hash === file.hash && r.mode === mode)?.id === last.id;
     list.set(file.hash, {
       hash: file.hash, pages: file.pages, previous: last?.id, status: last?.status,
+      ...(mode && {inputHash:file.inputHash}),
       running, retryable, blocked: running || Boolean(last && file.repeat !== last.id),
     });
   }
   const ticket = randomUUID();
   const plan = {
-    path, base, prompt, directions, aliasKeys, model, version, limit, timeoutMinutes,
+    path, base, prompt, directions, aliasKeys, model, mode, version, limit, timeoutMinutes,
     files: list, cache, sources, consecutiveIssues: 0, inFlight: 0, expires: Date.now() + ttl,
   };
   tickets.set(ticket, plan);
-  return { ticket, endpoint: base + "/responses", model, version, prompt: initialPrompt, directions, limit, timeoutMinutes, files: [...list.values()] };
+  return { ticket, mode, endpoint: base + "/responses", model, version, prompt: initialPrompt, directions, limit, timeoutMinutes, files: [...list.values()] };
 }
 
 async function bytes(req) {
@@ -199,11 +214,22 @@ async function run(req, res, ticket, hash) {
   active.add(key);
   let reserved = false;
   try {
-    const pdf = await bytes(req);
-    if (hashOf(pdf) !== hash || !pdf.subarray(0, 1024).includes("%PDF-"))
-      throw invalid("附件内容与预览不符，请核对 PDF 版本。");
-    const { base, model, version, path } = plan;
-    const last = (await history(path, plan.cache)).find(r => r.hash === hash && r.model === model && r.version === version);
+    const { base, model, version, path, mode } = plan;
+    const content = [];
+    if (mode) {
+      if(req.method!=="POST") throw invalid("轻量分析只接收预览中的文字材料。");
+      const payload=await readJson(req,512*1024,"单篇轻量分析材料过长。");
+      if(typeof payload?.text!=="string" || !payload.text.trim() || hashOf(payload.text)!==file.inputHash)
+        throw invalid("材料与预览不一致，请重新预览。");
+      content.push({type:"input_text",text:payload.text});
+    } else {
+      if(req.method!=="PUT") throw invalid("全文精读须提交 PDF。");
+      const pdf = await bytes(req);
+      if (hashOf(pdf) !== hash || !pdf.subarray(0, 1024).includes("%PDF-"))
+        throw invalid("附件内容与预览不符，请核对 PDF 版本。");
+      content.push({type:"input_file",filename:"paper.pdf",file_data:"data:application/pdf;base64,"+pdf.toString("base64")});
+    }
+    const last = (await history(path, plan.cache)).find(r => r.hash === hash && r.model === model && r.mode === mode && r.version === version);
     if (plan.halted) throw new ApiError(409, "队列已暂停，未发送此篇。");
     if (last?.id !== file.previous || !plan.limit || (!plan.inFlight && plan.expires < Date.now()))
       throw new ApiError(409, "额度或记录已更新，请重新预览。");
@@ -217,16 +243,13 @@ async function run(req, res, ticket, hash) {
     plan.inFlight++;
     const record = {
       id: randomUUID(), started: Date.now(), version, model, hash, pages: file.pages, timeoutMinutes: plan.timeoutMinutes,
+      ...(mode && {mode,inputHash:file.inputHash}),
       ...(directions && { directions, promptHash: hashOf(prompt) }),
       status: "review", error: "发送结果待核查，请先核对网关。", seconds: 0,
     };
     const body = JSON.stringify({
-      model, store: false, max_output_tokens: 24000,
-      input: [{ role: "user", content: [
-        { type: "input_file", filename: "paper.pdf",
-          file_data: "data:application/pdf;base64," + pdf.toString("base64") },
-        { type: "input_text", text: prompt },
-      ] }],
+      model, store: false, max_output_tokens: mode==="classify" ? 2000 : mode==="value" ? 6000 : 24000,
+      input: [{ role: "user", content: [...content, { type: "input_text", text: prompt }] }],
     });
     // Never replay a reserved attempt on restart, even if no reply was persisted.
     await persist(path, record);
@@ -268,7 +291,7 @@ async function run(req, res, ticket, hash) {
           record.status = "completed";
           record.error = "";
           assess(record, plan.sources.get(hash));
-          if (!record.issue && directions) extendDirections(plan, record);
+          if (!mode && !record.issue && directions) extendDirections(plan, record);
         }
       }
     } catch (error) {
@@ -284,6 +307,11 @@ async function run(req, res, ticket, hash) {
     if (plan.consecutiveIssues >= 3) plan.halted = true;
     record.seconds = (Date.now() - record.started) / 1000;
     await persist(path, record);
+    if(mode && record.status==="completed") {
+      // Distinct files per receipt. A retry never replaces a prior assessment.
+      const name=mode==="classify"?"快速分类":"研究价值分析";
+      await writeFile(join(path,record.id+".md"),"# "+name+" · 轻量分析（未读全文）\n\n附件 SHA-256 · "+hash+"\n\n"+record.text+"\n",{flag:"wx"});
+    }
     return plan.halted ? { ...record, halted: true } : record;
   } finally {
     if (reserved) {
@@ -317,7 +345,7 @@ export async function handleAnalysis(req, res, next) {
     }
     if (req.method === "POST" && action === "preview")
       return send(res, 200, await preview(await readJson(req, 4 * 1024 * 1024, "任务或模板过长。") ?? {}));
-    if (req.method === "PUT" && action === "run") {
+    if (["PUT","POST"].includes(req.method) && action === "run") {
       const result = await run(req, res, id, hash);
       if (res.destroyed || res.writableEnded) return;
       if (res.headersSent) return res.end(JSON.stringify(result));

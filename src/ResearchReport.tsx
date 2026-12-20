@@ -11,6 +11,8 @@ import {localLibraryPath} from "./localFiles";
 import {openReaderTab} from "./ReaderWindow";
 import {atlasHash,libraryClassifications,shortName,unique} from "./atlasView";
 import Markdown from "./Markdown";
+import {defaultSources,isGuide} from "./noteSources";
+import SourcePicker from "./SourcePicker";
 import "./research-report.css";
 
 type View=Pick<BaseProps,"ws"|"libraryId"|"notify"> & {text:string;sources:Turn["sources"]};
@@ -33,7 +35,7 @@ export function ReportBody({ws,libraryId,notify,text,sources}:View){
     const hash=s?.hash;
     if(!p || !hash || !p.files.includes(hash))return warn("没有找到该记录的对应附件版本。");
     const study=s.section && !page ? {hash,section:s.section,revision:s.revision||"",heading:"",chapter:-1,snippet:""} : false;
-    if(!openReaderTab(libraryId,p.id,study?undefined:{hash,page:page||1},study)){
+    if(!openReaderTab(libraryId,p.id,study?undefined:{hash,page:page||s.page||1},study)){
       const message="请允许研读台打开新标签页。";
       warn(message);notify(message);
     }
@@ -68,6 +70,8 @@ export default function ResearchReport(props:Props){
   const [search,find]=useState("");
   const [title,edit]=useState(""),[keywords,focus]=useState("");
   const [ai,useAI]=useState(true);
+  const [sources,setSources]=useState(defaultSources);
+  const hasSources=Object.values(sources).some(Boolean);
   const [question,ask]=useState(defaultQuestion);
   const [model,choose]=useState(()=>localStorage.getItem("desk-report-model")||localStorage.getItem("desk-chat-model")||DEFAULT_ASSISTANT_MODEL);
   const [choices,listModels]=useState<string[]>([]),[loading,load]=useState(false);
@@ -84,6 +88,7 @@ export default function ResearchReport(props:Props){
   const papers=scope==="all"?ws.papers:ws.papers.filter(p=>set.has(p.id)).map(p=>
     categories?.[p.id]?{...p,category:categories[p.id]}:p);
   const labels=useMemo(()=>scope==="picked"?libraryClassifications(ws,categories):undefined,[ws,categories,scope]);
+  const guided=useMemo(()=>new Set(ws.notes.filter(isGuide).map(n=>n.paperId)),[ws.notes]);
   const analyzed=papers.filter(p=>p.readings?.[atlasHash(p,ws)]?.analysis.trim()).length;
   const words=search.toLowerCase().trim().split(/\s+/);
   const list=labels?ws.papers.filter(p=>{
@@ -109,10 +114,12 @@ export default function ResearchReport(props:Props){
     const controller=new AbortController();
     job.current=controller;run(true);advance(0);warn("");
     try{
-      const {local,cards}=await prepareLibraryReport(ws,libraryId,papers,{scope:label,title:heading,keywords:terms,fullReading:ai&&fullReading},controller.signal,advance);
+      const includeFull=ai&&sources.analysis&&fullReading;
+      const {local,cards}=await prepareLibraryReport(ws,libraryId,papers,
+        {scope:label,title:heading,keywords:terms,fullReading:includeFull,sources},controller.signal,advance);
       if(controller.signal.aborted)return;
       if(!ai){preview({...local,title:heading});return}
-      const config={model:model.trim(),question:question.trim(),limit,title:heading,keywords:terms,fullReading};
+      const config={model:model.trim(),question:question.trim(),limit,title:heading,keywords:terms,fullReading:includeFull,sources};
       inspect({config,local,batches:planReports(cards,config)});
     }catch(e){if(!controller.signal.aborted)warn(showError(e))}
     finally{run(false);job.current=null}
@@ -156,7 +163,7 @@ export default function ResearchReport(props:Props){
       <fieldset disabled={running}>
         <legend>分析方式</legend>
         <div className="lr-mode">
-          <label data-current={ai}><input type="radio" name="report-mode" checked={ai} aria-label="大模型分析" onChange={()=>{useAI(true);warn("")}}/>大模型分析</label>
+          <label data-current={ai}><input type="radio" name="report-mode" checked={ai} aria-label="大模型分析" onChange={()=>{useAI(true);setSources({...sources,notes:false,ideas:false});warn("")}}/>大模型分析</label>
           <label data-current={!ai}><input type="radio" name="report-mode" checked={!ai} aria-label="仅本地整理" onChange={()=>{useAI(false);warn("")}}/>仅本地整理</label>
         </div>
       </fieldset>
@@ -174,20 +181,24 @@ export default function ResearchReport(props:Props){
             <span>{shortName(p)}</span></label>)}
             {!list.length&&<small>没有匹配文献</small>}</section>
         </div>}
-        <div className="lr-summary"><BookOpen/><span>共 {papers.length} 篇，当前索引中 {analyzed} 篇有深度解析。生成时重新读取磁盘稿，缺稿会标明。</span></div>
+        <div className="lr-summary"><BookOpen/><span>共 {papers.length} 篇，当前索引中 {papers.filter(p=>guided.has(p.id)).length} 篇有导读，{analyzed} 篇有深度解析。</span></div>
+        <SourcePicker value={sources} onChange={setSources} disabled={running}/>
+        {!hasSources ? <small>请至少选择一种知识来源。</small> :
+          <small>按当前附件取材。{sources.abstract&&"题名与摘要包含作者、年份。"}{sources.analysis&&"精读含分类标签和价值分析。"}
+          {sources.pdf&&"PDF 取已索引的关键词命中页或正文节选，不上传文件。"}{sources.ideas&&"仅读取关联所选论文的想法。"}</small>}
         {ai&&<label className="lr-field">研究问题
           <textarea aria-label="研究问题" value={question} onChange={e=>ask(e.target.value)} maxLength={2500} rows={3} placeholder="描述想比较的问题、证据或研究假设"/>
         </label>}
         <label className="lr-field">报告标题<input aria-label="报告标题" value={title} maxLength={120} placeholder={heading} onChange={e=>edit(e.target.value)}/></label>
         <label className="lr-field">关注关键词（可选）
           <input aria-label="关注关键词" value={keywords} maxLength={250} placeholder="例如：催促，澄清，urgency，clarification" onChange={e=>focus(e.target.value)}/>
-          <small>用逗号分隔。额外检索题录、摘要、解析和已索引的 PDF，任一词命中即列出，保留整个分析范围。</small>
+          <small>用逗号分隔。只检索勾选的来源，任一词命中即列出，保留整个分析范围。</small>
         </label>
         {ai&&<div className="lr-model">
-          <label className="lr-attach"><input type="checkbox" checked={fullReading} onChange={e=>attach(e.target.checked)}/>
+          {sources.analysis&&<><label className="lr-attach"><input type="checkbox" checked={fullReading} onChange={e=>attach(e.target.checked)}/>
             附加完整研读稿正文
           </label>
-          <small>{fullReading?"将附加每篇可用的 analysis.md 原文，包括外部编辑过的内容。请求次数和费用可能增加，请逐批核对。":"默认发送逐篇要点。需要核对方法和实验细节时，可附加完整解析。不会上传 PDF 文件。"}</small>
+          <small>{fullReading?"将附加每篇可用的 analysis.md 原文，包括外部编辑过的内容。请求次数和费用可能增加，请逐批核对。":"默认发送逐篇要点。需要核对方法和实验细节时，可附加完整解析。不会上传 PDF 文件。"}</small></>}
           <div><label htmlFor="lr-model-name">报告模型</label>
             <div><input id="lr-model-name" aria-label="报告模型" value={model} maxLength={400} onChange={e=>choose(e.target.value)}/>
               <button disabled={loading} onClick={()=>void discover()}>{loading?"读取中…":"读取模型"}</button>
@@ -204,7 +215,7 @@ export default function ResearchReport(props:Props){
         </div>}
         <div className="lr-about"><strong><FileText/>报告内容</strong>
           <p>方向分布与主题关联、方法及实验对照、待核分歧、候选问题与最小实验、逐篇证据索引。</p>
-          <small>{ai?"逐篇提取题录、摘要、研读稿与关键词命中片段。仅发送确认过的文字，不读取独立的个人笔记或历史对话。网关可能转发并计费。":"按本地规则提取和归组，不读取个人笔记。建议与原文页码需人工复核。"}</small></div>
+          <small>{ai?"仅发送你在预览中确认的文字。网关可能转发并计费。":"本地提取和归组，不调用模型。"}报告会保留所选材料的摘录。导读属于二手解读，结论需回查原文。</small></div>
       </fieldset>
     </div>}
     {error&&<div role="alert">{error}</div>}
@@ -217,7 +228,7 @@ export default function ResearchReport(props:Props){
         {saved?<button className="primary" onClick={dismiss}>完成</button>:
           <button className="primary" disabled={saving} onClick={()=>void store()}><Save/>{saving?"正在保存…":"保存 Markdown"}</button>}</>:
       <><small>{ai?"预览仅在本机进行，不调用模型":"先预览，确认后另存为新文件"}</small>
-        <button className="primary" disabled={!papers.length||ai&&(!model.trim()||!question.trim()||loading)} onClick={()=>void generate()}>
+        <button className="primary" disabled={!hasSources||!papers.length||ai&&(!model.trim()||!question.trim()||loading)} onClick={()=>void generate()}>
         <ChartNoAxesColumn/>{ai?"预览发送内容":"生成报告"}</button></>}
     </div>
     </>}

@@ -5,9 +5,9 @@ import type { Change, Jump, Workspace } from "./model";
 import { modifyLibrary, onLibraryChange, readLibrary } from "./storage";
 import { useAppTheme, useNotice, workspaceShortcut } from "./windowUi";
 
-export function openReaderTab(library: string, paper: string, target?: Jump, study: boolean | ReadingHit = false, topics = false) {
+export function openReaderTab(library: string, paper: string, target?: Jump, study: boolean | ReadingHit = false, topics: boolean | "guide" = false) {
   const params = new URLSearchParams({ reader: paper, library });
-  if (topics) params.set("topics","1");
+  if (topics) params.set(topics==="guide" ? "guide" : "topics","1");
   if (study) params.set("study", "1");
   if (typeof study === "object") {
     params.set("edition", study.hash);

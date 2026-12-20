@@ -3,6 +3,8 @@ import {ArrowUp,BookOpen,Check,ChevronDown,Copy,Download,FileText,Lightbulb,List
 import { ask,buildPrompt,models,retrieve,DEFAULT_ASSISTANT_MODEL,type Evidence } from "./assistantEngine";
 import {documentText,downloadMD,keepIdea,paperIds,saveReport,showError,topicDraft,type BaseProps,type Scope,type Turn} from "./assistantData";
 import AnswerText from "./AnswerText";
+import SourcePicker from "./SourcePicker";
+import {defaultSources,sourceNames,type KnowledgeSources} from "./noteSources";
 import AtlasSpaceEditor from "./AtlasSpaceEditor";
 import "./assistant.css";
 
@@ -20,6 +22,17 @@ type Props=BaseProps & Scope & {
   busy?:(pending:boolean)=>void;batch?:(text:string)=>void;pick?:(ids:string[])=>void;
 };
 type Plan={question:string;model:string;sources:Evidence[];prompt:string;notice:string;historyCount:number;sensitive:boolean};
+// The active pane may include an edited note or a saved report. Only an
+// unambiguous, enabled public source can attach a selection by default.
+function paneSource(context:string):keyof KnowledgeSources | undefined {
+  const view = /^PDF 版本 · [a-f0-9]{64}\n([^\n]+)/.exec(context)?.[1];
+  if(!view || view.includes("编辑中"))return;
+  if(view.startsWith("PDF 原文"))return "pdf";
+  if(/^(?:博主|第三方)导读/.test(view))return "guide";
+  if(/^论文(?:解析|精读)/.test(view))return "analysis";
+}
+const sourceKeys=Object.keys(sourceNames) as (keyof KnowledgeSources)[];
+const selectionKey=(v:KnowledgeSources)=>sourceKeys.filter(k=>v[k]).join(",");
 const suggestions=[
   "这些论文分别解决了什么问题？按主题给我一条阅读路线。",
   "哪些关键实验结论缺乏足够证据？",
@@ -64,7 +77,13 @@ export default function AssistantChat(props:Props){
   const [withHistory,useHistory]=useState(true);
   const [model,setModel]=useState(()=>localStorage.getItem("desk-chat-model")||DEFAULT_ASSISTANT_MODEL);
   const [options,setOptions]=useState<string[]>([]);
-  const [notes,setNotes]=useState(false),[semantic,setSemantic]=useState(false),[balanced,balance]=useState(false);
+  const [knowledge,setKnowledge]=useState(defaultSources);
+  const [semantic,setSemantic]=useState(false),[balanced,balance]=useState(false);
+  const pane=paneSource(context);
+  const [attach,setAttach]=useState(!!pane);
+  const allowed=!pane||knowledge[pane];
+  const selected=sourceKeys.filter(k=>knowledge[k]);
+  const scopeKey=selectionKey(knowledge);
   const [settings,configure]=useState(false);
   const [session,setSession]=useState(props.chatId??"");
   const [plan,setPlan]=useState<Plan>();
@@ -77,7 +96,8 @@ export default function AssistantChat(props:Props){
   const lastScope=useRef(key);
   const current=ws.chats?.find(c=>c.id===session && JSON.stringify(c.ids)===key);
   const turns=current?.turns??[];
-  const reset=()=>{setSession("");props.selectChat?.("");setPlan(undefined);setQ("");warn("");recover(undefined)};
+  const reset=()=>{setSession("");props.selectChat?.("");setPlan(undefined);setQ("");warn("");recover(undefined);
+    setKnowledge(defaultSources);focus("");setAttach(false)};
   useEffect(()=>()=>active.current?.abort(),[]);
   useEffect(()=>{
     if(!starter)return;
@@ -87,7 +107,8 @@ export default function AssistantChat(props:Props){
   useEffect(()=>{
     const changed=lastScope.current!==key;
     if(changed || (props.chatId && session!==props.chatId)){
-      focus("");bindEdition(undefined);setNotes(false);
+      focus("");bindEdition(undefined);setAttach(false);
+      setKnowledge(v=>({...v,notes:false,ideas:false}));
       if(changed && context)setQ("");
     }
     lastScope.current=key;
@@ -103,21 +124,27 @@ export default function AssistantChat(props:Props){
   async function inspect(){
     const question=q.trim();
     if(!question||!ids.length||!model.trim()||active.current)return;
+    if(!selected.length){configure(true);warn("请至少勾选一种知识来源。");return;}
     const control=new AbortController();active.current=control;
     busy("检索当前文献");warn("");configure(false);
     try{
       let notice="";
       const hash=ids.length===1?edition:undefined;
-      const excerpt=context.replace(/PDF 版本 · [a-f0-9]{64}/g,"").trim();
-      const sources=await retrieve(ws,ids,[question,excerpt.slice(-680)].filter(Boolean).join("\n"),{notes,semantic,balanced:balanced||!!context,libraryId,hash,
+      const attachment=allowed && attach ? context : "";
+      const excerpt=attachment.replace(/PDF 版本 · [a-f0-9]{64}/g,"").trim();
+      const sources=await retrieve(ws,ids,[question,excerpt.slice(-680)].filter(Boolean).join("\n"),{sources:knowledge,semantic,balanced:balanced||!!attachment,libraryId,hash,
         signal:control.signal,onStatus:(msg:string)=>{notice=msg}});
       if(control.signal.aborted)return;
       if(!sources.length)throw Error("没有找到相关证据。请调整检索词或范围，也可以在设置中开启均衡取材。");
-      const prior=withHistory?turns.filter(t=>notes || (!t.sensitive && !t.sources.some(s=>s.kind==="个人笔记"))).slice(-4):[];
+      // An answer can incorporate material from prior turns. Require an exact
+      // source selection and never carry private turns or page excerpts forward.
+      const prior=withHistory ? turns.filter(t=>!t.sensitive &&
+        (t.scopeKey??selectionKey(defaultSources))===scopeKey &&
+        !t.sources.some(s=>s.kind==="个人笔记" || s.kind==="关联想法")).slice(-4):[];
       const history=prior.map(t=>"之前的问题："+t.question+"\n之前的回答（旧编号无效）："+t.answer).join("\n\n").slice(-6500);
-      const prompt=buildPrompt(question,sources,history,context);
+      const prompt=buildPrompt(question,sources,history,attachment,knowledge.abstract);
       setPlan({question,model:model.trim(),sources,prompt,notice,historyCount:prior.length,
-        sensitive:!!context || sources.some(s=>s.kind==="个人笔记") || prior.some(t=>t.sensitive)});
+        sensitive:!!attachment || sources.some(s=>s.kind==="个人笔记" || s.kind==="关联想法")});
     }catch(e){if(!control.signal.aborted)warn(showError(e))}
     finally{active.current=null;busy("")}
   }
@@ -128,7 +155,7 @@ export default function AssistantChat(props:Props){
     try{
       const result=await ask(plan.prompt,plan.model,control.signal);
       if(!result.text.trim())throw Error("模型未返回可用文本。");
-      const turn:Turn={time:Date.now(),model:plan.model,question:plan.question,sensitive:plan.sensitive,answer:result.text,sources:plan.sources,usage:result.usage};
+      const turn:Turn={time:Date.now(),scopeKey,model:plan.model,question:plan.question,sensitive:plan.sensitive,answer:result.text,sources:plan.sources,usage:result.usage};
       const id=current?.id??crypto.randomUUID();
       setPlan(undefined);setQ("");
       try {
@@ -150,19 +177,23 @@ export default function AssistantChat(props:Props){
   return <section className="ai-chat" aria-label="文献问答">
     <header><strong><MessagesSquare/>文献问答</strong>
       <small>{ids.length} 篇</small>
+      <button className="ai-mini ai-source-toggle" aria-label="知识来源" aria-expanded={settings}
+        title={selected.map(k=>sourceNames[k]).join("、") || "选择知识来源"} disabled={waiting}
+        onClick={()=>configure(!settings)}>来源 {selected.length}/{sourceKeys.length}</button>
       <button className="ai-mini" aria-label="新对话" title="新对话" disabled={waiting} onClick={reset}><Plus/></button>
       <button className="ai-mini" aria-pressed={settings} disabled={waiting} onClick={()=>configure(!settings)} aria-label="问答设置" title="问答设置"><Settings2/></button>
     </header>
     {settings && <section className="ai-options">
+      <SourcePicker value={knowledge} disabled={waiting} onChange={v=>{setKnowledge(v);setPlan(undefined);warn("")}}/>
       <div><input value={model} list={"chat-models-"+!!compact} onChange={e=>{setModel(e.target.value);setPlan(undefined)}} aria-label="问答模型"/>
         <datalist id={"chat-models-"+!!compact}>{[...new Set([DEFAULT_ASSISTANT_MODEL,...options])].map(m=><option key={m}>{m}</option>)}</datalist>
         <button onClick={()=>void models().then(values=>{setOptions(values);notify("找到 "+values.length+" 个模型")}).catch(e=>warn(showError(e)))}>读取模型</button></div>
       <small>本机网关 127.0.0.1:3425 · 本机模型使用 ollama:模型名</small>
-      <div>{[["本机向量检索",semantic,setSemantic],["均衡取材",balanced,balance],["包含个人笔记",notes,setNotes],["附上最近对话",withHistory,useHistory]].map(row=>{
+      <div>{[["本机向量检索",semantic,setSemantic],["均衡取材",balanced,balance],["附上最近对话",withHistory,useHistory]].map(row=>{
         const [label,value,setter]=row as [string,boolean,(v:boolean)=>void];
         return <label key={label}><input type="checkbox" checked={value} onChange={e=>{setter(e.target.checked);setPlan(undefined)}}/>{label}</label>;
       })}</div>
-      <small>未勾选笔记时，排除来自笔记和历史选文的轮次。可在预览中核对上下文。</small>
+      <small>仅附来源选择相同的最近 4 轮。含私人资料或页面摘录的回答不带入后续问题。</small>
     </section>}
     <div className="ai-dialog-scroll" ref={scroll}>
       {!turns.length&&!unsaved&&!plan&&!waiting&&<div className="ai-welcome">
@@ -178,6 +209,7 @@ export default function AssistantChat(props:Props){
         <h3><BookOpen/>发送前核对</h3><p>{plan.question}</p>
         <small>{plan.model} · {local?"本机 Ollama":"本机网关可能转发至上游并计费"} · 1 次请求 · 历史 {plan.historyCount} 轮</small>
         <p>从 {ids.length} 篇中取材 {new Set(plan.sources.map(s=>s.paperId)).size} 篇。回答仅覆盖下列材料。{plan.notice}</p>
+        <small>本轮取材 · {[...new Set(plan.sources.map(s=>s.kind))].join("、")}{plan.sensitive && " · 含私人资料或选文，请展开核对"}</small>
         <AnswerText {...props} sources={plan.sources}/>
         <details><summary>完整发送内容 · {plan.prompt.length.toLocaleString()} 字符</summary><pre>{plan.prompt}</pre></details>
         <div className="ai-actions">
@@ -190,7 +222,10 @@ export default function AssistantChat(props:Props){
     <footer>
       {error&&<p role="alert">{error}</p>}
       {edition && !context && <small>限当前附件版本 · {edition.slice(0,10)}</small>}
-      {context&&<details className="ai-context"><summary>已附当前材料 · {context.length} 字符</summary>
+      {context&&<details className="ai-context"><summary>{allowed&&attach?"已附当前材料":"未附当前材料"} · {context.length} 字符</summary>
+        <label><input type="checkbox" checked={allowed&&attach} disabled={waiting||!allowed}
+          onChange={e=>{setAttach(e.target.checked);setPlan(undefined)}}/>附上当前材料</label>
+        {!allowed && pane && <small>请先勾选「{sourceNames[pane]}」。</small>}
         <pre>{context}</pre><button disabled={waiting} onClick={()=>{focus("");setPlan(undefined)}}><X/>移除材料</button></details>}
       {waiting?<div className="ai-busy"><LoaderCircle/>{phase}<button onClick={()=>active.current?.abort()}><Square/>停止</button></div>:
       !plan && <div className="ai-compose">
@@ -200,7 +235,7 @@ export default function AssistantChat(props:Props){
         <div>
           <button title={model} onClick={()=>configure(!settings)}><span>{model.split("/").at(-1)}</span><ChevronDown/></button>
           {props.batch&&command&&<button onClick={()=>props.batch?.(q.trim())} disabled={!ids.length}>配置批量精读</button>}
-          <button className="primary" aria-label="检索并预览" title="检索并预览" disabled={!q.trim()||!ids.length||!model.trim()} onClick={()=>void inspect()}><ArrowUp/></button>
+          <button className="primary" aria-label="检索并预览" title="检索并预览" disabled={!q.trim()||!ids.length||!model.trim()||!selected.length} onClick={()=>void inspect()}><ArrowUp/></button>
         </div>
       </div>}
     </footer>
