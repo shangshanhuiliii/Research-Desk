@@ -120,6 +120,44 @@ function duplicateGroups(copies) {
   return duplicates;
 }
 
+async function loadMirror(folder, libraryId, mirrors) {
+  const dir = join(folder,".knowledge");
+  const state = await info(dir);
+  if (!state) return;
+  if (!state.isDirectory()) throw new Error("快照目录异常。");
+  const data = await jsonFile(join(dir,"workspace.json"),64 * 1024 * 1024 + 1024);
+  if (data === undefined) return;
+  const {snapshot,revision,updated} = data;
+  if (snapshot?.schema !== 1 || snapshot.libraryId !== libraryId ||
+      createHash("sha256").update(JSON.stringify(snapshot)).digest("hex") !== revision)
+    throw new Error("本地题录快照校验失败，请先核对原始文件。");
+  mirrors.push({libraryId,revision,updated,count:snapshot.papers.length});
+  return {papers:new Map(snapshot.papers.map(p => [p.diskId,p])),files:snapshot.files,
+    guides:group(snapshot.guides,g => g.paperId + "/" + g.hash)};
+}
+
+function enrich(copy,mirror) {
+  const {hash,paperId} = copy;
+  const paper = mirror?.papers.get(paperId);
+  copy.browserId = "";
+  copy.primaryVersion = false;
+  copy.categorySuggested = false;
+  copy.suggestedTags = [];
+  if (!paper?.files.includes(hash)) return;
+  const file = mirror.files[hash];
+  Object.assign(copy,{
+    browserId:paper.id,primaryVersion:(paper.primaryHash || paper.files[0]) === hash,
+    title:paper.title || copy.title,authors:paper.authors || copy.authors,year:paper.year || copy.year,
+    abstract:paper.abstract,category:paper.category,tags:paper.tags,categorySuggested:!!paper.categorySuggested,
+    suggestedTags:paper.suggestedTags ?? [],doi:file.doi || copy.doi,arxiv:file.arxiv || copy.arxiv,
+    guides:(mirror.guides.get(paper.id + "/" + hash) || []).map(({id,title,author,url,text}) => ({id,title,author,url,text})),
+  });
+  for (const key of ["classify","value"]) {
+    const brief = paper.briefs?.[hash]?.[key];
+    if (typeof brief?.text === "string" && brief.text.trim()) copy.briefs[key] = {text:brief.text,model:brief.model};
+  }
+}
+
 export async function scanCatalog(root, { persist = true } = {}) {
   const copies = [], issues = [], mirrors = [];
   if (!(await lstat(root)).isDirectory()) throw new Error("请设置正确的文献库根目录。");
@@ -134,6 +172,8 @@ export async function scanCatalog(root, { persist = true } = {}) {
     const libraryId = lib.name;
     if (!lib.isDirectory() || !uuid.test(libraryId)) continue;
     const folder = join(root,libraryId);
+    const mirror = await loadMirror(folder,libraryId,mirrors);
+    const matched = new Set();
     const publications = await jsonFile(join(folder,"publications.json")) ?? {};
     for (const paper of await entries(folder)) {
       const paperId = paper.name;
@@ -154,7 +194,15 @@ export async function scanCatalog(root, { persist = true } = {}) {
           title:pub?.inputTitle || pub?.publishedTitle || "",authors:pub?.firstAuthor || "",
           year:pub?.year ? String(pub.year) : "",doi:pub?.doi || "",arxiv:pub?.arxiv || "",
           publication:pub,abstract:"",category:"",tags:[],guides:[],briefs:{}});
+        const copy = copies.at(-1);
+        enrich(copy,mirror);
+        if (copy.browserId) matched.add(paperId + "/" + hash);
+        else if (mirror) issues.push({...loc,reason:"missing-metadata"});
       }
+    }
+    if (mirror) for (const [paperId,paper] of mirror.papers) {
+      for (const hash of paper.files) if (!matched.has(paperId + "/" + hash))
+        issues.push({libraryId,paperId,hash,reason:"missing-pdf"});
     }
   }
   const papers = identify(copies, registry);

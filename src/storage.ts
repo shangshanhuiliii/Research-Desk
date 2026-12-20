@@ -1,3 +1,4 @@
+import { scheduleMirror } from "./knowledgeSync";
 import type { Companion } from "./companionNotes";
 import { guideMeta } from "./noteSources";
 import { emptyWorkspace, type Attachment, type Workspace } from "./model";
@@ -137,6 +138,7 @@ export async function modifyLibrary(id: string, change: (draft: Workspace) => vo
     return draft;
   });
   changes.postMessage(id);
+  scheduleMirror(id, readLibrary);
   return workspace;
 }
 

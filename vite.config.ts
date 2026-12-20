@@ -1,3 +1,4 @@
+import { handleMirror } from "./scripts/knowledge-mirror.mjs";
 import { handleAssistant } from "./scripts/assistant.mjs";
 import { handlePublications } from "./scripts/publications.mjs";
 import { handleAnalysis } from "./scripts/analysis.mjs";
@@ -16,6 +17,7 @@ export default defineConfig({
     {
       name: "local-workspace-services",
       configureServer(server) {
+        server.middlewares.use(handleMirror);
         server.middlewares.use(handlePublications);
         server.middlewares.use(handleAssistant);
         server.middlewares.use(handleAnalysis);
@@ -25,6 +27,7 @@ export default defineConfig({
         server.middlewares.use(handleLocalAi);
       },
       configurePreviewServer(server) {
+        server.middlewares.use(handleMirror);
         server.middlewares.use(handlePublications);
         server.middlewares.use(handleAssistant);
         server.middlewares.use(handleAnalysis);
