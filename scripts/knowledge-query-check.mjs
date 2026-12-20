@@ -32,7 +32,7 @@ try {
   }
   const dir = join(root,a,paperId,"readings",hash);
   await mkdir(dir,{recursive:true});
-  await writeFile(join(dir,"analysis.md"),"人工接管\n## 分类建议\n主类：意图理解与人机协作\n研究主题：接管、恢复\n");
+  await writeFile(join(dir,"analysis.md"),"### 实验结果\n人工接管的成功率提升了 10 个百分点。\n## 分类建议\n主类：意图理解与人机协作\n研究主题：接管、恢复\n");
   await writeFile(join(dir,"raw.md"),"Hidden");
   server = await preview({preview:{host:"127.0.0.1",port:0}});
   const base = "http://127.0.0.1:"+server.httpServer.address().port+"/api/knowledge/";
@@ -61,6 +61,11 @@ try {
   assert.deepEqual(cards.items[0].sources,["analysis"]);
   assert.equal(cli("paper",id,"--card","--library",b).items[0].sources.length,0);
   assert.equal(cli("paper",id,"--analysis").items[0].source,"analysis");
+  const ev=cli("evidence","--topic","人工接管","--kind","experiment");
+  assert.equal(ev.papers,1);
+  assert.equal(ev.items[0].verification,"unverified");
+  assert.equal(cli("evidence","--library",b,"--key",ev.items[0].key).total,0);
+  assert.equal((await ask("evidence?kind=invalid")).status,400);
   const hit = await (await ask("search?q=人工接管")).json();
   assert.equal(hit.papers,1);
   assert.equal(hit.items[0].libraryId,a);

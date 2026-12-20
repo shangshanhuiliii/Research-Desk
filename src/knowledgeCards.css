@@ -38,6 +38,21 @@
 .kc-field small {font-size:12px}
 .kc-field a {color:var(--accent)}
 .kc-field p {white-space:pre-wrap;line-height:1.86;font-size:15px}
+.kc-tabs,.kc-evidence-tools {display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:16px 0}
+.kc-tabs {padding-bottom:10px;border-bottom:1px solid var(--line)}
+.kc-tabs button {padding:7px 10px;border-color:transparent}
+.kc-tabs button[aria-pressed=true],.kc-check {background:var(--accent-soft);color:var(--accent)}
+.kc-check {padding:3px 7px;border-radius:5px;font-size:12px}
+.kc-evidence>p {color:var(--muted);font-size:13px;line-height:1.6}
+.kc-evidence-tools select {font-size:13px;max-width:100%;min-width:0}
+.kc-evidence-tools input[type=search] {flex:1 1 160px;font-size:13px}
+.kc-evidence .kc-field {padding:12px 0 16px}
+.kc-evidence .kc-field p {margin-top:8px}
+.kc-evidence dl {margin:12px 0 0;display:grid;gap:1px;border-radius:6px;overflow:hidden}
+.kc-evidence dl div {display:grid;grid-template-columns:minmax(64px,14%) minmax(0,1fr);padding:8px 10px;background:var(--soft);gap:10px;line-height:1.6}
+.kc-evidence dt {color:var(--muted)}
+.kc-evidence dd {margin:0}
+.kc-evidence blockquote {margin:10px 0 0;padding:2px 12px;line-height:1.7;border-left:3px solid var(--accent-soft)}
 .kc-back {display:none}
 @container atlas (max-width:720px) {
   .kc-desk {grid-template-columns:minmax(0,1fr)}

@@ -35,20 +35,30 @@ async function query<T>(action:string,params:URLSearchParams,signal:AbortSignal)
   return data;
 }
 
-// Load only the current library. A refresh during pagination must not mix two indexes.
-async function listCards(library:string,signal:AbortSignal) {
-  const cards = new Map<string,Card>();
+// Never combine two generations of an index during pagination.
+async function listFromIndex<T extends {hash:string;libraryId:string}>(
+  action:"cards"|"evidence", library:string, signal:AbortSignal, hash?:string,
+) {
+  const items:T[] = [];
   let offset=0, generatedAt=0;
   for (;;) {
     const params = new URLSearchParams({library,limit:"200",offset:String(offset)});
-    const page = await query<Page<Card>>("cards",params,signal);
+    if (hash) params.set("hash",hash);
+    const page = await query<Page<T>>(action,params,signal);
     if (offset && generatedAt!==page.generatedAt) throw Error("读取期间索引已更新，请刷新知识卡。");
     generatedAt=page.generatedAt;
-    for (const card of page.items) if (card.libraryId===library) cards.set(card.hash,card);
-    if (page.next===null) return {cards,generatedAt};
+    for (const item of page.items) {
+      if (item.libraryId===library && (!hash || hash===item.hash)) items.push(item);
+    }
+    if (page.next===null) return {items,generatedAt};
     if (!(page.next>offset)) throw Error("知识卡分页异常，请更新索引。");
     offset=page.next;
   }
+}
+
+async function listCards(library:string,signal:AbortSignal) {
+  const {items,generatedAt}=await listFromIndex<Card>("cards",library,signal);
+  return {cards:new Map(items.map(item=>[item.hash,item])),generatedAt};
 }
 
 function rowsFor(ws:Workspace, cards:Map<string,Card>, overrides?:Record<string,string>) {
@@ -73,7 +83,7 @@ function rowsFor(ws:Workspace, cards:Map<string,Card>, overrides?:Record<string,
 type Row = ReturnType<typeof rowsFor>[number];
 const names = Object.entries(fields);
 
-function sourceLine(entry:Field) {
+function sourceLine(entry:Omit<Field,"page">) {
   const link=/^https:\/\/www\.xiaohongshu\.com\/explore\/[0-9a-f]{24}$/i.test(entry.locator);
   return <small>{sources[entry.source] || entry.source}
     {entry.section && " · "+entry.section}
@@ -82,7 +92,86 @@ function sourceLine(entry:Field) {
   </small>;
 }
 
-function CardDetail({row,ws,pdf,open,back}:Pick<Props,"ws"|"pdf"|"open"> & {row:Row;back:()=>void}) {
+const kinds = {method:"方法",experiment:"实验",claim:"研究结论",limitation:"局限性",opportunity:"研究机会"};
+const checks = {matched:"短引唯一匹配",page:"仅有页码",unverified:"未匹配"};
+const dimensions = {
+  method:"方法",model:"模型",training:"训练",dataset:"数据集",benchmark:"评测基准",metric:"指标",
+  result:"结果",baseline:"基线",conditions:"实验条件",intervention:"干预",ablation:"消融",
+  cost:"成本",reproducibility:"复现条件",assumption:"前提假设",failure:"失败模式",
+};
+type Evidence = Omit<Field,"page"> & {
+  key:string; libraryId:string; hash:string; kind:keyof typeof kinds;
+  quote:string; page:number|null; verification:keyof typeof checks;
+} & Partial<Record<keyof typeof dimensions,string>>;
+
+type Selected = Pick<Props,"ws"|"pdf"|"libraryId"> & {row:Row; generatedAt:number};
+function EvidencePanel({row,libraryId,generatedAt,ws,pdf}:Selected) {
+  const [records,setRecords]=useState<Evidence[]>();
+  const [error,setError]=useState("");
+  const [kind,setKind]=useState("");
+  const [check,setCheck]=useState("");
+  const [q,setQuery]=useState("");
+  const hash=row.hash;
+  useEffect(()=>{
+    const controller=new AbortController();
+    void listFromIndex<Evidence>("evidence",libraryId,controller.signal,hash).then(data=>{
+      if (data.generatedAt!==generatedAt) throw Error("索引已更新，请刷新知识卡后再查看证据。");
+      if (!controller.signal.aborted) setRecords(data.items);
+    }).catch(e=>{if (!controller.signal.aborted) setError(e.message)});
+    return ()=>controller.abort();
+  },[libraryId,hash,generatedAt]);
+  if (!records) return <p role="status">{error || "正在读取本版本的证据…"}</p>;
+  if (!records.length) return <p>本版本暂无可提取的证据，请回查原文。</p>;
+  const keys=Object.keys(dimensions) as (keyof typeof dimensions)[];
+  const words=q.trim().toLowerCase().split(/\s+/);
+  const shown=records.filter(r=>{
+    if ((kind && r.kind!==kind) || (check && r.verification!==check)) return false;
+    const content=[r.text,r.quote,r.section,sources[r.source],...keys.map(k=>r[k])].join("\n").toLowerCase();
+    return words.every(word=>content.includes(word));
+  });
+  const pages=ws.files[hash]?.pages;
+  return <section className="kc-evidence" aria-label="方法、实验与证据">
+    <p>仅按现有材料提取。短引唯一匹配只说明能在指定页定位文字，结论仍需核对。</p>
+    <div className="kc-evidence-tools">
+      <select aria-label="证据类型" value={kind} onChange={e=>setKind(e.target.value)}>
+        <option value="">全部类型</option>
+        {Object.entries(kinds).map(([k,v])=><option key={k} value={k}>{v}</option>)}
+      </select>
+      <select aria-label="匹配状态" value={check} onChange={e=>setCheck(e.target.value)}>
+        <option value="">全部状态</option>
+        {Object.entries(checks).map(([k,v])=><option key={k} value={k}>{v}</option>)}
+      </select>
+      <input type="search" aria-label="搜索本版证据" placeholder="方法、基准、摘录…" value={q}
+        onChange={e=>setQuery(e.target.value)}/>
+      <small>{shown.length} / {records.length} 条</small>
+    </div>
+    {!shown.length && <p>没有符合条件的证据。</p>}
+    {shown.map(r=>{
+      const page=r.page;
+      const matched=r.verification==="matched";
+      const columns=keys.filter(k=>r[k]);
+      return <section className="kc-field" key={r.key}>
+        <div>
+          <h3>{kinds[r.kind]}</h3>
+          <span className="kc-check">{checks[r.verification]}</span>
+          {page!==null && (page>=1 && page<=pages ?
+            <button onClick={()=>pdf(row.localId,{hash,page,...(matched && r.quote ? {quote:r.quote} : {})})}>
+              回查第 {page} 页</button>
+            : <small>第 {page} 页不可用</small>)}
+        </div>
+        {sourceLine(r)}
+        {columns.length>0 && <dl>{columns.map(k=><div key={k}>
+          <dt>{dimensions[k]}</dt><dd>{r[k]}</dd>
+        </div>)}</dl>}
+        {!columns.some(k=>r[k]===r.text) && <p>{r.text}</p>}
+        {r.quote && <blockquote><small>{matched ? "定位短引" : "待核对短引"}</small> {r.quote}</blockquote>}
+      </section>;
+    })}
+  </section>;
+}
+
+function CardDetail({row,ws,pdf,open,back,libraryId,generatedAt}:Selected & Pick<Props,"open"> & {back:()=>void}) {
+  const [evidence,showEvidence]=useState(false);
   const file=ws.files[row.hash];
   return <article className="kc-detail">
     <div className="kc-heading">
@@ -108,7 +197,12 @@ function CardDetail({row,ws,pdf,open,back}:Pick<Props,"ws"|"pdf"|"open"> & {row:
         <div>按当前版本已有材料整理，缺项仅表示未提取到对应内容。实验数据请回查原文。</div>
       </> : "该版本尚未进入知识库。请在设置与备份中同步当前库，更新全库索引后刷新知识卡。"}
     </div>
-    {row.indexed && names.map(([key,label])=>{
+    {row.indexed && <div className="kc-tabs">
+      <button aria-pressed={!evidence} onClick={()=>showEvidence(false)}>知识摘录</button>
+      <button aria-pressed={evidence} onClick={()=>showEvidence(true)}>方法、实验与证据</button>
+    </div>}
+    {row.indexed && evidence && <EvidencePanel {...{row,libraryId,generatedAt,ws,pdf}}/>}
+    {row.indexed && !evidence && names.map(([key,label])=>{
       const entry=row.fields[key];
       return <section key={key} className="kc-field">
         <div><h3>{label}</h3>{entry?.text && sourceLine(entry)}
@@ -191,6 +285,6 @@ export default function KnowledgeCards({ws,libraryId,overrides,initialHash,pdf,o
         </div>}
       </div>
     </section>
-    {current && <CardDetail key={current.hash} row={current} ws={ws} pdf={pdf} open={open} back={()=>expand(false)}/>}
+    {current && <CardDetail key={current.hash} row={current} generatedAt={data.generatedAt} {...{libraryId,ws,pdf,open}} back={()=>expand(false)}/>}
   </div>;
 }

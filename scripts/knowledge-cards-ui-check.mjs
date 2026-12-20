@@ -33,6 +33,16 @@ try {
     if (params.get("library")!==libraryId || req.headers()["x-research-workspace"]!=="knowledge" || req.method()!=="GET")
       errors.push("Missing scope or marker");
     const meta={libraryId,category:"Task learning",tags:["Policy"],suggestedTags:[],browserId:"",id:"rd-"+a,paperId:a};
+    if (url.pathname.endsWith("/evidence")) {
+      if (params.get("hash")!==b) errors.push("Wrong evidence version");
+      const row={...meta,hash:b,locator:"analysis.md",section:"Method",source:"analysis"};
+      return route.fulfill({json:{generatedAt:123456,total:3,next:null,items:[
+        {...row,key:"method",kind:"method",text:"Train",method:"Replay",page:2,quote:"",verification:"page"},
+        {...row,key:"sample",kind:"experiment",text:"Result",benchmark:"TestBench",metric:"Accuracy",
+          result:"74%",conditions:"100 cases",page:3,quote:"One unique quotation",verification:"matched"},
+        {...row,key:"risk",kind:"limitation",text:"Unclear",page:4,quote:"Repeated",verification:"unverified"},
+      ]}});
+    }
     const first={...meta,hash:a,sources:["analysis"],fields:{method:{text:"Training",source:"analysis",locator:"analysis.md",section:"Method"}}};
     const second={...meta,hash:b,sources:["guide"],fields:{results:{text:"New evidence",source:"guide",locator:guide,section:"Results",page:4}}};
     const next=Number(params.get("offset"))===0;
@@ -69,6 +79,21 @@ try {
   assert.equal(params.get("library"),libraryId);
   assert.equal(params.get("reader"),"test");
   assert.deepEqual(JSON.parse(params.get("source")),{hash:b,page:4});
+  await button("方法、实验与证据").click();
+  const evidence=page.getByRole("region",{name:"方法、实验与证据"});
+  await evidence.getByText("TestBench").waitFor();
+  await evidence.locator(".kc-check").filter({hasText:"未匹配"}).waitFor();
+  const target=()=>page.evaluate(()=>JSON.parse(new URLSearchParams(new URL(window.opened).hash.slice(1)).get("source")));
+  await button("回查第 2 页",evidence).click();
+  assert.deepEqual(await target(),{hash:b,page:2});
+  await button("回查第 4 页",evidence).click();
+  assert.deepEqual(await target(),{hash:b,page:4});
+  await evidence.getByLabel("证据类型").selectOption("experiment");
+  await evidence.getByLabel("匹配状态").selectOption("matched");
+  await evidence.getByLabel("搜索本版证据").fill("TestBench");
+  await evidence.getByText("1 / 3 条").waitFor();
+  await button("回查第 3 页",evidence).click();
+  assert.deepEqual(await target(),{hash:b,page:3,quote:"One unique quotation"});
   await search.fill("");
   await list.getByLabel("知识卡缺项").selectOption("index");
   await page.getByText(/该版本尚未/).waitFor();
@@ -82,7 +107,7 @@ try {
   await button("返回知识卡列表").click();
   await search.waitFor();
   assert.deepEqual(errors,[]);
-  console.log("Knowledge card UI passed: pagination, source, scope, search, missing, PDF version and narrow layout");
+  console.log("Knowledge card UI passed: pagination, source, scope, search, missing, PDF version, evidence verification and narrow layout");
 } finally {
   await browser?.close();
   server?.httpServer.closeAllConnections();

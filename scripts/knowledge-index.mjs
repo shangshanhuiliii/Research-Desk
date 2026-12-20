@@ -1,5 +1,6 @@
 // The catalog supplies verified identities. Keep one searchable text per PDF page,
 // with the library-specific projection in documents and no shared personal notes.
+import { extractEvidence } from "./knowledge-evidence.mjs";
 import { makeCard } from "./knowledge-cards.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
@@ -13,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { atomicJson, ensureDir, info as stat, isPaper, jsonFile, sha, uuid } from "./knowledge-catalog.mjs";
 
 const json = JSON.stringify;
-const tables = ["papers", "copies", "documents", "cards", "duplicates", "issues"];
+const tables = ["papers", "copies", "documents", "cards", "evidence", "duplicates", "issues"];
 const indexFiles = ["knowledge.sqlite", "knowledge.sqlite-journal", "stats.json", ...tables.map(t => t + ".jsonl")];
 
 async function directory(path, create = false) {
@@ -89,6 +90,11 @@ const schema = `
     FROM copies c JOIN pdf_pages p ON c.hash=p.hash;
   CREATE TABLE cards(id TEXT,libraryId TEXT,paperId TEXT,hash TEXT,json TEXT,PRIMARY KEY(libraryId,paperId,hash));
   CREATE INDEX card_id ON cards(id);
+  CREATE TABLE evidence(id TEXT, libraryId TEXT, paperId TEXT, hash TEXT, key TEXT PRIMARY KEY,
+    kind TEXT, verification TEXT, source TEXT, json TEXT NOT NULL);
+  CREATE INDEX evidence_by_copy ON evidence(libraryId,hash,paperId,kind);
+  CREATE INDEX evidence_by_paper ON evidence(id,kind);
+  CREATE INDEX evidence_by_kind ON evidence(kind,verification);
   CREATE TABLE duplicates(json TEXT);
   CREATE TABLE issues(json TEXT);
 `;
@@ -199,6 +205,8 @@ async function populate(root, db, catalog, cache) {
   for (const p of catalog.papers) paper.run(p.id, json(p.hashes), json(p.aliases || []));
   const page = db.prepare("INSERT INTO pdf_pages VALUES(?,?,?)");
   const copy = db.prepare("INSERT INTO copies VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+  const pageText = db.prepare("SELECT locator,text FROM pdf_pages WHERE hash=?");
+  const evidence = db.prepare("INSERT INTO evidence VALUES(?,?,?,?,?,?,?,?,?)");
   const card = db.prepare("INSERT INTO cards VALUES(?,?,?,?,?)");
   const material = db.prepare("INSERT INTO materials VALUES(?,?,?,?,?,?,?)");
   for (const c of catalog.copies) {
@@ -226,6 +234,12 @@ async function populate(root, db, catalog, cache) {
     copy.run(...bib);
     const summary = makeCard({...projected,title:bib[5]},materials);
     card.run(c.id,libraryId,paperId,hash,json(summary));
+    if (materials.length) {
+      for (const row of extractEvidence(c,materials,pageText.all(hash))) {
+        const entry={id:c.id,libraryId,paperId,hash,title:summary.title,...row};
+        evidence.run(c.id,libraryId,paperId,hash,row.key,row.kind,row.verification,row.source,json(entry));
+      }
+    }
   }
   for (const [table, records] of [["duplicates", catalog.duplicates], ["issues", issues]]) {
     const insert = db.prepare("INSERT INTO " + table + " VALUES(?)");
@@ -237,6 +251,7 @@ async function populate(root, db, catalog, cache) {
     generatedAt: Date.now(), papers: catalog.papers.length, versions: hashes.size,
     copies: catalog.copies.length, libraries: new Set(catalog.copies.map(c => c.libraryId)).size,
     documents: Object.values(sourceCounts).reduce((sum, n) => sum + n, 0),
+    evidence:db.prepare("SELECT count(*) AS n FROM evidence").get().n,
     cards:catalog.copies.length, sourceCounts, reusedPDFs, duplicates: catalog.duplicates.length, issues: issues.length, mirrors: catalog.mirrors,
   };
   db.prepare("INSERT INTO meta VALUES('stats',?)").run(json(stats));

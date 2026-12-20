@@ -4,6 +4,7 @@ import { currentIndex } from "./knowledge-index.mjs";
 
 const sources = ["abstract","overview","analysis","guide","classify","value","pdf"];
 const actions = {
+  evidence:["id","hash","key","category","tag","year","venue","q","topic","source","kind","verification","method","benchmark","metric","model"],
   cards:["id","hash","source","q","category","tag","year","venue"],
   stats:[], list:["category","tag","year","source","missing","venue"],
   paper:["id","hash"], read:["id","hash","source","page"],
@@ -31,6 +32,13 @@ function validate(action,opt) {
   if (opt.page) count(opt.page,1,1000000);
   for (const source of [opt.source,opt.missing]) {
     if (source && !sources.includes(source) && !(action === "search" && source === "metadata")) fail("来源无效。");
+  }
+  if (action === "evidence") {
+    if (opt.kind && !["method","experiment","claim","limitation","opportunity"].includes(opt.kind)) fail("证据类型无效。");
+    if (opt.verification && !["matched","page","unverified"].includes(opt.verification)) fail("核验状态无效。");
+    if (opt.key && !sha.test(opt.key)) fail("请输入完整证据编号。");
+    if (opt.source === "pdf") fail("要查看论文正文请使用 read 命令。");
+    return;
   }
   if (opt.kind && !["exact","title","doi","arxiv"].includes(opt.kind)) fail("重复依据无效。");
 }
@@ -103,6 +111,22 @@ function query(db,action,opt) {
   }
   const by = "c.id,c.libraryId,c.paperId,c.hash";
   const filter = () => terms.join(" AND ");
+  if (action === "evidence") {
+    if (stats.evidence == null) fail("请更新全库索引以生成证据。",409);
+    for (const field of ["key","kind","verification","source"])
+      if (opt[field]) where("t."+field+"=?",opt[field]);
+    for (const field of ["benchmark","metric","model","method"]) if (opt[field]) {
+      const match="instr(lower(coalesce(json_extract(t.json,'$."+field+"'),'')),lower(?))";
+      if (field==="method") where("("+match+" OR (t.kind='method' AND instr(lower(json_extract(t.json,'$.text')),lower(?))))",opt[field],opt[field]);
+      else where(match,opt[field]);
+    }
+    for (const word of [opt.q,opt.topic]) if (word)
+      where("instr(lower(json_extract(t.json,'$.text')||' '||json_extract(t.json,'$.section')||' '||json_extract(t.json,'$.quote')),lower(?))",word);
+    const sql=" FROM evidence t JOIN copies c USING(libraryId,paperId,hash) WHERE "+filter();
+    const {total,papers}=one("SELECT count(*) AS total,count(distinct c.id) AS papers"+sql,...values);
+    const items=all("SELECT t.json"+sql+" ORDER BY "+by+",CASE t.verification WHEN 'matched' THEN 0 WHEN 'page' THEN 1 ELSE 2 END,t.rowid LIMIT ? OFFSET ?",...values,limit,offset).map(r=>JSON.parse(r.json));
+    return {...scope,total,papers,items,next:offset+limit<total ? offset+limit : null};
+  }
   if (action === "cards") {
     if (!stats.cards && stats.cards!==0) fail("请先更新全库索引以生成知识卡。",409);
     if (opt.source) where("EXISTS (SELECT 1 FROM json_each(t.json,'$.sources') WHERE value=?)",opt.source);

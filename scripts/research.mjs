@@ -2,6 +2,8 @@ import { queryIndex } from "./knowledge-query.mjs";
 
 const help = [
   "Research Desk · 本机 Agent 知识库（默认 JSON，所有范围均仅限本机）",
+  "  evidence [--topic 主题] [--kind experiment] [--verification matched] [--benchmark 基准] [--method 方法]",
+  "  search --method 方法                    按方法检索证据",
   "  cards [--id 论文ID] [--q 关键词] [--source 来源] [--category 方向]    查找按版本生成的知识卡",
   "  paper 论文ID --card | --analysis          查看知识卡或精读稿",
   "  stats                                  全库或指定库统计",
@@ -24,7 +26,8 @@ try {
     console.log(JSON.stringify(await rebuild()));
   } else {
     const params = Object.create(null);
-    if (action === "search") params.q = argv.shift();
+    if (action === "search" && argv.includes("--method")) action="evidence";
+    if (action === "search" || (action==="evidence" && argv[0] && !argv[0].startsWith("--"))) params.q = argv.shift();
     if (action === "paper" || action === "read") params.id = argv.shift();
     if (action==="paper" && argv.includes("--card")) {
       action="cards";
