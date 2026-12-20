@@ -96,3 +96,7 @@ AnalysisTasks.tsx 在轻量模式下展示文字材料，analysis.mjs 使用模�
 ## 解析质量检查
 
 入口在 [AI 助手](src/AssistantDesk.tsx) 与 [精读任务](src/AnalysisTasks.tsx)。[检查面板](src/QualityCheck.tsx) 复用 [单版本扫描](src/qualityRunner.ts) 和 [引文及渲染检查](src/readingAudit.mjs)。[作者摘要提取](src/abstractQuality.mjs) 用于新导入 PDF 与已有稿件复核。快检、完整检查和回执的边界见 [AI 解析流程](docs/architecture/AI解析流程.md)。
+
+## 知识卡与研究档案
+
+AtlasDesk 接入 KnowledgeCards 和 CoveragePanel，分别查看卡片、证据、相似线索与逐篇研究任务。IdeaBank 中的 IdeaResearch 只在用户触发时读取本库索引并建立新的研究档案。查询与任务接口、库内文件布局、证据状态见[本机知识库](docs/architecture/本机知识库.md)。

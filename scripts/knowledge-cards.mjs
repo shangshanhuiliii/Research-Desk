@@ -34,7 +34,7 @@ function sections(doc) {
 
 const rules = {
   problem:[/问题|定位|背景/,/能否|如何|为什么|目标|要解决|旨在|[?？]$/],
-  results:[/实验结果|主结果|实验重建|关键比较|比较|实验证据|结果|总结/,/\d(?:[\d.]*\s*[%％]|[\d.]*\s*(?:个)?百分点)|提高了|提升了|下降了|优于/],
+  results:[/实验结果|主结果|实验重建|关键比较|比较|实验证据|结果|总结/,/\d(?:[\d.]*\s*[%％]|[\d.]*\s*(?:个)?百分点)|提高了|提升了|下降了|优于|(?:\b(?:F1|BLEU(?:-\d+)?|ROUGE(?:-[\w]+)?|[A-Z]+@[\d]+|score)\b|得分|分数|指标|成功率|准确率)\s*从\s*\d+(?:\.\d+)?\s*(?:升|降|提高|提升|上升|下降|降低|增长|减少)(?:至|到)\s*\d/i],
   method:[/技术|方法|机制|思路|构造|框架|基准设计/,/提出|采用|设计|引入|通过|利用|构建|构造|实现/],
   limitations:[/边界|局限|不足|证据|失败|讨论|限制|反思/,/不能|无法|尚未|局限|缺少|不足以|未能|未验证|不代表|受限|缺乏|没有|只在|未报告/],
   motivation:[/背景|定位|问题|动机|引言/,/现有|困难|瓶颈|难以|成本|挑战|导致|仍然|往往|然而|容易|通常/],
@@ -72,6 +72,8 @@ export function makeCard(copy,materials) {
       const {section,text,doc}=row;
       if (used.has(text) || /^(?:论文身份|文献身份|论文信息)/.test(section)) continue;
       const titleHit=heading.test(section), contentHit=phrase.test(text);
+      // A one-sentence overview may contain a score only. Keep it for the results field.
+      if (key==="problem" && !titleHit && !contentHit && rules.results[1].test(text)) continue;
       if (key==="opportunity" && (!(titleHit && contentHit) || /以下|下述|查新|仅为|后续均/.test(text))) continue;
       if (key==="results" && /图表解读|研究机会|^[\[(]?表\s*\d/.test(section)) continue;
       if (key!=="opportunity" && /潜在研究机会|未来工作|[?？]$/.test(section)) continue;

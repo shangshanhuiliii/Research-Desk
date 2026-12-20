@@ -1,0 +1,33 @@
+.ir-open{margin-top:14px;color:var(--accent)}
+.ir-dialog{width:min(940px,96vw);height:min(920px,92dvh);padding:0;overflow:hidden;border:1px solid var(--line);border-radius:14px;color:var(--ink);background:var(--surface);font-size:14px;line-height:1.65;overflow-wrap:anywhere}
+.ir-dialog[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+.ir-dialog::backdrop{background:#15142970}
+.ir-dialog header,.ir-dialog footer,.ir-dialog h2,.ir-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.ir-dialog header,.ir-dialog footer{padding:13px 22px}
+.ir-dialog header{border-bottom:1px solid var(--line)}
+.ir-dialog h2{margin:0 auto 0 0;font-size:18px}
+.ir-dialog h3{font-size:17px;margin:0 0 7px}
+.ir-dialog h4,.ir-dialog p{margin:8px 0}
+.ir-dialog :is(button,select,textarea){max-width:100%;min-width:0;font-size:14px}
+.ir-dialog label{display:grid;gap:4px;margin:12px 0;font-weight:600}
+.ir-dialog textarea{resize:vertical;width:100%;font-weight:400;line-height:1.6;padding:10px}
+.ir-dialog small{display:block;color:var(--muted);font-size:13px}
+.ir-dialog a,.ir-dialog summary,.ir-dialog h4{color:var(--accent)}
+.ir-dialog summary{font-weight:600;cursor:pointer}
+.ir-dialog details,.ir-clue{border-top:1px solid var(--line);margin-top:10px;padding:10px 0}
+.ir-dialog blockquote{margin:10px 0;padding-left:12px;border-left:2px solid var(--accent);color:var(--muted)}
+.ir-scroll{overflow:auto;overscroll-behavior:contain;min-height:0;padding:0 26px}
+.ir-scroll section{padding:22px 0}
+.ir-scroll section+section{border-top:1px solid var(--line)}
+.ir-split{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:24px}
+.ir-dialog footer{border-top:1px solid var(--line)}
+.ir-dialog footer :first-child{margin-right:auto}
+.ir-dialog [role=alert]{color:var(--danger,#ce5249)}
+@media(max-width:650px){
+  .ir-split{display:block}
+  .ir-scroll{padding:0 14px}
+  .ir-dialog header,.ir-dialog footer{padding:9px 12px;gap:6px}
+  .ir-dialog header select{order:3;width:100%}
+  .ir-dialog footer small{flex-basis:100%}
+  .ir-dialog footer button{padding:6px 8px;font-size:13px}
+}

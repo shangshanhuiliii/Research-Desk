@@ -1,8 +1,10 @@
 # Research Desk · 研读台
 
-**v1.1.16**　批量导入论文，围绕选定文献提问、逐篇精读，在 Atlas 中追踪发表状态、积累专题和可验证的研究问题。
+**v1.1.17**　打开「Atlas → 知识卡」对照论文和原文证据，逐篇筛查研究问题。在「想法库 → 分析此想法」保留相关工作、实验方案与判断依据。
 
-[使用手册](docs/usage/使用手册.md) · [本版说明](docs/releases/v1.1.16.md) · [验收记录](docs/testing/v1.1.16.md) · [版本记录](CHANGELOG.md) · [分阶段开发指南](docs/development/分阶段开发指南.md)
+批量导入论文，围绕选定文献提问、逐篇精读，在 Atlas 中追踪发表状态、积累专题和可验证的研究问题。
+
+[使用手册](docs/usage/使用手册.md) · [本版说明](docs/releases/v1.1.17.md) · [验收记录](docs/testing/v1.1.17.md) · [版本记录](CHANGELOG.md) · [分阶段开发指南](docs/development/分阶段开发指南.md)
 
 在「设置与备份 → Agent 知识库」同步各库资料并更新全库索引。使用 Node.js 24，在项目目录运行 `node scripts/research.mjs stats` 查看去重规模。参阅[本机知识库](docs/architecture/本机知识库.md)及[命令行示例](docs/usage/使用手册.md)。
 

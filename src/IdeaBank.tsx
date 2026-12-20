@@ -3,7 +3,8 @@ import {
   ArrowLeft, ArrowUpRight, BookOpen, Check, CircleHelp, Download, FlaskConical,
   Lightbulb, NotebookPen, Pencil, Plus, RefreshCw, Search, Star, X,
 } from "lucide-react";
-import type { Change, Paper, Workspace } from "./model";
+import IdeaResearch from "./IdeaResearch";
+import type { Change, Jump, Paper, Workspace } from "./model";
 import { fields, ideaMarkdown, loadIdeas, newIdea, stages, writeIdea, type Idea } from "./ideaFiles";
 import { validQuestion, type ResearchQuestion } from "./researchTypes";
 import Markdown from "./Markdown";
@@ -11,7 +12,7 @@ import "./idea-bank.css";
 
 type Props = {
   libraryId: string; ws: Workspace; change: Change;
-  openPaper: (id:string)=>void; openTopics: (id:string)=>void;
+  openPaper: (id:string,target?:Jump)=>void; openTopics: (id:string)=>void;
   notify: (message:string)=>void;
 };
 
@@ -202,7 +203,13 @@ export default function IdeaBank({ws, libraryId, openPaper, openTopics, notify, 
           </div>
           <h2>{current.title}</h2>
           <div className="ib-tags">{current.tags.map(t=><button key={t} onClick={()=>{choose(tag===t?"":t);show(false)}} aria-pressed={tag===t}>{t}</button>)}</div>
-          <section className="ib-original"><h3><Lightbulb/>{fields.original}</h3><p>{current.original}</p></section>
+          <section className="ib-original"><h3><Lightbulb/>{fields.original}</h3><p>{current.original}</p>
+            <IdeaResearch key={libraryId+current.id} idea={current} library={libraryId} openPdf={(hash,page,quote)=>{
+              const paper=ws.papers.find(p=>p.files.includes(hash));
+              if (!paper || !ws.files[hash] || page<1 || page>ws.files[hash].pages) return notify("当前库缺少这个 PDF 版本或页码，请核对附件。");
+              openPaper(paper.id,{hash,page,...(quote ? {quote} : {})});
+            }}/>
+          </section>
           {sections.map(([key,Icon])=>current[key]&&<section className="ib-section" key={key}>
             <h3><Icon/>{fields[key]}</h3><Markdown text={current[key]}/>
           </section>)}

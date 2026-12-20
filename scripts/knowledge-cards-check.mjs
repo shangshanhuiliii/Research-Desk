@@ -11,4 +11,8 @@ assert.match(fields.limitations.text,/无法推断/);
 assert.match(fields.opportunity.text,/跨应用/);
 assert.equal(makeCard({},[guide]).fields.method.source,"guide");
 assert.deepEqual(makeCard({},[{source:"raw",text:"How to do it?"}]).fields,{});
+const scoreCard=text=>makeCard({},[{source:"overview",locator:"overview.md",text}]).fields.results;
+assert.match(scoreCard("在独立留出集上，F1 从 12.34 升到 19.06。").text,/19\.06/);
+assert.match(scoreCard("分析组的平均得分从 13.5 降至 12.5。").text,/降至/);
+assert.equal(scoreCard("本轮把批次从 10 提高到 80，并将参数写入配置。"),undefined);
 console.log("Knowledge cards OK: guide, explicit metadata, mixed sources, limitations and missing materials.");
