@@ -22,6 +22,7 @@ import AtlasSpaceEditor from "./AtlasSpaceEditor";
 import AtlasSpaceSplit from "./AtlasSpaceSplit";
 import { atlasView, previousSpace, rememberSpace, type AtlasSpace } from "./atlasSpaces";
 import AtlasGraph from "./AtlasGraph";
+import KnowledgeCards from "./KnowledgeCards";
 import AtlasStats from "./AtlasStatistics";
 import { atlasStats, defaultStats, subset, type Drill } from "./atlasStats";
 import AtlasIdeas from "./AtlasIdeas";
@@ -41,7 +42,7 @@ interface Props {
   busy:boolean; switchLibrary:(id:string)=>void;
 }
 const modes = [
-  ["library","文献探索", LibraryBig], ["stats","发表统计", ChartPie], ["map","主题图谱",Network],
+  ["library","文献探索", LibraryBig], ["cards","知识卡", Layers], ["stats","发表统计", ChartPie], ["map","主题图谱",Network],
   ["ideas","选题灵感",Lightbulb], ["reports","专题研究", NotebookText], ["index","扩展索引",Compass],
 ] as const;
 type Mode = typeof modes[number][0];
@@ -495,6 +496,8 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
           mode!=="stats" && <button className="ga-bulk-ai" onClick={()=>navMode("library")}><Sparkles/>选择文献分析</button>}
       </div>
     </div>
+    {mode==="cards" && <KnowledgeCards key={scopeId} {...{ws,libraryId,pdf}} overrides={space?.categories}
+      initialHash={item && atlasHash(item,ws)} open={(id,hash)=>{setMode("library");switchEdition(id,hash)}}/>}
     {mode==="stats" && stats && <AtlasStats key={scopeId} data={stats} options={statsOptions}
       change={patch=>setStatsOptions(o=>({...o,...patch}))} view={viewGroup} scroll={statsScroll}/>}
     {mode==="reports" && <AtlasReports library={source} initialReport={initialReport} key={scopeId} {...{ws,libraryId,change,notify,open,assist}}/>}

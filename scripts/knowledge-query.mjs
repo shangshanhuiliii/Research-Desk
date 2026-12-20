@@ -4,6 +4,7 @@ import { currentIndex } from "./knowledge-index.mjs";
 
 const sources = ["abstract","overview","analysis","guide","classify","value","pdf"];
 const actions = {
+  cards:["id","hash","source","q","category","tag","year","venue"],
   stats:[], list:["category","tag","year","source","missing","venue"],
   paper:["id","hash"], read:["id","hash","source","page"],
   search:["q","category","tag","source","year","venue","hash"],
@@ -23,7 +24,7 @@ function validate(action,opt) {
   }
   if (opt.library && !uuid.test(opt.library)) fail("文献库 ID 格式错误。");
   if (opt.hash && !sha.test(opt.hash)) fail("需要完整附件 SHA-256。");
-  if (["paper","read"].includes(action) && !/^(?:rd-)?[0-9a-f]{64}$/.test(opt.id)) fail("请提供完整论文 ID 或附件 SHA-256。");
+  if ((opt.id || ["paper","read"].includes(action)) && !/^(?:rd-)?[0-9a-f]{64}$/.test(opt.id)) fail("请提供完整论文 ID 或附件 SHA-256。");
   if (action === "search" && !opt.q) fail("请输入检索词。");
   if (action === "read" && !opt.source) fail("请选择要读取的来源。");
   if (opt.page && opt.source !== "pdf") fail("页码仅适用于 PDF。");
@@ -102,6 +103,15 @@ function query(db,action,opt) {
   }
   const by = "c.id,c.libraryId,c.paperId,c.hash";
   const filter = () => terms.join(" AND ");
+  if (action === "cards") {
+    if (!stats.cards && stats.cards!==0) fail("请先更新全库索引以生成知识卡。",409);
+    if (opt.source) where("EXISTS (SELECT 1 FROM json_each(t.json,'$.sources') WHERE value=?)",opt.source);
+    if (opt.q) where("instr(lower(c.title||' '||c.authors||' '||c.category||' '||c.tags||' '||c.suggestedTags),lower(?)) OR EXISTS (SELECT 1 FROM json_each(t.json,'$.fields') f WHERE instr(lower(json_extract(f.value,'$.text')),lower(?)))",opt.q,opt.q);
+    const sql=" FROM cards t JOIN copies c USING(libraryId,paperId,hash) WHERE "+terms.map(t=>"("+t+")").join(" AND ");
+    const total=one("SELECT count(*) AS n"+sql,...values).n;
+    const items=all("SELECT t.json"+sql+" ORDER BY "+by+" LIMIT ? OFFSET ?",...values,limit,offset).map(r=>JSON.parse(r.json));
+    return {...scope,total,items,next:offset+limit<total ? offset+limit : null};
+  }
   if (action === "list") {
     // A requested source must exist on the exact copy returned. A missing source
     // means that no version of this work has that material within the scope.

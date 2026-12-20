@@ -1,0 +1,196 @@
+import { useEffect, useMemo, useState } from "react";
+import { ArrowLeft, BookOpen, FileText, RefreshCw, Search } from "lucide-react";
+import type { Jump, Workspace } from "./model";
+import "./knowledgeCards.css";
+
+const fields = {
+  problem:"研究问题", motivation:"研究动机", method:"技术方法", mechanism:"核心机制",
+  environment:"研究环境", results:"实验结果", limitations:"局限性", opportunity:"研究机会",
+};
+const sources:Record<string,string> = {
+  analysis:"AI 精读", overview:"论文概览", guide:"第三方导读", abstract:"摘要",
+  value:"价值初筛", classify:"快速分类",
+};
+type Field = {text:string;source:string;section:string;locator:string;page?:number};
+type Card = {
+  id:string; hash:string; paperId:string; libraryId:string; browserId:string;
+  title:string; year:string; authors:string; category:string; categorySuggested:boolean;
+  tags:string[]; suggestedTags:string[]; sources:string[]; fields:Record<string,Field>;
+};
+type Page<T> = {items:T[]; next:number|null; total:number; generatedAt:number};
+type Props = {
+  ws:Workspace; libraryId:string; overrides?:Record<string,string>; initialHash?:string;
+  pdf:(id:string,target:Jump)=>void; open:(id:string,hash:string)=>void;
+};
+
+async function query<T>(action:string,params:URLSearchParams,signal:AbortSignal):Promise<T> {
+  const unavailable = "请检查研读台本机服务是否已启动。";
+  const response = await fetch("/api/knowledge/query/"+action+"?"+params,{
+    headers:{"X-Research-Workspace":"knowledge"},cache:"no-store",redirect:"error",
+    signal:AbortSignal.any([signal,AbortSignal.timeout(60000)]),
+  }).catch(()=>{ throw Error(unavailable); });
+  if (!response.headers.get("content-type")?.includes("application/json")) throw Error(unavailable);
+  const data = await response.json();
+  if (!response.ok) throw Error(data.error || unavailable);
+  return data;
+}
+
+// Load only the current library. A refresh during pagination must not mix two indexes.
+async function listCards(library:string,signal:AbortSignal) {
+  const cards = new Map<string,Card>();
+  let offset=0, generatedAt=0;
+  for (;;) {
+    const params = new URLSearchParams({library,limit:"200",offset:String(offset)});
+    const page = await query<Page<Card>>("cards",params,signal);
+    if (offset && generatedAt!==page.generatedAt) throw Error("读取期间索引已更新，请刷新知识卡。");
+    generatedAt=page.generatedAt;
+    for (const card of page.items) if (card.libraryId===library) cards.set(card.hash,card);
+    if (page.next===null) return {cards,generatedAt};
+    if (!(page.next>offset)) throw Error("知识卡分页异常，请更新索引。");
+    offset=page.next;
+  }
+}
+
+function rowsFor(ws:Workspace, cards:Map<string,Card>, overrides?:Record<string,string>) {
+  return ws.papers.flatMap(p=>p.files.map(hash=>{
+    const card=cards.get(hash);
+    const category=overrides?.[p.id] || card?.category || p.category || "未分类";
+    const title=p.title || card?.title || ws.files[hash]?.name || "未命名文献";
+    const tags=card?.tags ?? p.tags;
+    const suggestedTags=card?.suggestedTags ?? [];
+    const authors=card?.authors || p.authors, year=card?.year || p.year;
+    const values=card?.fields ?? {};
+    const present=Object.keys(fields).filter(k=>values[k]?.text).length;
+    return {
+      hash,title,category,tags,authors,year,suggestedTags,present,fields:values,
+      indexed:!!card,id:card?.id,localId:p.id,sources:card?.sources ?? [],
+      categorySuggested:!overrides?.[p.id] && card?.categorySuggested,
+      search:[title,category,authors,year,...tags,...suggestedTags,...Object.values(values).map(v=>v.text)]
+        .join("\n").toLowerCase(),
+    };
+  }));
+}
+type Row = ReturnType<typeof rowsFor>[number];
+const names = Object.entries(fields);
+
+function sourceLine(entry:Field) {
+  const link=/^https:\/\/www\.xiaohongshu\.com\/explore\/[0-9a-f]{24}$/i.test(entry.locator);
+  return <small>{sources[entry.source] || entry.source}
+    {entry.section && " · "+entry.section}
+    {link ? <> · <a href={entry.locator} target="_blank" rel="noreferrer">查看导读</a></> :
+      entry.locator && entry.locator!==entry.section && <span title={entry.locator}> · {entry.locator.split(/[\\/]/).pop()}</span>}
+  </small>;
+}
+
+function CardDetail({row,ws,pdf,open,back}:Pick<Props,"ws"|"pdf"|"open"> & {row:Row;back:()=>void}) {
+  const file=ws.files[row.hash];
+  return <article className="kc-detail">
+    <div className="kc-heading">
+      <button className="kc-back" onClick={back}><ArrowLeft/>返回知识卡列表</button>
+      <span>{row.category}{row.categorySuggested && " · 待审"}</span>
+      <small>{row.indexed ? row.present+" / "+names.length+" 项有摘录" : "尚未收录"}</small>
+    </div>
+    <h2>{row.title}</h2>
+    <p>{[row.authors,row.year].filter(Boolean).join(" · ")}</p>
+    <div className="kc-meta">
+      {row.tags.map(t=><span key={t}>{t}</span>)}
+      {row.suggestedTags.map(t=><span key={t} title="分类建议尚未审核">待审 · {t}</span>)}
+    </div>
+    <div className="kc-tools">
+      <button className="primary" disabled={!file} onClick={()=>pdf(row.localId,{hash:row.hash,page:1})}>
+        <FileText/>查看 PDF</button>
+      <button onClick={()=>open(row.localId,row.hash)}><BookOpen/>文献详情</button>
+      <small title={row.hash}>{file?.name || "附件不可用"} · {row.hash.slice(0,10)}</small>
+    </div>
+    <div className="kc-note">
+      {row.indexed ? <>
+        <strong>来源 · {row.sources.map(k=>sources[k]||k).join("、") || "仅有题录"}</strong>
+        <div>按当前版本已有材料整理，缺项仅表示未提取到对应内容。实验数据请回查原文。</div>
+      </> : "该版本尚未进入知识库。请在设置与备份中同步当前库，更新全库索引后刷新知识卡。"}
+    </div>
+    {row.indexed && names.map(([key,label])=>{
+      const entry=row.fields[key];
+      return <section key={key} className="kc-field">
+        <div><h3>{label}</h3>{entry?.text && sourceLine(entry)}
+          {entry?.page && file && entry.page>0 && entry.page<=file.pages &&
+            <button onClick={()=>pdf(row.localId,{hash:row.hash,page:entry.page!})}>回查第 {entry.page} 页</button>}
+        </div>
+        {entry?.text ? <p>{entry.text}</p> : <small>暂无对应摘录</small>}
+      </section>;
+    })}
+  </article>;
+}
+
+const defaults={q:"",category:"",source:"",missing:""};
+export default function KnowledgeCards({ws,libraryId,overrides,initialHash,pdf,open}:Props) {
+  const [load,reload]=useState(0);
+  const [data,setData]=useState<Awaited<ReturnType<typeof listCards>>>();
+  const [error,setError]=useState("");
+  const [filters,setFilters]=useState(defaults);
+  const [hash,select]=useState(initialHash);
+  const [expanded,expand]=useState(false);
+  const [limit,setLimit]=useState(60);
+  useEffect(()=>{
+    const stop=new AbortController();
+    setError(""); setData(undefined);
+    void listCards(libraryId,stop.signal).then(value=>{
+      if (!stop.signal.aborted) setData(value);
+    }).catch(e=>{if (!stop.signal.aborted) setError(e.message)});
+    return ()=>stop.abort();
+  },[libraryId,load]);
+  const rows = useMemo(()=>data ? rowsFor(ws,data.cards,overrides) : [],[ws,data,overrides]);
+  const categories = useMemo(()=>[...new Set(rows.map(r=>r.category))].sort(),[rows]);
+  const filtered = useMemo(()=>{
+    const {q,category,source,missing}=filters;
+    const words=q.trim().toLowerCase().split(/\s+/);
+    return rows.filter(r=>(!category || r.category===category) &&
+      (!source || (source==="none" ? !r.sources.length : r.sources.includes(source))) &&
+      (!missing || (missing==="index" ? !r.indexed : missing==="any" ? r.present<names.length : !r.fields[missing]?.text)) &&
+      words.every(w=>r.search.includes(w)));
+  },[filters,rows]);
+  const current=filtered.find(r=>r.hash===hash) ?? filtered[0];
+  function change(patch:Partial<typeof defaults>) {
+    setFilters({...filters,...patch}); select(undefined); setLimit(60); expand(false);
+  }
+  const refresh=<button onClick={()=>reload(load+1)} title="重新读取本机索引"><RefreshCw/>刷新知识卡</button>;
+  if (!data) return <div className="ga-empty" role="status">{error ?
+    <><p>{error}</p><p>请在「设置与备份 → Agent 知识库 → 全库索引」中更新索引。</p>{refresh}</> :
+    <p>正在读取当前文献库的知识卡…</p>}</div>;
+  return <div className="kc-desk" data-expanded={expanded && !!current}>
+    <section className="kc-browser" aria-label="知识卡列表">
+      <div className="kc-heading">
+        <strong>知识卡 · {filtered.length} / {rows.length} 版</strong>{refresh}
+      </div>
+      <small>索引更新于 {new Date(data.generatedAt).toLocaleString()}</small>
+      <label className="kc-search"><Search size={17}/><input type="search" aria-label="搜索知识卡"
+        placeholder="搜论文、作者、标签或摘录" value={filters.q} onChange={e=>change({q:e.target.value})}/></label>
+      <div className="kc-options">
+        <select aria-label="知识卡方向" value={filters.category} onChange={e=>change({category:e.target.value})}>
+          <option value="">全部方向</option>
+          {categories.map(c=><option key={c}>{c}</option>)}
+        </select>
+        <select aria-label="知识卡来源" value={filters.source} onChange={e=>change({source:e.target.value})}>
+          <option value="">全部来源</option><option value="none">无材料</option>
+          {Object.entries(sources).map(([key,label])=><option key={key} value={key}>{label}</option>)}
+        </select>
+        <select aria-label="知识卡缺项" value={filters.missing} onChange={e=>change({missing:e.target.value})}>
+          <option value="">不限缺项</option><option value="any">有缺项</option><option value="index">未收录</option>
+          {names.map(([key,label])=><option key={key} value={key}>缺{label}</option>)}
+        </select>
+      </div>
+      <div className="kc-list" key={JSON.stringify(filters)}>
+        {filtered.slice(0,limit).map(row=><button key={row.hash} aria-pressed={row===current}
+          onClick={()=>{select(row.hash);expand(true)}}>
+          <strong>{row.title}</strong>
+          <span>{row.category} · {row.indexed ? row.present+" / "+names.length+" 项" : "未收录"} · {row.hash.slice(0,8)}</span>
+        </button>)}
+        {filtered.length>limit && <button onClick={()=>setLimit(limit+60)}>显示更多</button>}
+        {!filtered.length && <div className="ga-empty">
+          {rows.length ? <><p>没有符合筛选条件的版本。</p><button onClick={()=>change(defaults)}>清空筛选</button></> :
+            <p>当前范围暂无附件。</p>}
+        </div>}
+      </div>
+    </section>
+    {current && <CardDetail key={current.hash} row={current} ws={ws} pdf={pdf} open={open} back={()=>expand(false)}/>}
+  </div>;
+}

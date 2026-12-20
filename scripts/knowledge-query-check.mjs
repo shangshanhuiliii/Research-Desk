@@ -55,6 +55,12 @@ try {
   assert.equal((await ask("stats?library=" + randomUUID())).status,404);
   assert.equal((await ask("stats?library=a&library=b")).status,400);
   assert.equal((await ask("read?id="+id+"&source=raw")).status,400);
+  const cards = await (await ask("cards?library="+a+"&limit=200")).json();
+  assert.equal(cards.total,1);
+  assert.equal(cards.items[0].id,id);
+  assert.deepEqual(cards.items[0].sources,["analysis"]);
+  assert.equal(cli("paper",id,"--card","--library",b).items[0].sources.length,0);
+  assert.equal(cli("paper",id,"--analysis").items[0].source,"analysis");
   const hit = await (await ask("search?q=人工接管")).json();
   assert.equal(hit.papers,1);
   assert.equal(hit.items[0].libraryId,a);

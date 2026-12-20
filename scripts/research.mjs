@@ -2,6 +2,8 @@ import { queryIndex } from "./knowledge-query.mjs";
 
 const help = [
   "Research Desk · 本机 Agent 知识库（默认 JSON，所有范围均仅限本机）",
+  "  cards [--id 论文ID] [--q 关键词] [--source 来源] [--category 方向]    查找按版本生成的知识卡",
+  "  paper 论文ID --card | --analysis          查看知识卡或精读稿",
   "  stats                                  全库或指定库统计",
   "  list [--category 值] [--tag 值] [--year 年份] [--venue 名称] [--source 来源] [--missing 来源]",
   "  search 关键词 [--source 来源] [--category 值] [--tag 值] [--year 年份] [--venue 名称] [--hash 指纹]",
@@ -13,7 +15,7 @@ const help = [
   "  来源为 abstract、overview、analysis、guide、pdf、classify、value；search 可用 metadata。",
   "  查询可加 --library 库ID；列表加 --offset 0 --limit 20 翻页；read 默认 1 项，上限 10。",
 ].join("\n");
-const [action,...argv] = process.argv.slice(2);
+let [action,...argv] = process.argv.slice(2);
 try {
   if (!action || ["--help","help","-h"].includes(action)) console.log(help);
   else if (action === "rebuild") {
@@ -24,6 +26,14 @@ try {
     const params = Object.create(null);
     if (action === "search") params.q = argv.shift();
     if (action === "paper" || action === "read") params.id = argv.shift();
+    if (action==="paper" && argv.includes("--card")) {
+      action="cards";
+      argv.splice(argv.indexOf("--card"),1);
+    } else if (action==="paper" && argv.includes("--analysis")) {
+      action="read";
+      params.source="analysis";
+      argv.splice(argv.indexOf("--analysis"),1);
+    }
     while (argv.length) {
       const flag = argv.shift();
       if (flag === "--json") continue;
