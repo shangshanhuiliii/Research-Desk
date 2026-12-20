@@ -48,3 +48,5 @@
 [v1.1.16](docs/releases/v1.1.16.md) 完成 Agent 知识库 P0。文献身份、磁盘快照、SQLite 与 JSONL、只读查询分阶段交付。
 
 [v1.1.17](docs/releases/v1.1.17.md) 完成[知识库 P1](docs/development/知识库P1.md)。知识卡、方法和证据、相似论文对比、可恢复的逐篇筛查、想法查新和实验档案均已交付。P2 的 MCP 和长期任务尚未启动。
+
+[v1.1.18](docs/releases/v1.1.18.md) 完成[知识库 P2](docs/development/知识库P2.md)。S10 的三个阶段包括单库 MCP、单任务续研、连接设置和报告。长期任务由客户端显式继续。

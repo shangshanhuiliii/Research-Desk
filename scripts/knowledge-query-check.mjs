@@ -81,6 +81,29 @@ try {
   assert.equal(cli("coverage","run","--library",a,"--task",task.task).processed,1);
   assert.equal((await operate("coverage","items",{library:b,task:task.task})).status,404);
   assert.match((await (await operate("coverage","report",{library:a,task:task.task})).json()).markdown,/人工接管/);
+  const agentScope={library:a,task:task.task};
+  assert.equal((await operate("agent","config",agentScope,"knowledge")).status,403);
+  assert.equal((await operate("agent","check",{library:a,command:"untrusted"})).status,400);
+  assert.equal((await operate("agent","report",{library:a})).status,400);
+  assert.equal((await operate("agent","config",{library:b,task:task.task})).status,404);
+  assert.equal((await operate("agent","review",agentScope)).status,404);
+  for (const scope of [{library:a},agentScope]) {
+    const conf=await (await operate("agent","config",scope)).json();
+    assert.equal(conf.tasks.length,1,conf.error);
+    const spec=JSON.parse(conf.json).mcpServers.research_desk;
+    assert.equal(spec.command,process.execPath);
+    assert.equal(spec.env.YDT_PDF_ROOT,root);
+    assert.ok(conf.toml.includes(JSON.stringify(spec.args)));
+    assert.deepEqual(spec.args.slice(1),["--library",a,...(scope.task ? ["--task",scope.task] : [])]);
+    const checked=await (await operate("agent","check",scope)).json();
+    assert.equal(checked.papers,1,checked.error);
+    assert.equal(checked.task,scope.task);
+    assert.equal(checked.prompts,3);
+    assert.equal(checked.tools,scope.task?17:10);
+  }
+  const report=await (await operate("agent","report",agentScope)).json();
+  assert.equal(report.reviewed,0);
+  assert.match(report.markdown,/人工接管/);
   const hit = await (await ask("search?q=人工接管")).json();
   assert.equal(hit.papers,1);
   assert.equal(hit.items[0].libraryId,a);

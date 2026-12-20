@@ -100,3 +100,7 @@ AnalysisTasks.tsx 在轻量模式下展示文字材料，analysis.mjs 使用模�
 ## 知识卡与研究档案
 
 AtlasDesk 接入 KnowledgeCards 和 CoveragePanel，分别查看卡片、证据、相似线索与逐篇研究任务。IdeaBank 中的 IdeaResearch 只在用户触发时读取本库索引并建立新的研究档案。查询与任务接口、库内文件布局、证据状态见[本机知识库](docs/architecture/本机知识库.md)。
+
+## 科研 Agent 接入
+
+设置页 KnowledgeIndex 加载 AgentDesk。knowledge-service 将本机连接请求路由到 agent-connection，按当前库生成配置并用官方 SDK Client 验证 stdio 进程。research-mcp 只注册指定范围可用的工具。agent-journal 在授权任务旁边追加研判修订与专题发现。边界与恢复方式见[本机知识库](docs/architecture/本机知识库.md)。

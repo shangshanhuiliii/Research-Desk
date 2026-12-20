@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
+import { rebuild as buildFixtureIndex } from "./knowledge-build.mjs";
 
 const root = await mkdtemp(join(tmpdir(),"desk-mirror-"));
 process.env.YDT_PDF_ROOT = root;
@@ -70,6 +71,14 @@ try {
   await done.waitFor();
   assert.equal(gets,0);
   const {snapshot,revision} = await read();
+  await buildFixtureIndex(root);
+  const connect=page.getByRole("button",{name:"连接科研 Agent",exact:true});
+  await connect.click();
+  const config=await page.getByLabel("MCP 配置").textContent();
+  assert.ok(config.includes(id) && !config.includes("--task"));
+  await page.getByRole("button",{name:"连接自检",exact:true}).click();
+  await page.getByText(/本机自检通过.*10 个工具/).waitFor();
+  await connect.click();
   await page.setViewportSize({width:650,height:520});
   await page.getByRole("button",{name:"全库索引",exact:true}).click();
   const rebuild = page.getByRole("button",{name:"更新全库索引",exact:true});

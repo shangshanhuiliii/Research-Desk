@@ -36,7 +36,7 @@ async function manage(req,res) {
 }
 
 export async function handleKnowledge(req,res,next) {
-  const research = /^\/api\/knowledge\/(coverage|ideas)\/([a-z]+)$/.exec(req.url);
+  const research = /^\/api\/knowledge\/(coverage|ideas|agent)\/([a-z]+)$/.exec(req.url);
   if (!research && req.url !== maintenance && !req.url?.startsWith(base)) return next();
   try {
     if (research) {
@@ -45,6 +45,10 @@ export async function handleKnowledge(req,res,next) {
       if (req.method !== "POST") return send(res,405,{error:"请通过本机操作面板发起请求。"});
       const body = await readJson(req,1024*1024,"请提供有效的研究参数。");
       if (!body || typeof body !== "object" || Array.isArray(body)) throw new ApiError(400,"研究参数格式错误。");
+      if (scope==="agent") {
+        const { agentConnection } = await import("./agent-connection.mjs");
+        return send(res,200,await agentConnection(action,body));
+      }
       if (scope==="ideas") {
         const { ideaResearch } = await import("./knowledge-ideas.mjs");
         return send(res,200,await ideaResearch(action,body));

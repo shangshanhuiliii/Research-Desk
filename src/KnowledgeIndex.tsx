@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, HardDrive, RefreshCw } from "lucide-react";
+import AgentDesk from "./AgentDesk";
 import type { useKnowledgeMirror } from "./knowledgeSync";
 
 type Status = {
@@ -97,5 +98,6 @@ export function KnowledgeIndex({id,mirror,disabled}:Props) {
     </div>
     <div role="status" className="status-message" style={{marginTop:8}}>{mirror.message}</div>
     {open && <IndexStatus id={id} revision={mirror.revision} disabled={disabled} />}
+    <AgentDesk libraryId={id}/>
   </>;
 }
