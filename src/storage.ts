@@ -1,3 +1,4 @@
+import type { Companion } from "./companionNotes";
 import { emptyWorkspace, type Attachment, type Workspace } from "./model";
 import { loadPdf, pageText, paperMetadata } from "./pdf";
 import {
@@ -436,52 +437,65 @@ export async function importFiles(
   files: File[],
   notify: Notify,
   onAdded?: (library:string,hash:string)=>void,
+  companions?: ReadonlyMap<File,Companion>,
+  progress?: (current:number,total:number)=>void,
+  expectedLibrary?: string,
 ): Promise<string> {
   const id = await currentId();
-  let added = 0,
-    duplicates = 0;
+  if (expectedLibrary && id !== expectedLibrary) throw Error("文献库已切换，请重新选择文件夹。");
+  let added = 0, duplicates = 0, notesAdded = 0;
   const failures: string[] = [];
-  for (const file of files) {
+  for (const [index,file] of files.entries()) {
+    progress?.(index+1,files.length);
     try {
       const hash = await digest(file);
-      if ((await readLibrary(id)).files[hash]) {
-        await writeFile(id, hash, file);
+      const companion = companions?.get(file);
+      if (companions && companion?.hash !== hash) throw Error("PDF 已变化，请重新选择文件夹核对。");
+      const previous = await readLibrary(id);
+      const exists = !!previous.files[hash];
+      const complete = exists && (!companion || companion.notes.every(note => previous.notes.some(n => n.id === note.id)));
+      let fields: Awaited<ReturnType<typeof paperMetadata>> | undefined;
+      let pages = 0;
+      if (!exists) {
+        const pdf = await loadPdf(file);
+        try {
+          pages = pdf.numPages;
+          fields = await paperMetadata(pdf, file.name);
+        } finally {
+          await pdf.destroy();
+        }
+      }
+      await writeFile(id, hash, file);
+      if (complete) {
         duplicates++;
         continue;
       }
-      const pdf = await loadPdf(file);
-      let fields: Awaited<ReturnType<typeof paperMetadata>>;
-      const pages = pdf.numPages;
-      try {
-        fields = await paperMetadata(pdf, file.name);
-      } finally {
-        await pdf.destroy();
-      }
-      await writeFile(id, hash, file);
-      let inserted = false;
-      const {doi,hasTitle,...paperFields}=fields;
+      let inserted = false, attached = 0;
       const workspace = await modifyLibrary(id, (draft) => {
-        if (draft.files[hash]) return;
-        draft.files[hash] = {
-          doi,hasTitle,
-          hash,
-          name: file.name,
-          pages,
-          texts: [],
-          indexing: "pending",
-        };
-        draft.papers.unshift({
-          ...paperFields,
-          id: crypto.randomUUID(),
-          tags: [],
-          status: "待读",
-          favorite: false,
-          added: Date.now(),
-          inbox: true,
-          files: [hash],
-        });
-        inserted = true;
+        if (!draft.files[hash]) {
+          if (!fields) throw Error("原论文已移除，请重新选择文件夹。");
+          const {doi,hasTitle,...paperFields}=fields;
+          draft.files[hash] = {
+            doi,hasTitle:hasTitle || !!companion?.title,
+            hash, name:file.name, pages, texts:[], indexing:"pending",
+          };
+          draft.papers.unshift({
+            ...paperFields, title:companion?.title || paperFields.title,
+            id: crypto.randomUUID(), tags:[], status:"待读", favorite:false,
+            added:Date.now(), inbox:true, files:[hash],
+          });
+          inserted = true;
+        }
+        if (!companion) return;
+        const owners = draft.papers.filter(p => p.files.includes(hash));
+        if (owners.length !== 1) throw Error("无法唯一确定附件所属论文，已跳过笔记。");
+        for (const note of companion.notes) {
+          if (draft.notes.some(n => n.id === note.id)) continue;
+          draft.notes.push({...note,kind:"note",paperId:owners[0].id,updated:Date.now()});
+          attached++;
+        }
       });
+      notesAdded += attached;
       if (inserted) { added++; onAdded?.(id,hash); }
       else duplicates++;
       await notifyCurrent(id, workspace, notify);
@@ -507,7 +521,7 @@ export async function importFiles(
     }
   }
   const counts = "已导入 " + added + " 篇，重复 " + duplicates + " 份";
-  return counts + "。" +
+  return counts + (companions ? "，新增配套笔记 " + notesAdded + " 条" : "") + "。" +
     (failures.length ? failures.length + " 项失败：" + failures.join("；") + "。" : "") +
     (unsaved === null || unsaved > 0 ? "部分 PDF 仅保存在浏览器，可在导入页重试写入本地文件夹。" : "");
 }

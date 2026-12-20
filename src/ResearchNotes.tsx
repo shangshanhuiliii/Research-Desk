@@ -262,6 +262,20 @@ export default function ResearchNotes({ ws, paper, libraryId, hash, analysis, ch
     </div>
   </div>;
 
+  const imported = mine.filter(n => n.id.startsWith("md-"));
+  const personal = mine.filter(n => !n.id.startsWith("md-"));
+  function noteRow(n: Note) {
+    return <details key={n.id}>
+      <summary>{(n.id.startsWith("md-") ? n.body.split("\n",1)[0].replace(/^#+\s*/,"") :
+        n.body || n.source?.quote || "原文批注").slice(0,90)}</summary>
+      {citation(n)}
+      <Markdown text={n.body} onCite={onCite}/>
+      <button onClick={()=>edit({ kind:"note",note:n })}>编辑笔记</button>
+      <button onClick={()=>start({ motivation:n.body,sourceIds:n.source?[n.id]:[] })}>转为研究问题</button>
+      <button onClick={()=>download(paper.title,n.body)}>导出笔记</button>
+    </details>;
+  }
+
   return <div className="rq">
     {header}
     <section className="rq-idea">
@@ -286,16 +300,13 @@ export default function ResearchNotes({ ws, paper, libraryId, hash, analysis, ch
       <button onClick={()=>edit({kind:"question",card:item})}>编辑问题</button>
       <button onClick={()=>download(item.question,cardText(item,ws))}>导出问题</button>
     </details>)}
-    <h3>个人笔记与批注 · {mine.length}</h3>
-    {!mine.length && <small>可用 Markdown 记录判断，也可以先在原文选中段落。</small>}
-    {mine.map(n=><details key={n.id}>
-      <summary>{(n.body || n.source?.quote || "原文批注").slice(0,90)}</summary>
-      {citation(n)}
-      <Markdown text={n.body} onCite={onCite}/>
-      <button onClick={()=>edit({ kind:"note",note:n })}>编辑笔记</button>
-      <button onClick={()=>start({ motivation:n.body,sourceIds:n.source?[n.id]:[] })}>转为研究问题</button>
-      <button onClick={()=>download(paper.title,n.body)}>导出笔记</button>
-    </details>)}
+    {imported.length > 0 && <>
+      <h3>配套 Markdown 笔记 · {imported.length}</h3>
+      {imported.map(noteRow)}
+    </>}
+    <h3>个人笔记与批注 · {personal.length}</h3>
+    {!personal.length && <small>可用 Markdown 记录判断，也可以先在原文选中段落。</small>}
+    {personal.map(noteRow)}
     {atlas.length>0 && <details>
       <summary>选题手册 · {atlas.filter(relevant).length} 条关联 / 全部 {atlas.length} 条</summary>
       <input type="search" placeholder="搜索研究问题、论文或实验" value={filter} onChange={e=>setFilter(e.target.value)}/>

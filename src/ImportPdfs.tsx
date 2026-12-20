@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
-import { ArrowRight, Copy, FileUp, FolderOpen, HardDrive, Inbox, Upload } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import type { CompanionPlan } from "./companionNotes";
+import { ArrowRight, BookOpen, Copy, FileUp, FolderOpen, HardDrive, Inbox, Upload } from "lucide-react";
 import { localLibraryPath } from "./localFiles";
 import { currentId, syncLibraryFiles } from "./storage";
 import "./import-pdfs.css";
@@ -10,6 +11,12 @@ interface Props {
   busy: boolean;
   drag: boolean;
   result: string;
+  pairPlan?: CompanionPlan & {library:{name:string}};
+  existing: number;
+  stage: string;
+  onPreview: (files: File[])=>void;
+  onConfirm: ()=>void;
+  onCancel: ()=>void;
   interrupted: boolean;
   pending: number;
   onPick: () => void;
@@ -23,6 +30,7 @@ export default function ImportPdfs({
   busy,
   drag,
   result,
+  pairPlan, existing, stage, onPreview, onConfirm, onCancel,
   interrupted,
   pending,
   onPick,
@@ -31,6 +39,7 @@ export default function ImportPdfs({
   onDismissInterrupted,
 }: Props) {
   const publications=usePublications();
+  const paired = useRef<HTMLInputElement|null>(null);
   const [path, setPath] = useState("");
   const [pathUnavailable, setPathUnavailable] = useState(false);
   const [syncing, setSyncing] = useState(true);
@@ -124,6 +133,31 @@ export default function ImportPdfs({
           </section>
         </aside>
       </div>
+      <section className="import-page-card companion-box" aria-labelledby="companion-title">
+        <div className="companion-top">
+          <div>
+            <h2 id="companion-title"><BookOpen aria-hidden="true" /> PDF 与 Markdown 笔记</h2>
+            <p>选择含「论文与笔记对照.csv」的上层文件夹，也可将同名 PDF 和 .md 放在一起。</p>
+          </div>
+          <button disabled={busy} onClick={()=>paired.current?.click()}>
+            <FolderOpen aria-hidden="true"/>选择论文与笔记文件夹
+          </button>
+          <input hidden type="file" multiple aria-label="论文与笔记文件夹"
+            ref={el=>{paired.current=el;el?.setAttribute("webkitdirectory","")}}
+            onChange={e=>{onPreview(Array.from(e.target.files??[]));e.target.value=""}}/>
+        </div>
+        {pairPlan && <div className="companion-plan" role="region" aria-label="论文与笔记导入预览">
+          <strong>导入到「{pairPlan.library.name}」</strong>
+          <p>{pairPlan.entries.size} 份 PDF · {pairPlan.noteCount} 份 Markdown · {pairPlan.linkCount} 条笔记关联</p>
+          <p>新论文 {pairPlan.entries.size-existing} 篇将进入收集箱，已有 {existing} 篇只补缺少的笔记。已编辑的笔记将保留。</p>
+          {!!pairPlan.omitted && <p>跳过 {pairPlan.omitted} 份未配对的 PDF。</p>}
+          <p>导入后在「选题与笔记」中查看。原始 Markdown 文件不会被修改。</p>
+          <div className="import-disk-actions">
+            <button className="primary" disabled={busy} onClick={onConfirm}>确认导入论文与笔记</button>
+            <button disabled={busy} onClick={onCancel}>取消</button>
+          </div>
+        </div>}
+      </section>
       {interrupted && !busy && (
         <div className="import-feedback">
           <p>上次导入未完成，可以重新选择文件或文件夹。已导入的 PDF 会自动去重。</p>
@@ -132,7 +166,7 @@ export default function ImportPdfs({
       )}
       {(busy || result) && (
         <div className="import-feedback" role="status">
-          <p>{busy ? "正在导入和提取正文，已导入的论文可以先去收集箱整理。" : result}</p>
+          <p>{busy ? stage || "正在导入和提取正文，已导入的论文可以先去收集箱整理。" : result}</p>
         </div>
       )}
       {children}

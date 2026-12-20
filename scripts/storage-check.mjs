@@ -28,7 +28,7 @@ async function discover(dir) {
 
 const server = await createServer({
   configFile: false,
-  optimizeDeps: { noDiscovery: true, include: [] },
+  optimizeDeps: { noDiscovery: true, include: ["papaparse"] },
   server: { host: "127.0.0.1", port: 0 },
   logLevel: "error",
 });
@@ -351,6 +351,31 @@ try {
     }),
   );
   await ctx.close();
+
+  // A regular PDF can receive a companion later, without replacing a local edit.
+  const companions = await browser.newContext();
+  const paired = await harness(companions);
+  await paired.locator("#files").setInputFiles(fixtureFile);
+  const attached = await paired.evaluate(async () => {
+    const { parseCompanions } = await import("/src/companionNotes.ts");
+    const s = window.store;
+    const pdf = document.querySelector("#files").files[0];
+    const note = new File(["# Companion"], "sample.md");
+    const { entries } = await parseCompanions([pdf, note]);
+    const save = () => s.importFiles([pdf], () => {}, undefined, entries);
+    await s.importFiles([pdf], () => {});
+    await save();
+    const ws = await s.openWorkspace();
+    const first = ws.notes[0];
+    await s.updateWorkspace(d => { d.notes[0].body = "Edited"; });
+    await save();
+    const again = await s.openWorkspace();
+    return [ws.papers.length, first.paperId === ws.papers[0].id, first.body,
+      again.papers.length, again.notes.length, again.notes[0].body];
+  });
+  assert.deepEqual(attached, [1, true, "# Companion", 1, 1, "Edited"]);
+  await companions.close();
+  console.log("Companion import and local edit preservation passed");
   if (source) {
     const paths = (await discover(resolve(source))).sort().slice(0, limit);
     assert.equal(paths.length, limit, "Not enough PDFs for requested sample");

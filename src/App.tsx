@@ -41,6 +41,7 @@ import AtlasDesk from "./AtlasDesk";
 import AssistantDesk from "./AssistantDesk";
 import AssistantDrawer from "./AssistantDrawer";
 import ImportPdfs from "./ImportPdfs";
+import {hasCompanionList, parseCompanions, type CompanionPlan} from "./companionNotes";
 import {
   emptyWorkspace,
   type Workspace,
@@ -106,6 +107,9 @@ export default function App() {
     wide.addEventListener("change", resize);
     return () => wide.removeEventListener("change", resize);
   }, []);
+  const [pairPlan,setPairPlan] = useState<CompanionPlan & {library:{id:string;name:string}}>();
+  const [importStage,setImportStage] = useState("");
+  useEffect(()=>setPairPlan(undefined),[libraryId]);
   const [busy, setBusy] = useState(false),
     [importResult, setImportResult] = useState(""),
     [settingsBusy, setSettingsBusy] = useState(false);
@@ -271,7 +275,27 @@ export default function App() {
     sessionStorage.removeItem("ydt-import-active");
     setInterrupted(false);
   }
-  const ingest = async (files: File[], fromImportPage = area === "import") => {
+  async function previewFolder(files: File[]) {
+    if (!files.length || actionRef.current || settingsBusy) return;
+    actionRef.current = true;
+    setBusy(true);
+    setPairPlan(undefined);
+    setImportResult("");
+    try {
+      const library = (await listWorkspaces()).find(l => l.id === libraryId);
+      if (!library?.active) throw Error("当前库已切换，请重新选择文件夹。");
+      const plan = await parseCompanions(files, (i,total) =>
+        setImportStage("正在核对论文和笔记的文件指纹 · " + (i+1) + " / " + total));
+      setPairPlan({...plan, library});
+    } catch (e) {
+      setImportResult("没有导入任何文件。" + label(e));
+    } finally {
+      setImportStage("");
+      actionRef.current = false;
+      setBusy(false);
+    }
+  }
+  const ingest = async (files: File[], fromImportPage = area === "import", pairing?: CompanionPlan & {library:{id:string}}) => {
     if (actionRef.current || settingsBusy || !files.length) return;
     const report = fromImportPage ? setImportResult : notify;
     const pdfs = files.filter(
@@ -281,6 +305,11 @@ export default function App() {
       report("所选文件中没有 PDF，请选择或拖入 PDF 文件。");
       return;
     }
+    if (pairing && pairing.library.id !== libraryId) {
+      setImportResult("文献库已切换，请重新选择文件夹。");
+      return;
+    }
+    setPairPlan(undefined);
     actionRef.current = true;
     setBusy(true);
     setImportResult("");
@@ -288,7 +317,9 @@ export default function App() {
     try {
       sessionStorage.setItem("ydt-import-active", "yes");
       setInterrupted(false);
-      const result = await importFiles(pdfs, setWs, publications.imported);
+      const result = await importFiles(pdfs, setWs, publications.imported, pairing?.entries,
+        pairing ? (i,total)=>setImportStage("导入论文与笔记 · " + i + " / " + total + (i===total ? "，随后完成全文索引。" : "")) : undefined,
+        pairing?.library.id);
       dismissInterruptedImport();
       report(result);
       await sync();
@@ -296,6 +327,7 @@ export default function App() {
       setInterrupted(true);
       report("导入失败 · " + label(e));
     } finally {
+      setImportStage("");
       setBusy(false);
       actionRef.current = false;
     }
@@ -427,7 +459,9 @@ export default function App() {
         type="file"
         multiple
         onChange={(e) => {
-          void ingest(Array.from(e.target.files || []));
+          const files=Array.from(e.target.files || []);
+          if (hasCompanionList(files)) void previewFolder(files);
+          else void ingest(files);
           e.target.value = "";
         }}
       />
@@ -596,6 +630,12 @@ export default function App() {
                   busy={busy || settingsBusy}
                   drag={drag}
                   result={importResult}
+                  pairPlan={pairPlan}
+                  existing={pairPlan ? [...pairPlan.entries.values()].filter(p=>ws.files[p.hash]).length : 0}
+                  stage={importStage}
+                  onPreview={previewFolder}
+                  onConfirm={()=>{if(pairPlan)void ingest([...pairPlan.entries.keys()],true,pairPlan)}}
+                  onCancel={()=>setPairPlan(undefined)}
                   interrupted={interrupted}
                   pending={ws.papers.filter((p) => p.inbox).length}
                   onPick={() => selectFiles(pick.current)}
