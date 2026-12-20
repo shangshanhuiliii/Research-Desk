@@ -1,5 +1,13 @@
 # 研读台架构导读
 
+## 配套导读与分析范围
+
+导入页调用 companionNotes.ts 核对配对文件和指纹。storage.ts 把副本写入当前库的 Note，使用附件和 Markdown 指纹生成稳定 ID。同一版本、同一原帖保留已存副本。相同标题、arXiv 编号或 DOI 只作版本提示，不将不同指纹的 PDF 静默合并。
+
+noteSources.ts 仅将有拾阅标头和原帖链接的配套记录识别为第三方导读。GuidePane 显示当前附件的导读。SourcePicker 在助手和报告中复用，检索和材料预览遵守用户勾选。私人来源默认关闭，关联想法仅在选中后读取并由论文 ID 过滤。
+
+AnalysisTasks.tsx 在轻量模式下展示文字材料，analysis.mjs 使用模式、模板与材料指纹校验预览。模型结果保留在本机调用记录，Paper.briefs 按附件和模式保存副本，支持 Markdown 导出。完整精读仍按 readings 文档流转。轻量任务不改变原稿或全文质检状态。
+
 ## 想法库
 
 - [IdeaBank](src/IdeaBank.tsx) 由工作空间导航打开，按当前文献库加载。允许独立创建，关联本库论文后可通过已有工作区写入器复制为 ResearchQuestion。用同一 ID 识别已复制的条目。
