@@ -1,9 +1,11 @@
+import { comparePapers } from "./knowledge-relations.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { knowledgeRoot, sha, uuid } from "./knowledge-catalog.mjs";
 import { currentIndex } from "./knowledge-index.mjs";
 
 const sources = ["abstract","overview","analysis","guide","classify","value","pdf"];
 const actions = {
+  related:["hash"], compare:["hashes"],
   evidence:["id","hash","key","category","tag","year","venue","q","topic","source","kind","verification","method","benchmark","metric","model"],
   cards:["id","hash","source","q","category","tag","year","venue"],
   stats:[], list:["category","tag","year","source","missing","venue"],
@@ -21,13 +23,19 @@ function validate(action,opt) {
   if (!Object.hasOwn(actions,action)) fail("未知的查询。",404);
   for (const [k,v] of Object.entries(opt)) {
     if (!["library","offset","limit",...actions[action]].includes(k) ||
-        typeof v !== "string" || !v.trim() || v.length > 256 || v.includes("\0")) fail("不支持的查询参数或参数值。");
+        typeof v !== "string" || !v.trim() || v.length > (k==="hashes" ? 520 : 256) || v.includes("\0")) fail("不支持的查询参数或参数值。");
   }
   if (opt.library && !uuid.test(opt.library)) fail("文献库 ID 格式错误。");
   if (opt.hash && !sha.test(opt.hash)) fail("需要完整附件 SHA-256。");
   if ((opt.id || ["paper","read"].includes(action)) && !/^(?:rd-)?[0-9a-f]{64}$/.test(opt.id)) fail("请提供完整论文 ID 或附件 SHA-256。");
   if (action === "search" && !opt.q) fail("请输入检索词。");
   if (action === "read" && !opt.source) fail("请选择要读取的来源。");
+  if (action==="related" && !(opt.hash && opt.library)) fail("关联论文需要指定库和 PDF 指纹。");
+  if (action==="compare") {
+    const hashes=opt.hashes?.split(",") || [];
+    if (!opt.library || hashes.length<2 || hashes.length>8 || new Set(hashes).size!==hashes.length ||
+        !hashes.every(h=>sha.test(h))) fail("请指定同库 2 至 8 个不同的附件指纹。");
+  }
   if (opt.page && opt.source !== "pdf") fail("页码仅适用于 PDF。");
   if (opt.page) count(opt.page,1,1000000);
   for (const source of [opt.source,opt.missing]) {
@@ -65,6 +73,13 @@ function query(db,action,opt) {
       !one("SELECT 1 FROM copies WHERE libraryId=? LIMIT 1",opt.library) &&
       !one("SELECT 1 FROM issues WHERE json_extract(json,'$.libraryId')=? LIMIT 1",opt.library))
     fail("本次索引没有该库。",404);
+  if (action==="compare" || action==="related") {
+    if (stats.relations==null) fail("请更新全库索引以生成论文关系。",409);
+    if (action==="compare") return comparePapers(db,opt.library,opt.hashes.split(","),stats.generatedAt);
+    if (!one("SELECT 1 FROM copies WHERE libraryId=? AND hash=?",opt.library,opt.hash)) fail("本库没有该版本。",404);
+    const rows=all("SELECT json FROM relations WHERE libraryId=? AND fromHash=? ORDER BY score DESC,hash",opt.library,opt.hash);
+    return {...scope,...rowsPage(rows.map(r=>JSON.parse(r.json)),offset,limit)};
+  }
   function groups(table) {
     const rows = [];
     for (const {json} of all("SELECT json FROM "+table)) {

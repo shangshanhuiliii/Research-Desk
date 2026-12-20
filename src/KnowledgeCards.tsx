@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, BookOpen, FileText, RefreshCw, Search } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, BookOpen, Columns2, Download, FileText, RefreshCw, Search, X } from "lucide-react";
 import type { Jump, Workspace } from "./model";
 import "./knowledgeCards.css";
 
@@ -170,8 +170,107 @@ function EvidencePanel({row,libraryId,generatedAt,ws,pdf}:Selected) {
   </section>;
 }
 
-function CardDetail({row,ws,pdf,open,back,libraryId,generatedAt}:Selected & Pick<Props,"open"> & {back:()=>void}) {
-  const [evidence,showEvidence]=useState(false);
+type Related = Pick<Card,"hash"|"libraryId"|"id"> & {score:number;reasons:string[]};
+type RelatedProps = {rows:Row[];visit:(hash:string)=>void};
+function Similar({row,libraryId,generatedAt,rows,visit}:Pick<Selected,"row"|"libraryId"|"generatedAt"> & RelatedProps) {
+  const [links,setLinks]=useState<Related[]>();
+  const [error,setError]=useState("");
+  const hash=row.hash;
+  useEffect(()=>{
+    const controller=new AbortController();
+    const params=new URLSearchParams({library:libraryId,hash,offset:"0",limit:"200"});
+    void query<Page<Related>>("related",params,controller.signal).then(data=>{
+      if (data.generatedAt!==generatedAt) throw Error("索引已更新，请刷新知识卡。");
+      if (!controller.signal.aborted) setLinks(data.items);
+    }).catch(e=>{if (!controller.signal.aborted) setError(e.message)});
+    return ()=>controller.abort();
+  },[libraryId,hash,generatedAt]);
+  if (!links) return <p role="status">{error || "正在查找相似论文…"}</p>;
+  const scope=new Map(rows.filter(r=>r.indexed && r.id!==row.id).map(r=>[r.hash,r]));
+  const visible=links.filter(l=>l.libraryId===libraryId && scope.has(l.hash));
+  return <section className="kc-related" aria-label="相似论文">
+    <p>从库内最多 50 条相似线索中展示当前专题可见的论文。分值仅供选读，引用关系需另行核对。</p>
+    {!visible.length && <p>当前范围暂无相似论文。</p>}
+    {visible.map(link=><button key={link.hash} onClick={()=>visit(link.hash)}>
+      <strong>{scope.get(link.hash)!.title}</strong>
+      <span>相似分 {link.score} · {link.reasons.join("、")}</span>
+    </button>)}
+  </section>;
+}
+
+type Matrix = {generatedAt:number;markdown:string;
+  items:(Card & {evidence:Evidence[];counts:Record<string,number>})[]};
+function exportMatrix(markdown:string) {
+  const link=document.createElement("a");
+  link.href=URL.createObjectURL(new Blob([markdown],{type:"text/markdown;charset=utf-8"}));
+  link.download="Atlas-知识卡对比.md";
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),3000);
+}
+
+function CompareCards({libraryId,generatedAt,ws,pdf,rows,close}:Omit<Selected,"row"> & {rows:Row[];close:()=>void}) {
+  const dialog=useRef<HTMLDialogElement>(null);
+  const [matrix,setMatrix]=useState<Matrix>();
+  const [error,setError]=useState("");
+  const hashes=rows.map(r=>r.hash).join(",");
+  useEffect(()=>{
+    const element=dialog.current!;
+    element.showModal();
+    const controller=new AbortController();
+    const params=new URLSearchParams({library:libraryId,hashes});
+    void query<Matrix>("compare",params,controller.signal).then(data=>{
+      if (data.generatedAt!==generatedAt || data.items.map(r=>r.hash).join(",")!==hashes ||
+          data.items.some(r=>r.libraryId!==libraryId || r.evidence.some(e=>e.hash!==r.hash || e.libraryId!==libraryId)))
+        throw Error("对比范围与当前索引不一致，请刷新知识卡。");
+      if (!controller.signal.aborted) setMatrix(data);
+    }).catch(e=>{if (!controller.signal.aborted) setError(e.message)});
+    return ()=>{controller.abort();element.close()};
+  },[libraryId,generatedAt,hashes]);
+  return <dialog className="ga-compare kc-matrix" ref={dialog} onCancel={close} aria-label="知识卡对比">
+    <header>
+      <div><h2>知识卡对比 · {rows.length} 版</h2><p>请先核对实验条件和基线。短引匹配仅用于定位原文。</p></div>
+      <button onClick={close} aria-label="关闭知识卡对比"><X/></button>
+    </header>
+    {matrix ? <div className="ga-table" tabIndex={0}>
+      <table>
+        <thead><tr><th>比较维度</th>{rows.map(row=><th key={row.hash}>
+          <strong>{row.title}</strong>
+          <button title={row.hash} disabled={!ws.files[row.hash]} onClick={()=>pdf(row.localId,{hash:row.hash,page:1})}>
+            <FileText/> {row.year} · {row.hash.slice(0,10)}</button>
+        </th>)}</tr></thead>
+        <tbody>
+          {names.map(([key,label])=><tr key={key}><th>{label}</th>{matrix.items.map(card=>{
+            const f=card.fields[key];
+            return <td key={card.hash}>{f?.text ? <>{f.text}{sourceLine(f)}</> : "—"}</td>;
+          })}</tr>)}
+          {Object.entries(kinds).map(([kind,label])=><tr key={kind}><th>{label}证据</th>
+            {matrix.items.map((card,i)=>{
+              const evidence=card.evidence.filter(e=>e.kind===kind);
+              return <td key={card.hash}>
+                <small>共 {card.counts[kind] || 0} 条{evidence.length>0 && " · 选摘 "+evidence.length+" 条"}</small>
+                {evidence.map(e=><div key={e.key}>
+                  {e.text}
+                  {sourceLine(e)}
+                  <span className="kc-check">{checks[e.verification]}</span>
+                  {e.page!==null && e.page>=1 && e.page<=ws.files[card.hash]?.pages &&
+                    <button onClick={()=>pdf(rows[i].localId,{hash:card.hash,page:e.page!,
+                      ...(e.verification==="matched" && e.quote ? {quote:e.quote} : {})})}>回查第 {e.page} 页</button>}
+                </div>)}
+              </td>;
+            })}
+          </tr>)}
+        </tbody>
+      </table>
+    </div> : <p role="status">{error || "正在生成对比矩阵…"}</p>}
+    <footer>
+      <button disabled={!matrix?.markdown} onClick={()=>matrix && exportMatrix(matrix.markdown)}><Download/>导出 Markdown</button>
+      <button className="primary" onClick={close}>继续浏览</button>
+    </footer>
+  </dialog>;
+}
+
+function CardDetail({row,ws,pdf,open,back,libraryId,generatedAt,rows,visit}:Selected & Pick<Props,"open"> & RelatedProps & {back:()=>void}) {
+  const [tab,setTab]=useState("summary");
   const file=ws.files[row.hash];
   return <article className="kc-detail">
     <div className="kc-heading">
@@ -198,11 +297,13 @@ function CardDetail({row,ws,pdf,open,back,libraryId,generatedAt}:Selected & Pick
       </> : "该版本尚未进入知识库。请在设置与备份中同步当前库，更新全库索引后刷新知识卡。"}
     </div>
     {row.indexed && <div className="kc-tabs">
-      <button aria-pressed={!evidence} onClick={()=>showEvidence(false)}>知识摘录</button>
-      <button aria-pressed={evidence} onClick={()=>showEvidence(true)}>方法、实验与证据</button>
+      <button aria-pressed={tab==="summary"} onClick={()=>setTab("summary")}>知识摘录</button>
+      <button aria-pressed={tab==="evidence"} onClick={()=>setTab("evidence")}>方法、实验与证据</button>
+      <button aria-pressed={tab==="related"} onClick={()=>setTab("related")}>相似线索</button>
     </div>}
-    {row.indexed && evidence && <EvidencePanel {...{row,libraryId,generatedAt,ws,pdf}}/>}
-    {row.indexed && !evidence && names.map(([key,label])=>{
+    {row.indexed && tab==="related" && <Similar {...{row,libraryId,generatedAt,rows,visit}}/>}
+    {row.indexed && tab==="evidence" && <EvidencePanel {...{row,libraryId,generatedAt,ws,pdf}}/>}
+    {row.indexed && tab==="summary" && names.map(([key,label])=>{
       const entry=row.fields[key];
       return <section key={key} className="kc-field">
         <div><h3>{label}</h3>{entry?.text && sourceLine(entry)}
@@ -224,6 +325,8 @@ export default function KnowledgeCards({ws,libraryId,overrides,initialHash,pdf,o
   const [hash,select]=useState(initialHash);
   const [expanded,expand]=useState(false);
   const [limit,setLimit]=useState(60);
+  const [checked,mark]=useState<string[]>([]);
+  const [comparing,compare]=useState(false);
   useEffect(()=>{
     const stop=new AbortController();
     setError(""); setData(undefined);
@@ -243,6 +346,16 @@ export default function KnowledgeCards({ws,libraryId,overrides,initialHash,pdf,o
       words.every(w=>r.search.includes(w)));
   },[filters,rows]);
   const current=filtered.find(r=>r.hash===hash) ?? filtered[0];
+  const selection=checked.flatMap(h=>rows.find(r=>r.indexed && r.hash===h) ?? []);
+  function visit(h:string) {
+    let index=filtered.findIndex(r=>r.hash===h);
+    if (index<0) {setFilters(defaults);index=rows.findIndex(r=>r.hash===h)}
+    setLimit(Math.max(limit,index+1)); select(h);expand(true);
+  }
+  const list=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    list.current?.querySelector("button[aria-pressed=true]")?.scrollIntoView({block:"nearest"});
+  },[hash,expanded]);
   function change(patch:Partial<typeof defaults>) {
     setFilters({...filters,...patch}); select(undefined); setLimit(60); expand(false);
   }
@@ -272,12 +385,20 @@ export default function KnowledgeCards({ws,libraryId,overrides,initialHash,pdf,o
           {names.map(([key,label])=><option key={key} value={key}>缺{label}</option>)}
         </select>
       </div>
-      <div className="kc-list" key={JSON.stringify(filters)}>
-        {filtered.slice(0,limit).map(row=><button key={row.hash} aria-pressed={row===current}
-          onClick={()=>{select(row.hash);expand(true)}}>
+      <div className="kc-heading">
+        <button disabled={selection.length<2} onClick={()=>compare(true)} title="勾选 2–8 个版本，可跨筛选保留">
+          <Columns2/>对比知识卡 · {selection.length} / 8</button>
+        {selection.length ? <button onClick={()=>mark([])}>清空勾选</button> : <small>勾选 2–8 版</small>}
+      </div>
+      <div className="kc-list" ref={list} key={JSON.stringify(filters)}>
+        {filtered.slice(0,limit).map(row=><div className="kc-row" key={row.hash}>
+          <input type="checkbox" aria-label={"对比 "+row.title+" "+row.hash.slice(0,8)}
+            checked={checked.includes(row.hash)} disabled={!row.indexed || (selection.length>=8 && !checked.includes(row.hash))}
+            onChange={e=>mark(e.target.checked ? [...checked,row.hash] : checked.filter(h=>h!==row.hash))}/>
+          <button aria-pressed={row===current} onClick={()=>visit(row.hash)}>
           <strong>{row.title}</strong>
           <span>{row.category} · {row.indexed ? row.present+" / "+names.length+" 项" : "未收录"} · {row.hash.slice(0,8)}</span>
-        </button>)}
+        </button></div>)}
         {filtered.length>limit && <button onClick={()=>setLimit(limit+60)}>显示更多</button>}
         {!filtered.length && <div className="ga-empty">
           {rows.length ? <><p>没有符合筛选条件的版本。</p><button onClick={()=>change(defaults)}>清空筛选</button></> :
@@ -285,6 +406,8 @@ export default function KnowledgeCards({ws,libraryId,overrides,initialHash,pdf,o
         </div>}
       </div>
     </section>
-    {current && <CardDetail key={current.hash} row={current} generatedAt={data.generatedAt} {...{libraryId,ws,pdf,open}} back={()=>expand(false)}/>}
+    {comparing && selection.length>=2 && <CompareCards key={selection.map(r=>r.hash).join(",")}
+      {...{libraryId,ws,pdf}} rows={selection} generatedAt={data.generatedAt} close={()=>compare(false)}/>}
+    {current && <CardDetail rows={rows} visit={visit} key={current.hash} row={current} generatedAt={data.generatedAt} {...{libraryId,ws,pdf,open}} back={()=>expand(false)}/>}
   </div>;
 }

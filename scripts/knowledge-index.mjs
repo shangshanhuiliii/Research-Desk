@@ -1,5 +1,6 @@
 // The catalog supplies verified identities. Keep one searchable text per PDF page,
 // with the library-specific projection in documents and no shared personal notes.
+import { indexRelations } from "./knowledge-relations.mjs";
 import { extractEvidence } from "./knowledge-evidence.mjs";
 import { makeCard } from "./knowledge-cards.mjs";
 import { createHash, randomUUID } from "node:crypto";
@@ -14,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { atomicJson, ensureDir, info as stat, isPaper, jsonFile, sha, uuid } from "./knowledge-catalog.mjs";
 
 const json = JSON.stringify;
-const tables = ["papers", "copies", "documents", "cards", "evidence", "duplicates", "issues"];
+const tables = ["papers", "copies", "documents", "cards", "evidence", "relations", "duplicates", "issues"];
 const indexFiles = ["knowledge.sqlite", "knowledge.sqlite-journal", "stats.json", ...tables.map(t => t + ".jsonl")];
 
 async function directory(path, create = false) {
@@ -95,6 +96,7 @@ const schema = `
   CREATE INDEX evidence_by_copy ON evidence(libraryId,hash,paperId,kind);
   CREATE INDEX evidence_by_paper ON evidence(id,kind);
   CREATE INDEX evidence_by_kind ON evidence(kind,verification);
+  CREATE TABLE relations(libraryId TEXT,fromHash TEXT,hash TEXT,score REAL,json TEXT,PRIMARY KEY(libraryId,fromHash,hash));
   CREATE TABLE duplicates(json TEXT);
   CREATE TABLE issues(json TEXT);
 `;
@@ -251,6 +253,7 @@ async function populate(root, db, catalog, cache) {
     generatedAt: Date.now(), papers: catalog.papers.length, versions: hashes.size,
     copies: catalog.copies.length, libraries: new Set(catalog.copies.map(c => c.libraryId)).size,
     documents: Object.values(sourceCounts).reduce((sum, n) => sum + n, 0),
+    relations:indexRelations(db),
     evidence:db.prepare("SELECT count(*) AS n FROM evidence").get().n,
     cards:catalog.copies.length, sourceCounts, reusedPDFs, duplicates: catalog.duplicates.length, issues: issues.length, mirrors: catalog.mirrors,
   };

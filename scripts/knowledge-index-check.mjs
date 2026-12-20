@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { PDFDocument } from "pdf-lib";
+import { queryIndex } from "./knowledge-query.mjs";
 import { buildIndex, currentIndex } from "./knowledge-index.mjs";
 
 const root = await mkdtemp(join(tmpdir(), "desk-index-"));
@@ -90,6 +91,25 @@ try {
   await buildIndex(root, catalog);
   await assert.rejects(stat(initial.dir), { code: "ENOENT" });
   assert.ok((await stat(latest.dir)).isDirectory());
+  pdf.addPage().drawText("New evidence.");
+  const edition=await pdf.save();
+  const hash2=createHash("sha256").update(edition).digest("hex");
+  const sample={...copies[0],paperId:randomUUID(),hash:hash2,id:"rd-"+hash2,title:"Second",guides:[]};
+  sample.path=[sample.libraryId,sample.paperId,"Second -- "+hash2+".pdf"].join("/");
+  await mkdir(join(root,sample.libraryId,sample.paperId));
+  await writeFile(join(root,sample.path),edition);
+  const other={...catalog,copies:[...catalog.copies,sample],papers:[...catalog.papers,{id:sample.id,hashes:[hash2]}]};
+  await buildIndex(root,other);
+  const related=await queryIndex("related",{library:a.libraryId,hash},root);
+  assert.equal(related.total,1);
+  assert.equal(related.items[0].type,"similarity");
+  assert.ok(related.items[0].reasons.length);
+  const hashes=hash2+","+hash;
+  const compare=await queryIndex("compare",{library:a.libraryId,hashes},root);
+  assert.equal(compare.items[0].title,"Second");
+  assert.match(compare.markdown,/Second/);
+  await assert.rejects(queryIndex("compare",{library:copies[1].libraryId,hashes},root));
+  await assert.rejects(queryIndex("compare",{library:a.libraryId,hashes:hash+","+hash},root));
   console.log("Knowledge index OK: isolated copies, page evidence, Markdown refresh, cache reuse and atomic publication.");
 } finally {
   await rm(root, { recursive: true, force: true });
