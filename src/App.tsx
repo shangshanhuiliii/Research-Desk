@@ -1,3 +1,4 @@
+import { KnowledgeIndex } from "./KnowledgeIndex";
 import { useKnowledgeMirror } from "./knowledgeSync";
 import { syncMissingReadings } from "./readingIndex";
 import { PublicationContext, usePublicationController } from "./publications";
@@ -757,17 +758,7 @@ export default function App() {
                       ? "开发预览中，正式版本支持离线启动。"
                       : "正在准备离线资源，请保持此页面打开。"}
                 </p>
-                <h3>Agent 知识库</h3>
-                <p>
-                  打开文献库或保存修改后，题录、标签和第三方导读会自动同步至本机。
-                  个人笔记和项目单独保存，不进入默认检索。同步不会调用模型。
-                </p>
-                <div className="inline-tools" style={{flexWrap:"wrap"}}>
-                  <button disabled={!libraryId || mirror.syncing || settingsBusy || busy} onClick={mirror.sync}>
-                    <HardDrive />同步当前库
-                  </button>
-                  <span role="status" className="status-message">{mirror.message}</span>
-                </div>
+                <KnowledgeIndex key={libraryId} id={libraryId} mirror={mirror} disabled={!!busy || settingsBusy} />
                 <h3>整库备份</h3>
                 <p>
                   将 PDF、笔记、研究项目和矩阵保存到 ZIP

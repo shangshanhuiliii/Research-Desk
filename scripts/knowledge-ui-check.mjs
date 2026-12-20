@@ -20,12 +20,25 @@ try {
     ? {executablePath:process.env.BROWSER_PATH} : {channel:process.env.YDT_BROWSER||"msedge"});
   const page = await browser.newPage({serviceWorkers:"block"});
   const errors = [];
+  const stats = {papers:12,versions:13,copies:20,libraries:2,generatedAt:1,issues:0,mirrors:[]};
+  let gets = 0, starts = 0;
   page.setDefaultTimeout(18000);
   page.on("pageerror",e=>errors.push(e.message));
   await page.route("**/*",route=>{
     const url = new URL(route.request().url());
     if (url.origin===origin && url.pathname==="/api/rag/cloud-config" && route.request().method()==="GET")
       return route.fulfill({json:{configured:false,baseUrl:"",model:"",revision:""}});
+    if (url.origin===origin && url.pathname==="/api/knowledge/maintenance") {
+      const req=route.request();
+      if (req.headers()["x-research-workspace"]!=="knowledge-maintenance") errors.push("Missing maintenance marker");
+      if (req.method()==="POST") {
+        starts++;
+        if (req.postData()!=="{}") errors.push("Unexpected material in maintenance payload");
+        return route.fulfill({json:{stats,running:true}});
+      }
+      gets++;
+      return route.fulfill({json:{stats,running:false}});
+    }
     if (url.origin!==origin || /^\/api\/(assistant|analysis|local-ai|rag)\//.test(url.pathname)) {
       errors.push("Unexpected "+url.pathname);
       return route.abort();
@@ -55,7 +68,22 @@ try {
   const sync = page.getByRole("button",{name:"同步当前库"});
   const done = page.getByText(/已同步 1 篇/);
   await done.waitFor();
-  const {snapshot} = await read();
+  assert.equal(gets,0);
+  const {snapshot,revision} = await read();
+  await page.setViewportSize({width:650,height:520});
+  await page.getByRole("button",{name:"全库索引",exact:true}).click();
+  const rebuild = page.getByRole("button",{name:"更新全库索引",exact:true});
+  await page.getByText(/去重后 12 篇/).waitFor();
+  await page.getByText(/索引尚未包含当前库/).waitFor();
+  assert.equal(gets,1);
+  assert.equal(starts,0);
+  await rebuild.click();
+  await page.getByText(/正在后台更新/).waitFor();
+  assert.ok(await rebuild.isDisabled());
+  stats.mirrors=[{libraryId:id,revision}];
+  await page.getByText(/当前库快照已纳入索引/).waitFor();
+  assert.equal(starts,1);
+  assert.equal(gets,2);
   const {private:personal, ...shared} = snapshot;
   assert.equal(shared.papers[0].diskId,createHash("sha256").update("atlas-001").digest("hex"));
   assert.equal(shared.papers[0].briefs["a".repeat(64)].value.text,"Brief");
@@ -71,6 +99,7 @@ try {
   },id);
   await sync.click();
   await done.waitFor();
+  await page.getByText(/索引尚未包含当前库/).waitFor();
   const saved = await read();
   assert.equal(saved.snapshot.papers[0].title,"Changed");
   saved.snapshot.papers[0].title = "External";
@@ -78,8 +107,10 @@ try {
   await sync.click();
   await page.getByText(/磁盘快照经外部修改/).waitFor();
   assert.equal((await read()).snapshot.papers[0].title,"External");
+  assert.ok(await rebuild.isDisabled());
+  assert.equal(starts,1);
   assert.deepEqual(errors,[]);
-  console.log("Mirror UI: automatic projection, private notes, manual refresh and conflict passed");
+  console.log("Mirror UI: automatic projection, private notes, manual refresh, conflict and mock index maintenance passed");
 } finally {
   await browser?.close();
   server?.httpServer.closeAllConnections();

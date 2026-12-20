@@ -1,3 +1,4 @@
+import { handleKnowledge } from "./knowledge-service.mjs";
 import { handleMirror } from "./knowledge-mirror.mjs";
 import { handleAssistant } from "./assistant.mjs";
 import { handlePublications } from "./publications.mjs";
@@ -57,10 +58,12 @@ async function serveAssets(req, res) {
     res.writeHead(404).end();
   }
 }
+const services = [handleKnowledge,handleMirror,handlePublications,handleAssistant,
+  handleAnalysis,handleReadings,handleLocalPdfs,handleRag,handleLocalAi,serveAssets];
 const server = createServer((req, res) => {
-  void handleMirror(req,res,()=>handlePublications(req,res,()=>handleAssistant(req,res,()=>handleAnalysis(req,res,()=>handleReadings(req,res,()=>handleLocalPdfs(req, res, () =>
-    handleRag(req, res, () => handleLocalAi(req, res, () => serveAssets(req, res))),
-  ))))));
+  let index = 0;
+  const next = () => services[index++](req,res,next);
+  void next();
 });
 server.on("error", (e) => {
   console.error(

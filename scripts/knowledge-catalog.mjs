@@ -145,10 +145,11 @@ function enrich(copy,mirror) {
   copy.suggestedTags = [];
   if (!paper?.files.includes(hash)) return;
   const file = mirror.files[hash];
+  copy.primaryVersion = (paper.primaryHash || paper.files[0]) === hash;
   Object.assign(copy,{
-    browserId:paper.id,primaryVersion:(paper.primaryHash || paper.files[0]) === hash,
+    browserId:paper.id,
     title:paper.title || copy.title,authors:paper.authors || copy.authors,year:paper.year || copy.year,
-    abstract:paper.abstract,category:paper.category,tags:paper.tags,categorySuggested:!!paper.categorySuggested,
+    abstract:copy.primaryVersion ? paper.abstract : "",category:paper.category,tags:paper.tags,categorySuggested:!!paper.categorySuggested,
     suggestedTags:paper.suggestedTags ?? [],doi:file.doi || copy.doi,arxiv:file.arxiv || copy.arxiv,
     guides:(mirror.guides.get(paper.id + "/" + hash) || []).map(({id,title,author,url,text}) => ({id,title,author,url,text})),
   });

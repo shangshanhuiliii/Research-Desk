@@ -1,0 +1,166 @@
+import { DatabaseSync } from "node:sqlite";
+import { knowledgeRoot, sha, uuid } from "./knowledge-catalog.mjs";
+import { currentIndex } from "./knowledge-index.mjs";
+
+const sources = ["abstract","overview","analysis","guide","classify","value","pdf"];
+const actions = {
+  stats:[], list:["category","tag","year","source","missing","venue"],
+  paper:["id","hash"], read:["id","hash","source","page"],
+  search:["q","category","tag","source","year","venue","hash"],
+  duplicates:["kind"], issues:[],
+};
+function fail(message,status=400) { throw Object.assign(new Error(message),{status}); }
+function count(v,min,max,def) {
+  if (v === undefined) return def;
+  if (!/^\d+$/.test(v) || +v < min || +v > max) fail("分页或页码参数超出范围。");
+  return +v;
+}
+function validate(action,opt) {
+  if (!Object.hasOwn(actions,action)) fail("未知的查询。",404);
+  for (const [k,v] of Object.entries(opt)) {
+    if (!["library","offset","limit",...actions[action]].includes(k) ||
+        typeof v !== "string" || !v.trim() || v.length > 256 || v.includes("\0")) fail("不支持的查询参数或参数值。");
+  }
+  if (opt.library && !uuid.test(opt.library)) fail("文献库 ID 格式错误。");
+  if (opt.hash && !sha.test(opt.hash)) fail("需要完整附件 SHA-256。");
+  if (["paper","read"].includes(action) && !/^(?:rd-)?[0-9a-f]{64}$/.test(opt.id)) fail("请提供完整论文 ID 或附件 SHA-256。");
+  if (action === "search" && !opt.q) fail("请输入检索词。");
+  if (action === "read" && !opt.source) fail("请选择要读取的来源。");
+  if (opt.page && opt.source !== "pdf") fail("页码仅适用于 PDF。");
+  if (opt.page) count(opt.page,1,1000000);
+  for (const source of [opt.source,opt.missing]) {
+    if (source && !sources.includes(source) && !(action === "search" && source === "metadata")) fail("来源无效。");
+  }
+  if (opt.kind && !["exact","title","doi","arxiv"].includes(opt.kind)) fail("重复依据无效。");
+}
+
+function decode(row) {
+  const result = {...row};
+  for (const k of ["tags","suggestedTags","publication"]) if (row[k]) result[k] = JSON.parse(row[k]);
+  for (const k of ["categorySuggested","primaryVersion"]) if (k in row) result[k] = !!row[k];
+  return result;
+}
+function rowsPage(rows, offset, limit) {
+  const items = rows.slice(offset,offset+limit);
+  return {total:rows.length,items,next:offset+limit < rows.length ? offset+limit : null};
+}
+
+function query(db,action,opt) {
+  const offset = count(opt.offset,0,100000000,0);
+  const limit = count(opt.limit,1,action === "read" ? 10 : 200,action === "read" ? 1 : 20);
+  const all = (sql,...params) => db.prepare(sql).all(...params);
+  const one = (sql,...params) => db.prepare(sql).get(...params);
+  const stats = JSON.parse(one("SELECT value FROM meta WHERE key='stats'").value);
+  const scope = {generatedAt:stats.generatedAt,library:opt.library ?? null};
+  if (opt.library && !stats.mirrors.some(m => m.libraryId === opt.library) &&
+      !one("SELECT 1 FROM copies WHERE libraryId=? LIMIT 1",opt.library) &&
+      !one("SELECT 1 FROM issues WHERE json_extract(json,'$.libraryId')=? LIMIT 1",opt.library))
+    fail("本次索引没有该库。",404);
+  function groups(table) {
+    const rows = [];
+    for (const {json} of all("SELECT json FROM "+table)) {
+      const d = JSON.parse(json);
+      if (table === "issues") {
+        if (!opt.library || opt.library === d.libraryId) rows.push(d);
+        continue;
+      }
+      if (opt.kind && opt.kind !== d.kind) continue;
+      if (opt.library) {
+        d.copies = d.copies.filter(c => c.libraryId === opt.library);
+        d.ids = [...new Set(d.copies.map(c => one("SELECT id FROM copies WHERE libraryId=? AND paperId=? AND hash=?",
+          c.libraryId,c.paperId,c.hash).id))];
+        if (d.kind === "exact" ? d.copies.length < 2 : d.ids.length < 2) continue;
+      }
+      rows.push(d);
+    }
+    return rows;
+  }
+  if (action === "issues" || action === "duplicates")
+    return {...scope,...rowsPage(groups(action),offset,limit)};
+  if (action === "stats") {
+    const libraries = all("SELECT libraryId, count(*) AS copies, count(distinct hash) AS versions, count(distinct id) AS papers FROM copies GROUP BY libraryId");
+    const coverage = Object.fromEntries(all("SELECT source,count(distinct id) AS n FROM documents"+
+      (opt.library ? " WHERE libraryId=?" : "")+" GROUP BY source",...(opt.library ? [opt.library] : [])).map(r => [r.source,r.n]));
+    if (!opt.library) return {...stats,coverage,byLibrary:libraries};
+    const counts = libraries.find(l => l.libraryId === opt.library) || {libraryId:opt.library,copies:0,versions:0,papers:0};
+    const sourceCounts = Object.fromEntries(all("SELECT source,count(*) n FROM documents WHERE libraryId=? GROUP BY source",opt.library).map(r => [r.source,r.n]));
+    return {...scope,...counts,coverage,sourceCounts,documents:Object.values(sourceCounts).reduce((a,b) => a+b,0),
+      mirrors:stats.mirrors.filter(m => m.libraryId === opt.library),issues:groups("issues").length,duplicates:groups("duplicates").length};
+  }
+
+  const terms = ["1=1"], values = [];
+  function where(sql,...args) { terms.push(sql); values.push(...args); }
+  if (opt.library) where("c.libraryId=?",opt.library);
+  if (opt.category) where("c.category=?",opt.category);
+  if (opt.year) where("CAST(coalesce(json_extract(c.publication,'$.year'),c.year) AS TEXT)=?",opt.year);
+  if (opt.venue) where("json_extract(c.publication,'$.venue')=? COLLATE NOCASE",opt.venue);
+  if (opt.tag) where("(EXISTS (SELECT 1 FROM json_each(c.tags) WHERE value=? COLLATE NOCASE) OR EXISTS (SELECT 1 FROM json_each(c.suggestedTags) WHERE value=? COLLATE NOCASE))",opt.tag,opt.tag);
+  if (opt.hash) where("c.hash=?",opt.hash);
+  if (opt.id) {
+    if (sha.test(opt.id)) where("c.hash=?",opt.id);
+    else where("(c.id=? OR c.id IN (SELECT p.id FROM papers p,json_each(p.aliases) a WHERE a.value=?))",opt.id,opt.id);
+  }
+  const by = "c.id,c.libraryId,c.paperId,c.hash";
+  const filter = () => terms.join(" AND ");
+  if (action === "list") {
+    // A requested source must exist on the exact copy returned. A missing source
+    // means that no version of this work has that material within the scope.
+    if (opt.source) where("EXISTS (SELECT 1 FROM documents d WHERE d.libraryId=c.libraryId AND d.paperId=c.paperId AND d.hash=c.hash AND d.source=?)",opt.source);
+    if (opt.missing) where("NOT EXISTS (SELECT 1 FROM documents d WHERE d.id=c.id AND d.source=?"+
+      (opt.library ? " AND d.libraryId=c.libraryId" : "")+")",opt.missing);
+    const sql = "WITH ranked AS (SELECT c.*,row_number() OVER (PARTITION BY c.id ORDER BY (c.browserId!='') DESC,"+
+      " (c.titleSource!='filename') DESC,c.primaryVersion DESC, "+by+") AS rank FROM copies c WHERE "+filter()+") SELECT * FROM ranked WHERE rank=1 ORDER BY id";
+    const items = all(sql,...values).map(({abstract,rank,...r}) => decode(r));
+    return {...scope,...rowsPage(items,offset,limit)};
+  }
+  if (action === "paper") {
+    const copies = all("SELECT c.* FROM copies c WHERE "+filter()+" ORDER BY "+by,...values);
+    if (!copies.length) fail("当前范围内没有这篇文献。",404);
+    for (const copy of copies) copy.sources = all(
+      "SELECT source,count(*) AS count FROM documents WHERE libraryId=? AND paperId=? AND hash=? GROUP BY source",
+      copy.libraryId,copy.paperId,copy.hash);
+    return {...scope,id:copies[0].id,...rowsPage(copies.map(decode),offset,limit)};
+  }
+  const ref = "c.id,c.libraryId,c.paperId,c.hash,c.title";
+  const from = " FROM copies c JOIN documents d USING(libraryId,paperId,hash) WHERE ";
+  if (action === "read") {
+    where("d.source=?",opt.source);
+    if (opt.page) where("d.locator=?",String(+opt.page));
+    const total = one("SELECT count(*) AS n"+from+filter(),...values).n;
+    const items = all("SELECT "+ref+",d.source,d.locator,d.text"+from+filter()+
+      " ORDER BY "+by+",CAST(d.locator AS INTEGER),d.locator LIMIT ? OFFSET ?",...values,limit,offset);
+    return {...scope,total,items,next:offset+limit<total ? offset+limit : null};
+  }
+
+  // Location and source travel with every hit. Do not import notes or raw model receipts.
+  const phrase = opt.q.trim();
+  const hits = [];
+  const find = (text,columns,relation) => {
+    const sql = "SELECT id,libraryId,paperId,hash,title,source,locator,substr(body,max(1,pos-80),320) AS excerpt FROM ("+
+      "SELECT "+ref+","+columns+","+text+" AS body,instr(lower("+text+"),lower(?)) AS pos"+relation+filter()+") WHERE pos>0";
+    for (const row of db.prepare(sql).iterate(phrase,...values)) hits.push(row);
+  };
+  if (!opt.source || opt.source === "metadata") {
+    const text = "c.title||' '||c.authors||' '||c.category||' '||c.tags||' '||c.suggestedTags||' '||c.arxiv||' '||c.doi||' '||coalesce(json_extract(c.publication,'$.venue'),'')";
+    find(text,"'metadata' AS source,'catalog' AS locator"," FROM copies c WHERE ");
+  }
+  if (opt.source !== "metadata") {
+    if (opt.source) where("d.source=?",opt.source);
+    find("d.text","d.source,d.locator",from);
+  }
+  const cmp = (a,b) => a < b ? -1 : a > b ? 1 : 0;
+  hits.sort((a,b) => cmp(a.id,b.id) || cmp(a.source,b.source) || cmp(a.libraryId,b.libraryId) || cmp(a.hash,b.hash) ||
+    (a.source === "pdf" ? +a.locator - +b.locator : cmp(a.locator,b.locator)));
+  return {...scope,papers:new Set(hits.map(h => h.id)).size,...rowsPage(hits,offset,limit)};
+}
+
+export async function queryIndex(action,opt={},root=knowledgeRoot()) {
+  validate(action,opt);
+  const current = await currentIndex(root);
+  if (!current) fail("尚未建库，请先在研读台设置里更新全库索引。",409);
+  const db = new DatabaseSync(current.dbPath,{readOnly:true});
+  try {
+    db.exec("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON");
+    return query(db,action,opt);
+  } finally { db.close(); }
+}

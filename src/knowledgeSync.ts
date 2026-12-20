@@ -7,7 +7,7 @@ import { guideMeta } from "./noteSources";
 
 type Read = (id:string) => Promise<Workspace>;
 type Receipt = {revision:string; updated:number; count:number};
-type State = {message:string; syncing:boolean};
+type State = {message:string; syncing:boolean; revision?:string};
 type Queue = {state:State; timer?:number; pending?:boolean};
 
 function brief(b?:Brief) {
@@ -77,7 +77,7 @@ async function mirror(id:string,read:Read) {
 }
 
 const queues = new Map<string,Queue>();
-const initial = {message:"正在等待本机同步",syncing:false};
+const initial:State = {message:"正在等待本机同步",syncing:false};
 const listeners = new Set<()=>void>();
 function subscribe(fn:()=>void) {
   listeners.add(fn);
@@ -101,7 +101,7 @@ export function scheduleMirror(id:string, read:Read, now=false) {
       const sync = ()=>mirror(id,read);
       const result = navigator.locks
         ? await navigator.locks.request("ydt-mirror-"+id,sync) : await sync();
-      update(q,{syncing:false,message:"已同步 "+result.count+" 篇 · "+new Date(result.updated).toLocaleString()});
+      update(q,{syncing:false,revision:result.revision,message:"已同步 "+result.count+" 篇 · "+new Date(result.updated).toLocaleString()});
     } catch (e) {
       update(q,{syncing:false,message:"尚未同步。"+(e instanceof Error ? e.message : "请重试。")});
     } finally {

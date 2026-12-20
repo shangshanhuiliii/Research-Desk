@@ -1,5 +1,9 @@
 # 研读台架构导读
 
+## Agent 本机知识库
+
+从 [知识库结构](docs/architecture/本机知识库.md) 了解版本归组、同步边界和索引格式。前端 knowledgeSync 从已保存的工作空间生成投影，knowledge-mirror 按库保存。knowledge-catalog 核验附件，knowledge-build 与 knowledge-index 生成分代资料。research 命令和 knowledge-service 复用 knowledge-query 的只读查询。索引维护与查询权限分开。
+
 ## 配套导读与分析范围
 
 导入页调用 companionNotes.ts 核对配对文件和指纹。storage.ts 把副本写入当前库的 Note，使用附件和 Markdown 指纹生成稳定 ID。同一版本、同一原帖保留已存副本。相同标题、arXiv 编号或 DOI 只作版本提示，不将不同指纹的 PDF 静默合并。

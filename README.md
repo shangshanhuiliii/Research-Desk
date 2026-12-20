@@ -1,8 +1,10 @@
 # Research Desk · 研读台
 
-**v1.1.15**　批量导入论文，围绕选定文献提问、逐篇精读，在 Atlas 中追踪发表状态、积累专题和可验证的研究问题。
+**v1.1.16**　批量导入论文，围绕选定文献提问、逐篇精读，在 Atlas 中追踪发表状态、积累专题和可验证的研究问题。
 
-[使用手册](docs/usage/使用手册.md) · [本版说明](docs/releases/v1.1.15.md) · [验收记录](docs/testing/v1.1.15.md) · [版本记录](CHANGELOG.md) · [分阶段开发指南](docs/development/分阶段开发指南.md)
+[使用手册](docs/usage/使用手册.md) · [本版说明](docs/releases/v1.1.16.md) · [验收记录](docs/testing/v1.1.16.md) · [版本记录](CHANGELOG.md) · [分阶段开发指南](docs/development/分阶段开发指南.md)
+
+在「设置与备份 → Agent 知识库」同步各库资料并更新全库索引。使用 Node.js 24，在项目目录运行 `node scripts/research.mjs stats` 查看去重规模。参阅[本机知识库](docs/architecture/本机知识库.md)及[命令行示例](docs/usage/使用手册.md)。
 
 在「导入 PDF」选择含论文和笔记对照表的目录，即可向当前库补充 Markdown。Atlas 可筛选有博主导读的论文。在「AI 分析所选」中可以只用题名、摘要和博主导读做快速分类或研究价值分析。选择「全文精读」才会将完整 PDF 发给网关。问答和研究报告可独立选择六类来源，私人资料默认关闭。
 

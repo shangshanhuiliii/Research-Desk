@@ -1,3 +1,4 @@
+import { handleKnowledge } from "./scripts/knowledge-service.mjs";
 import { handleMirror } from "./scripts/knowledge-mirror.mjs";
 import { handleAssistant } from "./scripts/assistant.mjs";
 import { handlePublications } from "./scripts/publications.mjs";
@@ -10,13 +11,14 @@ import { handleLocalAi } from "./scripts/local-ai.mjs";
 import { handleRag } from "./scripts/rag-service.mjs";
 import { handleLocalPdfs } from "./scripts/local-pdfs.mjs";
 export default defineConfig({
-  server:{fs:{deny:[".env",".env.*","*.{crt,pem}","**/.git/**","**/文献库/**","**/publications.json","**/publications.json.*.tmp"]}},
+  server:{fs:{deny:[".env",".env.*","*.{crt,pem}","**/.git/**","**/文献库/**","**/.knowledge/**","**/publications.json","**/publications.json.*.tmp"]}},
   esbuild: { jsx: "automatic" },
   build: { target: "es2022" },
   plugins: [
     {
       name: "local-workspace-services",
       configureServer(server) {
+        server.middlewares.use(handleKnowledge);
         server.middlewares.use(handleMirror);
         server.middlewares.use(handlePublications);
         server.middlewares.use(handleAssistant);
@@ -27,6 +29,7 @@ export default defineConfig({
         server.middlewares.use(handleLocalAi);
       },
       configurePreviewServer(server) {
+        server.middlewares.use(handleKnowledge);
         server.middlewares.use(handleMirror);
         server.middlewares.use(handlePublications);
         server.middlewares.use(handleAssistant);
