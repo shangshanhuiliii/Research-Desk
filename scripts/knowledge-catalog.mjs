@@ -1,0 +1,180 @@
+import { createHash, randomUUID } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { lstat, mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { validPublication } from "../src/publicationData.mjs";
+
+export const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+export const sha = /^[0-9a-f]{64}$/;
+export const isPaper = id => uuid.test(id) || sha.test(id);
+export const knowledgeRoot = () => resolve(process.env.YDT_PDF_ROOT || fileURLToPath(new URL("../文献库", import.meta.url)));
+export async function info(path) {
+  try { return await lstat(path); }
+  catch (e) { if (e.code !== "ENOENT") throw e; }
+}
+export async function ensureDir(path) {
+  await mkdir(path).catch(e => { if (e.code !== "EEXIST") throw e; });
+  if (!(await lstat(path)).isDirectory()) throw new Error("知识库路径必须是普通目录。");
+}
+export async function jsonFile(path, limit = 32 * 1024 * 1024) {
+  const s = await info(path);
+  if (!s) return;
+  if (!s.isFile() || s.size > limit) throw new Error("知识库文件不是普通文件或超出大小限制。");
+  return JSON.parse(await readFile(path, "utf8"));
+}
+export async function atomicJson(path, data) {
+  const tmp = path + "." + randomUUID() + ".tmp";
+  try {
+    await writeFile(tmp, JSON.stringify(data), { flag: "wx", mode: 0o600, flush: true });
+    await rename(tmp, path);
+  } finally { await unlink(tmp).catch(e => { if (e.code !== "ENOENT") throw e; }); }
+}
+
+// Commands run in separate Node processes. Never publish two competing inventories.
+export async function withCatalogLock(root, run) {
+  await ensureDir(root);
+  const dir = join(root, ".knowledge");
+  await ensureDir(dir);
+  const lock = join(dir, "build.lock");
+  try { await writeFile(lock, String(process.pid), { flag:"wx" }); }
+  catch (e) {
+    if (e.code === "EEXIST") throw new Error("有建库任务正在执行。若曾强制中断，请确认 build.lock 中的进程已退出再移走锁文件。");
+    throw e;
+  }
+  try { return await run(); } finally { await unlink(lock); }
+}
+
+async function digest(path) {
+  const h = createHash("sha256");
+  for await (const part of createReadStream(path)) h.update(part);
+  return h.digest("hex");
+}
+const entries = async dir => (await readdir(dir, { withFileTypes:true })).sort((a,b) => a.name.localeCompare(b.name));
+const group = (rows, key) => {
+  const out = new Map();
+  for (const row of rows) {
+    const k = key(row);
+    if (!k) continue;
+    if (!out.has(k)) out.set(k, []);
+    out.get(k).push(row);
+  }
+  return out;
+};
+
+// Only an identical file or versions explicitly grouped in a local paper establish identity.
+// A registered ID survives attaching an earlier-sorting version or changing the primary PDF.
+function identify(copies, registry) {
+  const links = new Map(copies.map(c => [c.hash,c.hash]));
+  function root(hash) {
+    let result = hash;
+    while (links.get(result) !== result) result = links.get(result);
+    links.set(hash,result);
+    return result;
+  }
+  for (const rows of group(copies,c => c.libraryId + "/" + c.paperId).values()) {
+    for (const row of rows) links.set(root(row.hash), root(rows[0].hash));
+  }
+  const components = [...group(copies,c => root(c.hash)).values()].map(rows =>
+    ({rows, hashes:[...new Set(rows.map(r => r.hash))].sort()}));
+  const byHash = new Map();
+  for (const part of components) for (const hash of part.hashes) byHash.set(hash,part);
+  // When previously grouped versions split, only the component containing the anchor inherits its ID.
+  for (const record of registry) {
+    const part = record.hashes.map(h => byHash.get(h)).find(Boolean);
+    if (part) (part.records ??= []).push(record);
+  }
+  const papers = [];
+  const ids = new Set(registry.map(r => r.id));
+  for (const {rows, hashes, records = []} of components) {
+    if (!records.length) {
+      let id = "rd-" + hashes[0];
+      if (ids.has(id)) id = "rd-" + createHash("sha256").update(randomUUID()).digest("hex");
+      ids.add(id);
+      const record = {id, hashes:[]};
+      records.push(record);
+      registry.push(record);
+    }
+    const [primary,...other] = records;
+    primary.hashes = [...new Set([...primary.hashes,...hashes])];
+    for (const row of rows) row.id = primary.id;
+    papers.push({id:primary.id,hashes,aliases:other.map(r => r.id)});
+  }
+  return papers.sort((a,b) => a.id.localeCompare(b.id));
+}
+function duplicateGroups(copies) {
+  const duplicates = [];
+  const keys = {
+    exact:c => c.hash,
+    doi:c => c.doi.toLowerCase().replace(/^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)/,""),
+    arxiv:c => c.arxiv.match(/\b\d{4}\.\d{4,5}\b/i)?.[0] || c.arxiv.match(/\d{4}\.\d{4,5}v\d+$/i)?.[0].split(/v/i)[0],
+    title:c => c.title.normalize("NFKC").toLowerCase().replace(/[^\p{N}\p{L}]/gu,""),
+  };
+  for (const [kind,keyFor] of Object.entries(keys)) {
+    for (const [key,rows] of group(copies,keyFor)) {
+      const ids = [...new Set(rows.map(r => r.id))];
+      if (kind === "exact" ? rows.length < 2 : ids.length < 2) continue;
+      duplicates.push({kind,key,ids,copies:rows.map(({libraryId,paperId,hash}) => ({libraryId,paperId,hash}))});
+    }
+  }
+  return duplicates;
+}
+
+export async function scanCatalog(root, { persist = true } = {}) {
+  const copies = [], issues = [], mirrors = [];
+  if (!(await lstat(root)).isDirectory()) throw new Error("请设置正确的文献库根目录。");
+  const dir = join(root,".knowledge");
+  const state = await info(dir);
+  if (state && !state.isDirectory()) throw new Error("索引目录无效。");
+  const path = join(dir,"identities.json");
+  const registry = (await jsonFile(path)) ?? [];
+  if (!Array.isArray(registry) || !registry.every(r => /^rd-[a-f0-9]{64}$/.test(r.id) && Array.isArray(r.hashes) && r.hashes.every(h => sha.test(h))))
+    throw new Error("文献 ID 登记表格式错误，请从备份恢复。");
+  for (const lib of await entries(root)) {
+    const libraryId = lib.name;
+    if (!lib.isDirectory() || !uuid.test(libraryId)) continue;
+    const folder = join(root,libraryId);
+    const publications = await jsonFile(join(folder,"publications.json")) ?? {};
+    for (const paper of await entries(folder)) {
+      const paperId = paper.name;
+      if (!paper.isDirectory() || !isPaper(paperId)) continue;
+      const seen = new Set();
+      for (const file of await entries(join(folder,paperId))) {
+        const hash = file.name.match(/ -- ([a-f0-9]{64})\.pdf$/)?.[1];
+        if (!hash) continue;
+        const loc = {libraryId,paperId,hash};
+        if (!file.isFile() || await digest(join(folder,paperId,file.name)) !== hash) {
+          issues.push({...loc,reason:"invalid-pdf-hash"});
+          continue;
+        }
+        if (seen.has(hash)) { issues.push({...loc,reason:"extra-copy"}); continue; }
+        seen.add(hash);
+        const pub = validPublication(publications[hash]) ? publications[hash] : null;
+        copies.push({...loc,path:[libraryId,paperId,file.name].join("/"),
+          title:pub?.inputTitle || pub?.publishedTitle || "",authors:pub?.firstAuthor || "",
+          year:pub?.year ? String(pub.year) : "",doi:pub?.doi || "",arxiv:pub?.arxiv || "",
+          publication:pub,abstract:"",category:"",tags:[],guides:[],briefs:{}});
+      }
+    }
+  }
+  const papers = identify(copies, registry);
+  if (persist) {
+    await ensureDir(dir);
+    await atomicJson(path,registry);
+  }
+  return {papers,copies,duplicates:duplicateGroups(copies),issues,mirrors};
+}
+
+export function summarize({papers,copies,duplicates,issues}) {
+  return {libraries:new Set(copies.map(c => c.libraryId)).size,papers:papers.length,
+    versions:new Set(copies.map(c => c.hash)).size,copies:copies.length,
+    exact:duplicates.filter(d => d.kind === "exact").length,
+    candidates:duplicates.filter(d => d.kind !== "exact").length,issues:issues.length};
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const root = knowledgeRoot();
+  const audit = process.argv.includes("--audit");
+  const result = audit ? await scanCatalog(root,{persist:false}) : await withCatalogLock(root,() => scanCatalog(root));
+  console.log(JSON.stringify(summarize(result)));
+}
