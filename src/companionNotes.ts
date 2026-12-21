@@ -1,3 +1,4 @@
+import { arxivId } from "./arxiv.mjs";
 import Papa from "papaparse";
 import type { Workspace } from "./model";
 import { digest } from "./storage";
@@ -57,7 +58,7 @@ export async function parseCompanions(files: File[], progress?: (done:number,tot
     progress?.(linkCount,pairs.length);
     let entry = entries.get(pdf);
     if (!entry) {
-      entry = {hash:await digest(pdf),title:row?.论文标题?.trim(),arxiv:row?.arXiv编号,doi:row?.DOI,notes:[]};
+      entry = {hash:await digest(pdf),title:row?.论文标题?.trim(),arxiv:arxivId(row?.arXiv编号),doi:row?.DOI,notes:[]};
       entries.set(pdf,entry);
     }
     let text = texts.get(md);
@@ -70,6 +71,9 @@ export async function parseCompanions(files: File[], progress?: (done:number,tot
       texts.set(md,text);
     }
     if (row && row.论文SHA256 !== entry.hash) throw Error("PDF 与对照表指纹不符 · " + pdf.name);
+    const idFromRow = arxivId(row?.arXiv编号);
+    if (idFromRow && entry.arxiv && entry.arxiv!==idFromRow) throw Error("同一份 PDF 的 arXiv 编号不一致 · " + pdf.name);
+    entry.arxiv ||= idFromRow;
     if (row && row.笔记SHA256 !== text.hash) throw Error("笔记与对照表指纹不符 · " + md.name);
     // This id survives edits to the imported copy, merges and backup restores.
     const id = "md-" + entry.hash + "-" + text.hash;
@@ -93,7 +97,7 @@ export function companionMatches(ws:Workspace,plan:CompanionPlan) {
   const previous=new Map<string,string>();
   for(const p of ws.papers)for(const h of p.files){
     const file=ws.files[h],pub=file?.publication;
-    for(const k of keys(p.title,pub?.arxiv||file?.name.replaceAll("_"," "),pub?.doi||file?.doi))previous.set(k,p.title);
+    for(const k of keys(p.title,pub?.arxiv||file?.arxiv||file?.name.replaceAll("_"," "),pub?.doi||file?.doi))previous.set(k,p.title);
   }
   const matches:string[]=[];
   for(const [file,entry] of plan.entries){

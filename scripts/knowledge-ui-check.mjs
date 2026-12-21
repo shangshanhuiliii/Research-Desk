@@ -1,7 +1,8 @@
 // A new browser profile, synthetic records and a throwaway file root only.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { PDFDocument } from "pdf-lib";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
@@ -48,9 +49,13 @@ try {
   });
   await page.goto(origin);
   await page.getByRole("heading",{name:"工作概览"}).waitFor();
-  const id = await page.evaluate(async()=>{
+  const pdf = await PDFDocument.create();
+  pdf.addPage().drawText("Sample document");
+  const bytes = await pdf.save();
+  const hash = createHash("sha256").update(bytes).digest("hex");
+  const id = await page.evaluate(async hash=>{
     const {currentId,modifyLibrary} = await import("/src/storage.ts");
-    const library = await currentId(), hash = "a".repeat(64), paperId = "atlas-001";
+    const library = await currentId(), paperId = "atlas-001";
     await modifyLibrary(library,ws=>{
       ws.papers.push({id:paperId,title:"Test",authors:"Test author",year:"2026",abstract:"Summary",
         category:"测试",tags:["fixture"],files:[hash],status:"待读",favorite:false,added:1,inbox:false,
@@ -62,7 +67,7 @@ try {
         {id:"private",paperId,kind:"note",updated:1,body:"Personal note"});
     });
     return library;
-  });
+  },hash);
   const path = join(root,id,".knowledge","workspace.json");
   const read = async()=>JSON.parse(await readFile(path,"utf8"));
   await page.getByRole("button",{name:"设置与备份",exact:true}).click();
@@ -71,6 +76,13 @@ try {
   await done.waitFor();
   assert.equal(gets,0);
   const {snapshot,revision} = await read();
+  const folder=join(root,id,snapshot.papers[0].diskId);
+  await mkdir(folder,{recursive:true});
+  await writeFile(join(folder,"Test -- "+hash+".pdf"),bytes);
+  const corrections = join(root,id,".knowledge","metadata.json");
+  await writeFile(corrections,JSON.stringify({schema:1,libraryId:id,entries:{
+    [hash]:{browserId:"atlas-001",arxiv:"2603.23456",abstract:"Extracted",source:"pdf:1"},
+  }}));
   await buildFixtureIndex(root);
   const connect=page.getByRole("button",{name:"连接科研 Agent",exact:true});
   await connect.click();
@@ -95,8 +107,8 @@ try {
   assert.equal(gets,2);
   const {private:personal, ...shared} = snapshot;
   assert.equal(shared.papers[0].diskId,createHash("sha256").update("atlas-001").digest("hex"));
-  assert.equal(shared.papers[0].briefs["a".repeat(64)].value.text,"Brief");
-  assert.equal(shared.guides[0].hash,"a".repeat(64));
+  assert.equal(shared.papers[0].briefs[hash].value.text,"Brief");
+  assert.equal(shared.guides[0].hash,hash);
   assert.equal(shared.guides[0].text,"Content");
   assert.equal(personal.notes[0].body,"Personal note");
   assert.equal(personal.paperState[0].manualSummary,"Private summary");
@@ -111,8 +123,40 @@ try {
   await page.getByText(/索引尚未包含当前库/).waitFor();
   const saved = await read();
   assert.equal(saved.snapshot.papers[0].title,"Changed");
-  saved.snapshot.papers[0].title = "External";
-  await writeFile(path,JSON.stringify(saved));
+  await page.setViewportSize({width:1280,height:800});
+  // The pre-existing abstract wins even if the supplement contains both fields.
+  await page.reload();
+  await page.waitForFunction(async hash=>{
+    const {openWorkspace}=await import("/src/storage.ts");
+    return (await openWorkspace()).files[hash]?.arxiv==="2603.23456";
+  },hash);
+  assert.equal(await page.evaluate(async()=>(await (await import("/src/storage.ts")).openWorkspace()).papers[0].abstract),"Summary");
+  await page.evaluate(async id=>{
+    const {modifyLibrary}=await import("/src/storage.ts");
+    await modifyLibrary(id,w=>w.papers[0].abstract="");
+  },id);
+  await page.getByRole("button",{name:"设置与备份",exact:true}).click();
+  await sync.click();
+  await done.waitFor();
+  const synced=await read();
+  assert.equal(synced.snapshot.files[hash].arxiv,"2603.23456");
+  assert.equal(synced.snapshot.papers[0].abstract,"");
+  await buildFixtureIndex(root);
+  await page.reload();
+  await page.waitForFunction(async()=>{
+    const {openWorkspace}=await import("/src/storage.ts");
+    return (await openWorkspace()).papers[0].abstract==="Extracted";
+  });
+  await page.getByRole("button",{name:"设置与备份",exact:true}).click();
+  await sync.click();
+  await done.waitFor();
+  const repaired=await read();
+  assert.equal(repaired.snapshot.papers[0].abstract,"Extracted");
+  assert.deepEqual(repaired.snapshot.guides,shared.guides);
+  assert.deepEqual(repaired.snapshot.private,personal);
+  await page.getByRole("button",{name:"全库索引",exact:true}).click();
+  repaired.snapshot.papers[0].title = "External";
+  await writeFile(path,JSON.stringify(repaired));
   await sync.click();
   await page.getByText(/磁盘快照经外部修改/).waitFor();
   assert.equal((await read()).snapshot.papers[0].title,"External");

@@ -1,3 +1,4 @@
+import { arxivId } from "./arxiv.mjs";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowUpRight, RefreshCw, X } from "lucide-react";
@@ -46,9 +47,10 @@ export function PublicationLine({paper,pub}:{paper:Paper;pub?:Publication}) {
   </div>;
 }
 
-export function PublicationInfo({paper,hash,update}:{paper:Paper;hash:string;update:()=>void}) {
+export function PublicationInfo({paper,hash,arxiv,update}:{paper:Paper;hash:string;arxiv?:string;update:()=>void}) {
   const {get,checking,error}=usePublications();
   const pub=get(paper,hash),loading=checking(paper,hash),message=error(paper,hash);
+  const id=arxivId(pub?.arxiv) || arxivId(arxiv);
   const handbook=paper.atlas?.SHA256===hash ? paper.atlas : undefined;
   return <section className="ga-pub-info" aria-label="论文发表信息">
     <div>
@@ -57,6 +59,7 @@ export function PublicationInfo({paper,hash,update}:{paper:Paper;hash:string;upd
         <RefreshCw/>{loading?"查询中":"更新此篇"}
       </button>
     </div>
+    {id && <Link url={"https://arxiv.org/abs/"+id} text={"arXiv:"+id}/>}
     {(!pub || pub.status==="暂未查到") && (handbook?.载体或待核说明 || handbook?.发表类别) &&
       <p>手册记录（待核）　{handbook.载体或待核说明 || handbook.发表类别}</p>}
     {pub && <details>

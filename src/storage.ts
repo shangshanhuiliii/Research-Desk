@@ -1,3 +1,4 @@
+import { filenameArxiv } from "./arxiv.mjs";
 import { scheduleMirror } from "./knowledgeSync";
 import type { Companion } from "./companionNotes";
 import { guideMeta } from "./noteSources";
@@ -456,7 +457,9 @@ export async function importFiles(
       if (companions && companion?.hash !== hash) throw Error("PDF 已变化，请重新选择文件夹核对。");
       const previous = await readLibrary(id);
       const exists = !!previous.files[hash];
-      const complete = exists && (!companion || companion.notes.every(note => previous.notes.some(n => n.id === note.id)));
+      const supplied = companion?.arxiv || filenameArxiv(file.name);
+      const patchId = exists && supplied && !previous.files[hash].arxiv && !previous.files[hash].publication?.arxiv;
+      const complete = exists && !patchId && (!companion || companion.notes.every(note => previous.notes.some(n => n.id === note.id)));
       let fields: Awaited<ReturnType<typeof paperMetadata>> | undefined;
       let pages = 0;
       if (!exists) {
@@ -477,9 +480,9 @@ export async function importFiles(
       const workspace = await modifyLibrary(id, (draft) => {
         if (!draft.files[hash]) {
           if (!fields) throw Error("原论文已移除，请重新选择文件夹。");
-          const {doi,hasTitle,...paperFields}=fields;
+          const {doi,arxiv,hasTitle,...paperFields}=fields;
           draft.files[hash] = {
-            doi,hasTitle:hasTitle || !!companion?.title,
+            doi,arxiv:companion?.arxiv || arxiv,hasTitle:hasTitle || !!companion?.title,
             hash, name:file.name, pages, texts:[], indexing:"pending",
           };
           draft.papers.unshift({
@@ -488,6 +491,8 @@ export async function importFiles(
             added:Date.now(), inbox:true, files:[hash],
           });
           inserted = true;
+        } else if (supplied && !draft.files[hash].publication?.arxiv) {
+          draft.files[hash].arxiv ||= supplied;
         }
         if (!companion) return;
         const owners = draft.papers.filter(p => p.files.includes(hash));

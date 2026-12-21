@@ -1,8 +1,10 @@
+import { arxivId } from "./arxiv.mjs";
+import { listFromIndex, query, type Page } from "./knowledgeQuery";
 import { useEffect, useSyncExternalStore } from "react";
 import { atlasLabels } from "./atlasLabels";
 import { directionCatalog, directionName } from "./directions";
 import { diskPaperId } from "./localFiles";
-import type { Brief, Note, Workspace } from "./model";
+import type { Brief, Change, Note, Workspace } from "./model";
 import { guideMeta } from "./noteSources";
 
 type Read = (id:string) => Promise<Workspace>;
@@ -31,7 +33,7 @@ async function snapshot(libraryId:string, ws:Workspace) {
       suggestedTags:labels.tags.filter(t=>!tags.includes(t))};
   }));
   const files = Object.fromEntries(Object.entries(ws.files).map(([hash,f])=>[hash,{
-    name:f.name,pages:f.pages,doi:f.publication?.doi || f.doi,arxiv:f.publication?.arxiv,
+    name:f.name,pages:f.pages,doi:f.publication?.doi || f.doi,arxiv:f.publication?.arxiv || f.arxiv,
   }]));
   const owners = new Map(papers.map(p=>[p.id,p.files]));
   const notes:Note[] = [], guides = [];
@@ -119,4 +121,54 @@ export function useKnowledgeMirror(id:string,read:Read) {
   useEffect(()=>{scheduleMirror(id,read)},[id,read]);
   const state = useSyncExternalStore(subscribe,()=>queues.get(id)?.state ?? initial);
   return {...state, sync:()=>scheduleMirror(id,read,true)};
+}
+
+type Correction = {
+  libraryId:string; browserId:string; hash:string; primaryVersion:boolean;
+  metadataPatch?:string; arxiv?:string; abstract?:string;
+};
+
+// Fetch only reviewed fields. A previous catalog entry is never itself a correction.
+export async function syncMetadata(id:string, ws:Workspace, change:Change, signal:AbortSignal) {
+  if (!ws.papers.length || !["127.0.0.1","localhost","[::1]"].includes(location.hostname)) return 0;
+  const stats = await query<{mirrors:{libraryId:string;pendingMetadata?:number}[]}>(
+    "stats",new URLSearchParams({library:id}),signal).catch(()=>null);
+  if (!stats?.mirrors.some(m=>m.libraryId===id && m.pendingMetadata)) return 0;
+  const {items,generatedAt} = await listFromIndex<Correction>("list",id,signal);
+  function target(library:Workspace, row:Correction) {
+    const p = library.papers.find(p=>p.id===row.browserId);
+    const file = library.files[row.hash];
+    if (!p || !p.files.includes(row.hash) || !file) return;
+    const fields = row.metadataPatch?.split(",") || [];
+    const arxiv = fields.includes("arxiv") && !file.publication?.arxiv && !file.arxiv && arxivId(row.arxiv);
+    const needsAbstract = fields.includes("abstract") && row.primaryVersion && !p.abstract?.trim()
+      && (p.atlas?.SHA256 || p.files[0])===row.hash && !p.readings?.[row.hash]?.abstract?.trim();
+    if (arxiv || needsAbstract) return {p,file,arxiv,needsAbstract};
+  }
+  const updates:Correction[] = [];
+  for (const row of items) {
+    if (!row.metadataPatch) continue;
+    const gap = target(ws,row);
+    if (!gap) continue;
+    if (gap.needsAbstract) {
+      const page = await query<Page<Correction>>("paper",new URLSearchParams({library:id,id:row.hash,hash:row.hash}),signal);
+      if (page.generatedAt!==generatedAt) throw Error("同期索引已更新，请刷新重试。");
+      const copy = page.items.find(r=>r.libraryId===id && r.browserId===row.browserId && r.hash===row.hash);
+      if (copy?.abstract?.trim()) row.abstract=copy.abstract;
+    }
+    if (gap.arxiv || row.abstract) updates.push(row);
+  }
+  if (!updates.length || signal.aborted) return 0;
+  let count=0;
+  await change(current=>{
+    for (const row of updates) {
+      // Recheck the live draft after I/O. Edits and a changed main version win.
+      const gap=target(current,row);
+      if (!gap) continue;
+      if (gap.arxiv) gap.file.arxiv=gap.arxiv;
+      if (gap.needsAbstract && row.abstract) gap.p.abstract=row.abstract;
+      count++;
+    }
+  });
+  return count;
 }

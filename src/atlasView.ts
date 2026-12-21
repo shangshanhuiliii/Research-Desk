@@ -46,6 +46,7 @@ export function libraryClassifications(ws:Workspace, overrides?:Record<string,st
 
 export function searchText(p:Paper, ws:Workspace) {
   return [p.title,p.authors,p.year,p.category,...p.tags,p.abstract,p.aiSummary?.text,p.manualSummary,
+    ...p.files.map(h=>ws.files[h]?.arxiv && "arXiv:"+ws.files[h].arxiv),
     ...Object.values(p.atlas||{}),
     ...Object.values(p.readings||{}).flatMap(r=>[r.overview,r.abstract,r.analysis]),
     ...ws.notes.filter(n=>n.paperId===p.id).map(n=>n.body)].join("\n").toLowerCase();

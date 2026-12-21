@@ -78,7 +78,7 @@ const schema = `
   CREATE TABLE copies(id TEXT,libraryId TEXT,paperId TEXT,hash TEXT,path TEXT,
     title TEXT,authors TEXT,year TEXT,abstract TEXT,category TEXT,tags TEXT,doi TEXT,
     publication TEXT,arxiv TEXT,pages INTEGER,pdfStatus TEXT,categorySuggested INTEGER,suggestedTags TEXT,
-    primaryVersion INTEGER,browserId TEXT,titleSource TEXT,PRIMARY KEY(libraryId,paperId,hash));
+    primaryVersion INTEGER,browserId TEXT,titleSource TEXT,metadataPatch TEXT,PRIMARY KEY(libraryId,paperId,hash));
   CREATE INDEX copies_hash ON copies(hash);
   CREATE INDEX copies_id ON copies(id);
   CREATE TABLE pdf_pages(hash TEXT,locator TEXT,text TEXT,PRIMARY KEY(hash,locator));
@@ -161,7 +161,7 @@ function bibliographicRecord(copy, pdf) {
   return [id, libraryId, paperId, hash, path, title || fallback, authors || "", year || "", abstract || "",
     category || "", json(tags || []), doi || "", json(publication), arxiv || "", pdf.pages, pdf.pdfStatus,
     Number(!!copy.categorySuggested), json(copy.suggestedTags || []), Number(!!copy.primaryVersion), copy.browserId || "",
-    title ? copy.titleSource || "catalog" : "filename"];
+    title ? copy.titleSource || "catalog" : "filename",copy.metadataPatch || ""];
 }
 
 async function indexMaterials(root, c, insert) {
@@ -192,7 +192,7 @@ async function indexMaterials(root, c, insert) {
         .flatMap(([,v]) => v.split(/[、,，;；]/u)).map(s => s.trim()).filter(s => s && s.length <= 80))];
     }
     if (text && text.trim()) add(source, locator, text);
-    else if (source === "abstract") add(source, "catalog", c.abstract);
+    else if (source === "abstract") add(source, c.abstractSource || "catalog", c.abstract);
   }
   for (const guide of c.guides || []) add("guide", guide.url, guide.text);
   for (const mode of ["classify", "value"]) add(mode, "mirror", c.briefs?.[mode]?.text);
@@ -206,7 +206,7 @@ async function populate(root, db, catalog, cache) {
   const paper = db.prepare("INSERT INTO papers VALUES(?,?,?)");
   for (const p of catalog.papers) paper.run(p.id, json(p.hashes), json(p.aliases || []));
   const page = db.prepare("INSERT INTO pdf_pages VALUES(?,?,?)");
-  const copy = db.prepare("INSERT INTO copies VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+  const copy = db.prepare("INSERT INTO copies VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
   const pageText = db.prepare("SELECT locator,text FROM pdf_pages WHERE hash=?");
   const evidence = db.prepare("INSERT INTO evidence VALUES(?,?,?,?,?,?,?,?,?)");
   const card = db.prepare("INSERT INTO cards VALUES(?,?,?,?,?)");

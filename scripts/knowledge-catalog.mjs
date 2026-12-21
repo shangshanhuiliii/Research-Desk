@@ -3,6 +3,7 @@ import { createReadStream } from "node:fs";
 import { lstat, mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { arxivId } from "../src/arxiv.mjs";
 import { validPublication } from "../src/publicationData.mjs";
 
 export const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -131,8 +132,13 @@ async function loadMirror(folder, libraryId, mirrors) {
   if (snapshot?.schema !== 1 || snapshot.libraryId !== libraryId ||
       createHash("sha256").update(JSON.stringify(snapshot)).digest("hex") !== revision)
     throw new Error("本地题录快照校验失败，请先核对原始文件。");
-  mirrors.push({libraryId,revision,updated,count:snapshot.papers.length});
-  return {papers:new Map(snapshot.papers.map(p => [p.diskId,p])),files:snapshot.files,
+  // An optional, local set of reviewed corrections. Never edit the signed workspace mirror.
+  const patch = await jsonFile(join(dir,"metadata.json"));
+  if (patch && (patch.libraryId !== libraryId || patch.schema !== 1 || !patch.entries || Array.isArray(patch.entries)))
+    throw new Error("题录补全文件与本库不匹配。");
+  const stateInfo = {libraryId,revision,updated,count:snapshot.papers.length};
+  mirrors.push(stateInfo);
+  return {corrections:patch?.entries,stateInfo,papers:new Map(snapshot.papers.map(p => [p.diskId,p])),files:snapshot.files,
     guides:group(snapshot.guides,g => g.paperId + "/" + g.hash)};
 }
 
@@ -153,6 +159,27 @@ function enrich(copy,mirror) {
     suggestedTags:paper.suggestedTags ?? [],doi:file.doi || copy.doi,arxiv:file.arxiv || copy.arxiv,
     guides:(mirror.guides.get(paper.id + "/" + hash) || []).map(({id,title,author,url,text}) => ({id,title,author,url,text})),
   });
+  const patch = mirror.corrections?.[hash];
+  if (patch && patch.browserId === paper.id) {
+    const fields = [];
+    const id = arxivId(patch.arxiv);
+    if (!copy.arxiv && id) {
+      copy.arxiv = id;
+      fields.push("arxiv");
+    }
+    if (copy.primaryVersion && typeof patch.abstract === "string" && patch.abstract.trim() && patch.abstract.length <= 32000) {
+      if (!copy.abstract?.trim()) {
+        copy.abstract = patch.abstract;
+        fields.push("abstract");
+      }
+      if (copy.abstract === patch.abstract && ["pdf:1","pdf:1-2","pdf:1:author-overview"].includes(patch.source))
+        copy.abstractSource = patch.source;
+    }
+    if (fields.length) {
+      copy.metadataPatch = fields.join(",");
+      mirror.stateInfo.pendingMetadata = (mirror.stateInfo.pendingMetadata || 0)+1;
+    }
+  }
   for (const key of ["classify","value"]) {
     const brief = paper.briefs?.[hash]?.[key];
     if (typeof brief?.text === "string" && brief.text.trim()) copy.briefs[key] = {text:brief.text,model:brief.model};

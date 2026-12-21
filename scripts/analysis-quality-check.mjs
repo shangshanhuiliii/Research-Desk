@@ -1,5 +1,5 @@
 import {auditReading,repairMarkup} from "../src/readingAudit.mjs";
-import { abstractPage, inspectAbstract } from "../src/abstractQuality.mjs";
+import { abstractPage, extractAbstract, inspectAbstract } from "../src/abstractQuality.mjs";
 import assert from "node:assert/strict";
 import { checkAnalysis } from "../src/analysisQuality.mjs";
 
@@ -48,6 +48,36 @@ console.log("OK: PDF attachment, placeholder draft, title mismatch, missing titl
     line("1 I NTRODUCTION", 300, 635, 12),
     line("Body text.", 300, 622),
   ]);
+
+  // A page can continue below a running header or a full-width chart.
+  const open = "A study of notes\nAbstract\nWe trained with examples from a single\npage: they include text,";
+  const end = " and images from a second source.";
+  assert.equal(extractAbstract([open,"A study of notes\nand images from a second source.\nV Keywords: demo"]),
+    "We trained with examples from a single page: they include text," + end);
+  assert.equal(extractAbstract([open,"scores\nFigure 2. A chart.\n\nUI pairs and text.\n1. Introduction"]),
+    "We trained with examples from a single page: they include text, UI pairs and text.");
+  assert.equal(extractAbstract([open,"A study of notes\nand some other prose."]), "");
+  const metric = "Abstract\nThe final improvement was 20% 1";
+  assert.equal(extractAbstract([metric]), "");
+  assert.equal(extractAbstract([metric + "\n1. Introduction"]), "The final improvement was 20%");
+
+  // An unlabelled summary needs title and author layout plus an end cue.
+  const prose = [
+    "We investigate which local files help users recover the state of an interrupted task.",
+    "Our first study follows an academic editing task and measures the number of edits.",
+    "Our second study repeats the same procedure in a different setting with new users.",
+    "We compare both cases against a simple procedure that always starts from scratch.",
+    "The strongest method helps users return to their previous place with fewer edits.",
+  ];
+  const content = [
+    line("Document recovery", 55, 740, 18), line("Jane Smith", 55, 714),
+    line("Fig. 1. Example application.", 55, 580),
+    ...prose.map((s,i) => line(s,55,552-i*12)),
+  ];
+  const contact = line("# Contact: name@example.org", 55, 480);
+  assert.equal(extractAbstract([abstractPage([...content, contact])]), prose.join(" "));
+  assert.equal(extractAbstract([abstractPage(content)]), "");
+  assert.equal(extractAbstract([abstractPage([...content.slice(2), contact])]), "");
   const translation = "## 摘要中译 · AI 翻译\r\n\r\n保留原样。\r\n";
   const broken = "## 作者摘要\n\n- Software -> Evaluation\n\n" + translation;
   const fixed = inspectAbstract(broken, [front]);

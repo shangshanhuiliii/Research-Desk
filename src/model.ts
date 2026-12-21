@@ -25,6 +25,7 @@ export interface Paper {
 export interface Attachment {
   publication?: import("./publicationData.mjs").Publication;
   doi?: string;
+  arxiv?: string;
   hasTitle?: boolean;
   hash: string;
   name: string;

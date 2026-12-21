@@ -1,3 +1,4 @@
+import { arxivId, filenameArxiv, frontArxiv } from "./arxiv.mjs";
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { Attachment, Change, Paper, Workspace } from "./model";
 import { atlasHash } from "./atlasView";
@@ -16,10 +17,8 @@ function taskFor(p:Paper, file:Attachment, previous?:Publication): Task {
   const hash = file.hash;
   const front = file.texts[0] || "";
   const hand = hash === p.atlas?.SHA256 ? p.atlas : undefined;
-  const id = /(?:arxiv(?:\.org\/(?:abs|pdf)\/|\s*:\s*))(\d{4}\.\d{4,5})/i;
-  const arxiv = previous?.arxiv || id.exec(previous?.original || hand?.原文入口 || "")?.[1]
-    || /(?:^|\n)\s*arxiv\s*:\s*(\d{4}\.\d{4,5})(?:v\d+)?(?:\s*\[|[ \t]*$)/im.exec(front)?.[1]
-    || /^(\d{4}\.\d{4,5})(?:v\d+)?\.pdf$/i.exec(file.name)?.[1] || "";
+  const arxiv = previous?.arxiv || file.arxiv || arxivId(previous?.original || hand?.原文入口)
+    || frontArxiv(front.split("\n")) || filenameArxiv(file.name);
   const header = front.split(/\b(?:abstract|introduction|references)\b|摘要|参考文献/i,1)[0].slice(0,1200);
   const doi = previous?.doi || file.doi ||
     /(?:^|\n)\s*(?:DOI\s*:\s*|https?:\/\/(?:dx\.)?doi\.org\/)(10\.\d{4,9}\/[^\s<>"?#]+)/i.exec(header)?.[1]?.replace(/[.,;]$/,"") || "";

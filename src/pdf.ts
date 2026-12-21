@@ -1,3 +1,4 @@
+import { arxivId, filenameArxiv, frontArxiv } from "./arxiv.mjs";
 import { abstractIssue, abstractPage, extractAbstract } from "./abstractQuality.mjs";
 import {
   getDocument,
@@ -24,6 +25,7 @@ export async function loadPdf(blob: Blob | ArrayBuffer, worker?: PDFWorker): Pro
 export async function paperMetadata(pdf: PDFDocumentProxy, name: string) {
   const fields = {
     doi: "",
+    arxiv: "",
     hasTitle: false,
     title: name.replace(/\.pdf$/i, "") || name,
     authors: "",
@@ -44,6 +46,7 @@ export async function paperMetadata(pdf: PDFDocumentProxy, name: string) {
     fields.hasTitle = !!title;
     fields.title = title || fields.title;
     const identifier = value(metadata?.get("prism:doi")) || value(metadata?.get("dc:identifier")) || value(documentInfo.DOI);
+    fields.arxiv = arxivId(value(metadata?.get("dc:identifier"))) || arxivId(identifier) || arxivId(value(documentInfo.arXiv));
     fields.doi = identifier.match(/^\s*(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)?(10\.\d{4,9}\/[^\s<>"]+)\s*$/i)?.[1] || "";
     fields.authors =
       value(metadata?.get("dc:creator")) || value(documentInfo.Author);
@@ -58,24 +61,30 @@ export async function paperMetadata(pdf: PDFDocumentProxy, name: string) {
   }
   // Build a layout-aware abstract before background indexing is ready.
   // Avoid reusing ACM subject codes or conference names as an abstract.
-  if (abstractIssue(fields.abstract)) {
-    fields.abstract = "";
+  if (abstractIssue(fields.abstract)) fields.abstract = "";
+  if (!fields.abstract || !fields.arxiv) {
     const front: string[] = [];
     try {
       for (let n = 1; n <= Math.min(3, pdf.numPages); n++) {
         const page = await pdf.getPage(n);
         try {
-          front.push(abstractPage((await page.getTextContent()).items));
+          const {items} = await page.getTextContent();
+          if (n===1 && !fields.arxiv) {
+            // arXiv's vertical margin stamp is removed from the abstract layout.
+            fields.arxiv = frontArxiv(items.flatMap(item=>"str" in item ? [item.str] : []));
+          }
+          if (!fields.abstract) front.push(abstractPage(items));
         } finally {
           page.cleanup();
         }
-        fields.abstract = extractAbstract(front);
+        fields.abstract ||= extractAbstract(front);
         if (fields.abstract) break;
       }
     } catch {
       /* Optional abstract extraction must not prevent importing the PDF. */
     }
   }
+  fields.arxiv ||= filenameArxiv(name);
   return fields;
 }
 

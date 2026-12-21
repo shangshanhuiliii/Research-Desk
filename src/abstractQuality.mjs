@@ -2,12 +2,15 @@
 // the last sentence of a paragraph without marking the line break.
 const heading = /^(?:a\s*b\s*s\s*t\s*r\s*a\s*c\s*t\b\.?|摘\s*要)(?:\s*[:：—–|\-]\s*|\s+|$)/i;
 const introduction = /^(?:[1I一][.、)]?\s*)?(?:i\s*n\s*t\s*r\s*o\s*d\s*u\s*c\s*t\s*i\s*o\s*n\b|引言|绪论)/i;
-const section = /^(?:key[ -]?words?\b|index\s+terms\b|关键词|关键字|CCS\s+Concepts\b|ACM\s+Reference\s+Format\b)/i;
-const decoration = /^(?:[§#●•]?\s*(?:correspondence|project(?:\s+page)?|date|author e-?mails?|code(?:\s*&\s*model)?|github|page|data\s*&\s*model)\s*[:：—§]|project page\s+§|(?:figure|fig\.?|table)\s*\d+\s*[:.|]|(?:https?:\/\/)?arxiv\.org\/abs\/|[A-Za-z][^\n]{1,60}\((?:SR|%|Accuracy)\)$|(?:[\d.%+−–-]+\s+){5,}[\d.%+−–-]+$)/i;
-const foot = /^(?:[∗*†‡]\s*(?:correspond|equal|these authors|work\b)|permission to make\b|preprint\.\s*|©|(?:\d+\s*)?arxiv\s*:)/i;
+const section = /^(?:(?:V\s+|additional\s+)?key[ -]?words?\b|index\s+terms\b|关键词|关键字|CCS\s+Concepts\b|ACM\s+Reference\s+Format\b)/i;
+const caption = /^(?:figure|fig\.?|table)\s*\d+\s*[:.|]/i;
+const contact = /^(?:[§#●•⌂{]?\s*(?:contact|corresponding(?: authors?)?|dataset|data on [\w ]+|homepage|last update date|project website|code\s*&\s*[\w ]+)\s*[:：]|correspondence\s+\S+@|#?\s*\S+@\S+\.\w+)/i;
+const decoration = /^(?:[§#●•]?\s*(?:correspondence|project(?:\s+page)?|date|author e-?mails?|code(?:\s*&\s*model)?|github|page|data\s*&\s*model)\s*[:：—§]|project page\s+§|(?:https?:\/\/)?arxiv\.org\/abs\/|[A-Za-z][^\n]{1,60}\((?:SR|%|Accuracy)\)$|(?:[\d.%+−–-]+\s+){5,}[\d.%+−–-]+$)/i;
+const foot = /^(?:[∗*†‡]\s*(?:correspond|equal|co-first|these authors|work\b)|permission to make\b|preprint\.\s*|©|(?:\d+\s*)?arxiv\s*:)/i;
 const control = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/;
 const ends = /(?:[.?!。！？]["'’”）)\]]?(?:\s+\d{1,2})?|https?:\s*\/\/\S+|[§])$/;
-const boundary = text => introduction.test(text) || section.test(text) || decoration.test(text) || foot.test(text);
+const boundary = text => introduction.test(text) || section.test(text) || contact.test(text) ||
+  caption.test(text) || decoration.test(text) || foot.test(text);
 
 function linesOf(items) {
   const lines = [];
@@ -32,10 +35,13 @@ function linesOf(items) {
 // block and Introduction. Require layout, prose and an independent end
 // cue; a block of text at the top of a regular page is not enough.
 function frontSummary(lines) {
-  for (let i = 2; i < Math.min(22, lines.length - 5); i++) {
+  for (let i = 2; i < Math.min(40, lines.length - 5); i++) {
     const a = lines[i];
     const before = lines.slice(0,i);
     if (before.some(l => introduction.test(l.text) || heading.test(l.text))) break;
+    // A teaser figure may come before an unlabelled summary. Never
+    // start a summary at the caption or inside the figure itself.
+    if (boundary(a.text) || (i >= 22 && !before.slice(-6).some(l => caption.test(l.text)))) continue;
     if (!before.slice(0,4).some(l => l.size > a.size * 1.44) ||
         !before.some(l => l.size < a.size * 1.44 && /@|\bUniversity\b|\b[A-Z]\w+ [A-Z]\w+/.test(l.text)) ||
         before.at(-1).y - a.y < a.size * 1.75 ||
@@ -43,8 +49,13 @@ function frontSummary(lines) {
     for (let j = i + 1; j < lines.length; j++) {
       const line = lines[j], last = lines[j - 1];
       const gap = last.y - line.y;
-      if (boundary(line.text) || gap > 2.4*a.size || gap < 0) {
-        if (j-i >= 6 && ends.test(last.text) && (boundary(line.text) || gap > a.size*5)) {
+      // A standalone link can also be the rest of a wrapped sentence.
+      const resource = ends.test(last.text) && /^(?:https?:\/\/|\W\s+(?:project\s*:|code\s+models\b))/i.test(line.text);
+      const chart = gap > 3*a.size && /^\(a\)\s/i.test(line.text);
+      const stop = boundary(line.text) || resource || chart;
+      if (stop || gap > 2.4*a.size || gap < 0) {
+        const minLines = caption.test(before.at(-1).text) ? 5 : 6;
+        if (j-i >= minLines && ends.test(last.text) && (stop || gap > a.size*5)) {
           const block = lines.slice(i,j).map(l=>l.text).join("\n");
           if (block.length >= 400 && /[.?!]\s+[A-Z]/.test(block) && !/@\w+\.\w+/.test(block)) return block;
         }
@@ -90,7 +101,28 @@ function paragraph(lines) {
     .replace(/\s+/g, " ").replace(/\s+([,.;:!?])/g, "$1")
     .replace(/(https?):\s*\/\//g, "$1://")
     .replace(/(https?:\/\/[^\s]*[./])\s+([\w-]+\/|[\w-]+[./]?(\s*$))/g, "$1$2")
-    .replace(/([.?!])\s+\d{1,2}$/,"$1").trim();
+    .replace(/([.?!%])\s+(?:\d{1,2}|[†‡∗])$/,"$1").trim();
+}
+
+// A running title, author line or full-width figure can precede the
+// continuation. Require a recognizable header and a nearby section end.
+function continuation(rows, next) {
+  if (!next.length || !rows.at(-1) || ends.test(rows.at(-1))) return [];
+  const head = next[0];
+  if (rows.slice(0,4).includes(head) || /^[A-Z].*\bet al\.$/.test(head) ||
+      (head.includes(",") && head.split(",").slice(0,2).every(name => rows.includes(name.trim())))) {
+    next = next.slice(next[1] === "" ? 2 : 1);
+  }
+  const list = /,$/.test(rows.at(-1));
+  if (list) {
+    const figure = next.findIndex(t => caption.test(t) || introduction.test(t) || section.test(t));
+    if (figure >= 0 && caption.test(next[figure])) {
+      const gap = next.indexOf("", figure+1);
+      if (gap > figure && gap-figure <= 6) next = next.slice(gap+1);
+    }
+  }
+  if (!/^\p{Ll}/u.test(next[0] || "") && !(list && /^[A-Z]{2}/.test(next[0]))) return [];
+  return next.slice(0,32).some(t => introduction.test(t) || section.test(t)) ? next : [];
 }
 
 export function extractAbstract(pages) {
@@ -100,26 +132,34 @@ export function extractAbstract(pages) {
     const i = rows.findIndex(row => heading.test(row));
     if (i<0) continue;
     const block = [];
+    let sectionFollows = false;
     const inline = rows[i].replace(heading,"");
     if (inline) block.push(inline);
     const tail = rows.slice(i+1);
     // Only cross a physical page if a sentence visibly continues and
     // there's a section boundary early on the following page.
     const next = first[p+1]?.trim().split(/\r?\n/).map(t=>t.trim()) || [];
-    if (next.length && /^\p{Ll}/u.test(next[0]) && next.slice(0,32).some(boundary))
-      tail.push("", ...next);
+    tail.push(...continuation(rows, next));
     for (const text of tail) {
       if (!text) {
         if (block.length>=4 && ends.test(block.at(-1))) break;
         continue;
       }
-      if (boundary(text) || control.test(text)) break;
+      // A wrapped sentence may contain “page:” or “project page:”.
+      const wrapped = /^(?:project )?page:/i.test(text) && block.length && !ends.test(block.at(-1));
+      if ((!wrapped && boundary(text)) || control.test(text)) {
+        sectionFollows = introduction.test(text) || section.test(text);
+        break;
+      }
       const chunks = text.split(/\s+(?=1\.?\s+I\s*ntroduction\b|Keywords?[ \t]*[:：]|Index Terms[ \t]*[—–:-]|关键词[ \t]*[:：])/i);
       block.push(chunks[0]);
       if (chunks.length>1) break;
     }
     const result = paragraph(block);
-    if (result.length >= 20 && ends.test(result) && !abstractIssue(result)) return result;
+    // Some abstracts end with a percentage and a superscript footnote.
+    // A bare number at the physical page edge is insufficient evidence.
+    const complete = ends.test(result) || (sectionFollows && /\d%$/.test(result));
+    if (result.length >= 20 && complete && !abstractIssue(result)) return result;
   }
   return "";
 }
@@ -132,7 +172,7 @@ export function abstractIssue(original) {
   if (control.test(s)) return "含控制字符";
   if (/arxiv\s*:\s*\d{4}\.|[∗*†‡]\s*(?:correspond|equal|these authors|work\b)/i.test(s)) return "混入页脚或脚注";
   if (/[.!?] Figure \d+ [A-Z]|\(SR\)\s*\+\d| 1 [^.!?]{0,45}\bUniversity of\b| 1 [^.!?]{0,30}University(?:,| \d)/.test(s)) return "混入图表或单位信息";
-  if (s.length>100 && !ends.test(s)) return "摘要可能截断或混入图表";
+  if (s.length>100 && !ends.test(s) && !/\d%$/.test(s)) return "摘要可能截断或混入图表";
   return "";
 }
 

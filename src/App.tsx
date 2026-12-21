@@ -1,5 +1,5 @@
 import { KnowledgeIndex } from "./KnowledgeIndex";
-import { useKnowledgeMirror } from "./knowledgeSync";
+import { syncMetadata, useKnowledgeMirror } from "./knowledgeSync";
 import { syncMissingReadings } from "./readingIndex";
 import { PublicationContext, usePublicationController } from "./publications";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -193,6 +193,9 @@ export default function App() {
   useEffect(() => {
     if (!libraryId) return;
     const controller=new AbortController();
+    void syncMetadata(libraryId,ws,change,controller.signal)
+      .then(n=>{ if(n && !controller.signal.aborted) notify("已从本机补全 "+n+" 篇论文的题录信息。"); })
+      .catch(e=>{ if(!controller.signal.aborted) notify("补全题录失败："+label(e)); });
     void syncMissingReadings(libraryId, ws, change, controller.signal)
       .then(n=>{ if(n && !controller.signal.aborted) notify("已从本机同步 "+n+" 篇解析稿，未调用模型。"); })
       .catch(e=>{ if(!controller.signal.aborted) notify("同步已有解析稿失败："+label(e)); });

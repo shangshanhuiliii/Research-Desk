@@ -28,7 +28,7 @@ async function discover(dir) {
 
 const server = await createServer({
   configFile: false,
-  optimizeDeps: { noDiscovery: true, include: ["papaparse"] },
+  optimizeDeps: { noDiscovery: true, include: ["papaparse", "react"] },
   server: { host: "127.0.0.1", port: 0 },
   logLevel: "error",
 });
@@ -374,8 +374,51 @@ try {
       again.papers.length, again.notes.length, again.notes[0].body];
   });
   assert.deepEqual(attached, [1, true, "# Companion", 1, 1, "Edited"]);
+
+  // Exercise each identifier source independently with publication lookup disabled.
+  const abstract = "We study how agents recover from failed actions.";
+  async function article(name, mark = "") {
+    const doc = await PDFDocument.create();
+    doc.setTitle(name);
+    const cover = doc.addPage();
+    if (mark) cover.drawText(mark, { x: 30, y: 790, size: 10 });
+    cover.drawText("Abstract\n" + abstract + "\n1 Introduction", { x: 50, y: 680, size: 12 });
+    return { name, mimeType: "application/pdf", buffer: Buffer.from(await doc.save()) };
+  }
+  await paired.locator("#files").setInputFiles([
+    await article("agent_2603.12345v2.pdf"),
+    await article("front.pdf", "arXiv:2603.12345v2 [cs.AI]"),
+    await article("study.pdf"),
+  ]);
+  const metadata = await paired.evaluate(async () => {
+    localStorage.setItem("ydt.auto-publication-lookup", "off");
+    const { parseCompanions, companionList } = await import("/src/companionNotes.ts");
+    const s = window.store, [named, marked, pdf] = document.querySelector("#files").files;
+    await s.importFiles([named, marked], () => {});
+    const note = new File(["Study note"], "study.md");
+    const hash = await s.digest(pdf), noteHash = await s.digest(note);
+    async function importPair(id) {
+      const csv = "论文文件,笔记文件,论文SHA256,笔记SHA256,arXiv编号\n" +
+        [pdf.name, note.name, hash, noteHash, id].join(",");
+      const { entries } = await parseCompanions([pdf, note, new File([csv], companionList)]);
+      await s.importFiles([pdf], () => {}, undefined, entries);
+    }
+    await importPair("2604.54321v1");
+    const ws = await s.openWorkspace();
+    const ids = await Promise.all([named, marked, pdf].map(async f => ws.files[await s.digest(f)].arxiv));
+    const get = d => d.papers.find(p => p.files.includes(hash));
+    await s.updateWorkspace(d => {
+      get(d).abstract = "Manual edit";
+      delete d.files[hash].arxiv; // Existing note from an older import without an identifier.
+    });
+    await importPair("2604.54321v1");
+    await importPair("2605.11111");
+    const again = await s.openWorkspace();
+    return [ids, get(ws).abstract, again.files[hash].arxiv, get(again).abstract, again.notes.length];
+  });
+  assert.deepEqual(metadata, [["2603.12345", "2603.12345", "2604.54321"], abstract, "2604.54321", "Manual edit", 2]);
   await companions.close();
-  console.log("Companion import and local edit preservation passed");
+  console.log("Companion import, metadata extraction and local edit preservation passed");
   if (source) {
     const paths = (await discover(resolve(source))).sort().slice(0, limit);
     assert.equal(paths.length, limit, "Not enough PDFs for requested sample");

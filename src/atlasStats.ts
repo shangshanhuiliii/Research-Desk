@@ -1,7 +1,7 @@
 import type { Publication } from "./publicationData.mjs";
 
 // One entry per paper using the same attachment and primary direction as Atlas.
-type Input = {id:string; pub?:Publication; cat:string; preview:boolean};
+type Input = {id:string; arxiv?:string; pub?:Publication; cat:string; preview:boolean};
 export const defaultStats = {
   dedup:true, listed:false, direction:"", year:"",
   channel:"会议", track:"", expanded:false, directionsExpanded:false,
@@ -16,7 +16,7 @@ function identify(row:Input) {
   const p=row.pub;
   const value=p?.doi?.trim().toLowerCase().replace(/^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)/,"");
   const doi=value && /^10\.\d{4,9}\/\S+$/.test(value) && !arxivId(value) ? value : "";
-  const arxiv=arxivId(p?.arxiv)||arxivId(value)||"";
+  const arxiv=arxivId(p?.arxiv)||arxivId(row.arxiv)||arxivId(value)||"";
   const revision=Number(p?.original?.match(/v(\d+)$/)?.[1]||0);
   const rank=evidence.indexOf(p?.status||"未查询");
   return {row,doi,arxiv,revision,rank:rank<0?evidence.length:rank};

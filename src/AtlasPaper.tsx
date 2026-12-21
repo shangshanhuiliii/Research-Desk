@@ -251,7 +251,7 @@ function PaperDetail({
         <Users/>{!showAuthors && authors.length > 3 ? authors.slice(0, 2).join(", ") + " 等 " + authors.length + " 人" : paper.authors}
       </button>}
       {!!meta.length && <p className="ga-paper-meta"><CalendarDays/>{meta.join("  ·  ")}</p>}
-      <PublicationInfo key={hash} paper={paper} hash={hash} update={updatePublication}/>
+      <PublicationInfo key={hash} arxiv={ws.files[hash]?.arxiv} paper={paper} hash={hash} update={updatePublication}/>
       {expanded && !!groups.length && <section className="ga-classification" aria-label="论文分类详情">
         <p>点击标签查找同类论文。{classification.pending&&"星标是待审核的 AI 建议。"}</p>
         <dl>

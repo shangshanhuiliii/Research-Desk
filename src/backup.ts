@@ -48,7 +48,7 @@ function validateWorkspace(raw: unknown): Workspace {
         hashPattern.test(key) &&
         file.hash === key &&
         (file.publication === undefined || validPublication(file.publication)) &&
-        optionalText(file.doi) && (file.hasTitle === undefined || typeof file.hasTitle === "boolean") &&
+        optionalText(file.doi) && optionalText(file.arxiv) && (file.hasTitle === undefined || typeof file.hasTitle === "boolean") &&
         typeof file.name === "string" &&
         Number.isSafeInteger(file.pages) &&
         file.pages >= 1 &&

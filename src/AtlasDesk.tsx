@@ -198,8 +198,8 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
   const guides=useMemo(()=>new Set(ws.notes.filter(n=>n.paperId && byId.has(n.paperId) && isGuide(n)).map(n=>n.paperId)),[ws.notes,byId]);
   const notes=useMemo(()=>new Set(ws.notes.filter(n=>n.paperId && byId.has(n.paperId) && n.kind!=="bookmark").map(n=>n.paperId)),[ws.notes,byId]);
   const stats=useMemo(()=>mode==="stats" || drill ? atlasStats(known.rows.map(({p,cat,info})=>({
-    id:p.id, cat, preview:info.labels.preview, pub:get(p,info.hash),
-  })),statsOptions) : undefined,[known,get,statsOptions,mode,drill]);
+    id:p.id, cat, preview:info.labels.preview, pub:get(p,info.hash), arxiv:ws.files[info.hash]?.arxiv,
+  })),statsOptions) : undefined,[known,get,statsOptions,mode,drill,ws.files]);
   // Re-evaluate the clicked group against current records on publication or direction edits.
   const choices=useMemo(()=>{
     const ids=drill && stats && new Set(subset(stats.rows,drill.criteria).map(r=>r.id));
