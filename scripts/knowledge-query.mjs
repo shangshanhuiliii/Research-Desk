@@ -1,9 +1,10 @@
+import { profileLabel } from "../src/analysisProfiles.mjs";
 import { comparePapers } from "./knowledge-relations.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { knowledgeRoot, sha, uuid } from "./knowledge-catalog.mjs";
 import { currentIndex } from "./knowledge-index.mjs";
 
-const sources = ["abstract","overview","analysis","guide","classify","value","pdf"];
+const sources = ["abstract","overview","analysis","guide","classify","value","digest","pdf"];
 const actions = {
   related:["hash"], compare:["hashes"],
   evidence:["id","hash","key","category","tag","year","venue","q","topic","source","kind","verification","method","benchmark","metric","model"],
@@ -101,14 +102,20 @@ function query(db,action,opt) {
   }
   if (action === "issues" || action === "duplicates")
     return {...scope,...rowsPage(groups(action),offset,limit)};
+  const hasProfiles=all("PRAGMA table_info(copies)").some(col=>col.name==="analysisProfile");
   if (action === "stats") {
+    const analysisProfiles=hasProfiles ? Object.fromEntries(all(
+      "SELECT analysisProfile,count(distinct id) n FROM copies WHERE analysisProfile!=''"+
+      (opt.library?" AND libraryId=?":"")+" GROUP BY analysisProfile",...(opt.library?[opt.library]:[])
+    ).map(r=>[r.analysisProfile,r.n])) : undefined;
     const libraries = all("SELECT libraryId, count(*) AS copies, count(distinct hash) AS versions, count(distinct id) AS papers FROM copies GROUP BY libraryId");
     const coverage = Object.fromEntries(all("SELECT source,count(distinct id) AS n FROM documents"+
       (opt.library ? " WHERE libraryId=?" : "")+" GROUP BY source",...(opt.library ? [opt.library] : [])).map(r => [r.source,r.n]));
-    if (!opt.library) return {...stats,coverage,byLibrary:libraries};
+    if (coverage.digest && analysisProfiles) analysisProfiles[profileLabel("digest")]=coverage.digest;
+    if (!opt.library) return {...stats,coverage,analysisProfiles,byLibrary:libraries};
     const counts = libraries.find(l => l.libraryId === opt.library) || {libraryId:opt.library,copies:0,versions:0,papers:0};
     const sourceCounts = Object.fromEntries(all("SELECT source,count(*) n FROM documents WHERE libraryId=? GROUP BY source",opt.library).map(r => [r.source,r.n]));
-    return {...scope,...counts,coverage,sourceCounts,documents:Object.values(sourceCounts).reduce((a,b) => a+b,0),
+    return {...scope,...counts,coverage,analysisProfiles,sourceCounts,documents:Object.values(sourceCounts).reduce((a,b) => a+b,0),
       mirrors:stats.mirrors.filter(m => m.libraryId === opt.library),issues:groups("issues").length,duplicates:groups("duplicates").length};
   }
 
@@ -170,7 +177,7 @@ function query(db,action,opt) {
       copy.libraryId,copy.paperId,copy.hash);
     return {...scope,id:copies[0].id,...rowsPage(copies.map(decode),offset,limit)};
   }
-  const ref = "c.id,c.libraryId,c.paperId,c.hash,c.title";
+  const ref = "c.id,c.libraryId,c.paperId,c.hash,c.title"+(hasProfiles?",c.analysisProfile":"");
   const from = " FROM copies c JOIN documents d USING(libraryId,paperId,hash) WHERE ";
   if (action === "read") {
     where("d.source=?",opt.source);
@@ -185,7 +192,7 @@ function query(db,action,opt) {
   const phrase = opt.q.trim();
   const hits = [];
   const find = (text,columns,relation) => {
-    const sql = "SELECT id,libraryId,paperId,hash,title,source,locator,substr(body,max(1,pos-80),320) AS excerpt FROM ("+
+    const sql = "SELECT id,libraryId,paperId,hash,title,"+(hasProfiles?"analysisProfile,":"")+"source,locator,substr(body,max(1,pos-80),320) AS excerpt FROM ("+
       "SELECT "+ref+","+columns+","+text+" AS body,instr(lower("+text+"),lower(?)) AS pos"+relation+filter()+") WHERE pos>0";
     for (const row of db.prepare(sql).iterate(phrase,...values)) hits.push(row);
   };
@@ -210,6 +217,14 @@ export async function queryIndex(action,opt={},root=knowledgeRoot()) {
   const db = new DatabaseSync(current.dbPath,{readOnly:true});
   try {
     db.exec("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON");
-    return query(db,action,opt);
+    const result=query(db,action,opt);
+    if (["search","read","evidence"].includes(action)) {
+      for(const hit of result.items) {
+        if (hit.source==="digest") hit.sourceProfile=profileLabel("digest");
+        if (hit.source==="analysis" || hit.source==="overview") hit.sourceProfile=hit.analysisProfile || "legacy";
+        delete hit.analysisProfile;
+      }
+    }
+    return result;
   } finally { db.close(); }
 }

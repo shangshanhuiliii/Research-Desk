@@ -7,7 +7,7 @@ import gfm from "remark-gfm";
 import math from "remark-math";
 
 const parser = unified().use(parse).use(gfm).use(math);
-const allowed = new Set(["analysis", "overview", "guide", "abstract", "classify", "value"]);
+const allowed = new Set(["analysis", "overview", "guide", "abstract", "classify", "value", "digest"]);
 const fields = {
   method: /^(?:本文)?(?:方法|策略|系统|算法|框架|技术机制|技术方法|method|approach)$/i,
   model: /^(?:基础模型|基座模型|模型|基座|骨干模型|model|backbone)$/i,
@@ -189,7 +189,7 @@ export function extractEvidence(copy, materials, pages) {
         const row = {kind,text,source,locator,section:heading,page,quote, ...Object.fromEntries(keys.map(k => [k,found[k] || ""]))};
         // Keys survive a text-layer rebuild or a changed global identity alias.
         const key = createHash("sha256").update(JSON.stringify([copy.libraryId,copy.paperId,copy.hash,row])).digest("hex");
-        records.set(key,{key, ...row, verification:verify(link)});
+        records.set(key,{key, ...row, verification:source==="digest"?"unverified":verify(link)});
       }
     }
     // Keep one coherent proposal per heading instead of treating its suggested

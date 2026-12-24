@@ -6,6 +6,7 @@ export type ReadingDocs = {
   analysis: string;
   revision: string;
   raw?: string;
+  profile?: string;
   offline?: boolean;
 };
 

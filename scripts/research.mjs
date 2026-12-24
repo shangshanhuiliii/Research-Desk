@@ -20,7 +20,7 @@ const help = [
   "  duplicates [--kind exact|title|doi|arxiv]    重复线索",
   "  issues                                 核查异常",
   "  rebuild                                本地更新全库索引",
-  "  来源为 abstract、overview、analysis、guide、pdf、classify、value；search 可用 metadata。",
+  "  来源为 abstract、overview、analysis、guide、pdf、classify、value、digest；search 可用 metadata。",
   "  查询可加 --library 库ID；列表加 --offset 0 --limit 20 翻页；read 默认 1 项，上限 10。",
 ].join("\n");
 let [action,...argv] = process.argv.slice(2);

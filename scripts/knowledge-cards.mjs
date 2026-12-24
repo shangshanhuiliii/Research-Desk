@@ -55,8 +55,8 @@ export function makeCard(copy,materials) {
       source:doc.source,locator:doc.locator,section,...(page ? {page} : {})};
     used.add(text);
   }
-  const docs = materials.filter(m=>m.text?.trim() && ["analysis","overview","guide","abstract","value","classify"].includes(m.source));
-  for (const doc of docs.filter(d=>["analysis","classify"].includes(d.source))) {
+  const docs = materials.filter(m=>m.text?.trim() && ["analysis","overview","guide","abstract","value","classify","digest"].includes(m.source));
+  for (const doc of docs.filter(d=>["analysis","classify","digest"].includes(d.source))) {
     const labels = new Map(labelLines(doc.text));
     for (const [key,name] of [["problem","核心问题"],["mechanism","技术机制"],["environment","研究环境"]]) {
       const text = clean(labels.get(name)||"");
@@ -98,7 +98,7 @@ export function makeCard(copy,materials) {
     }
     put(key,best);
   }
-  return {id,libraryId,paperId,hash,title,authors,year,category,browserId,
+  return {id,libraryId,paperId,hash,title,authors,year,category,browserId,analysisProfile:copy.analysisProfile,
     tags:copy.tags || [],suggestedTags:copy.suggestedTags || [],categorySuggested:!!copy.categorySuggested,
     sources:[...new Set(docs.map(d=>d.source))],fields};
 }

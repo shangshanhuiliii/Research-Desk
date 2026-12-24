@@ -18,7 +18,7 @@ type RecordData=Revision & Draft & {
   related:{hash:string;title:string;year?:number;terms:string[];method:string;methodSource:string;
     conditions:string;benchmark:string;metric:string;result:string}[];
 };
-const sourceNames:Record<string,string>={analysis:"AI 精读",overview:"概览",abstract:"摘要",guide:"第三方导读",classify:"快速分类",value:"价值初筛"};
+const sourceNames:Record<string,string>={analysis:"AI 精读",overview:"概览",abstract:"摘要",guide:"第三方导读",classify:"快速分类",digest:"导读增强 · 未读全文",value:"价值初筛"};
 const aliases:[RegExp,string[]][]=[
   [/起点|轨迹|中间状态/,["随机起点","初始状态","trajectory","initial state","state reset"]],
   [/意图|许愿|模糊|不明确|澄清/,["模糊指令","意图理解","澄清","ambiguous","clarification","user intent"]],

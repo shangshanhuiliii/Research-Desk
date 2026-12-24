@@ -1,4 +1,5 @@
 import type { Paper } from "./model";
+import {profileLabel} from "./analysisProfiles.mjs";
 import Markdown from "./Markdown";
 import { Download } from "lucide-react";
 import "./brief-results.css";
@@ -15,13 +16,13 @@ export default function BriefResults({paper,hash}:{paper:Paper;hash:string}) {
   const saved=paper.briefs?.[hash];
   if(!saved)return null;
   return <section className="brief-results" aria-label="轻量分析">
-    {(["value","classify"] as const).map(mode=>{
+    {(["digest","value","classify"] as const).map(mode=>{
       const item=saved[mode];
       if(!item)return null;
-      const name=mode==="value"?"研究价值分析":"快速分类";
+      const name=profileLabel(mode);
       const source=item.model+" · "+new Date(item.started).toLocaleString()+" · 仅参考预览中的题名、摘要或导读，未读全文";
       return <details key={mode}>
-        <summary>{name} · {mode==="classify" ? (item.reviewed?"已审核":"待审核") : "待原文核实"}</summary>
+        <summary>{name} · {mode!=="value" ? (item.reviewed?"已审核":"待审核") : "待原文核实"}</summary>
         <small>{source}</small>
         <Markdown text={item.text}/>
         <button onClick={()=>download(paper.title,name,"# "+paper.title+"\n\n> "+source+"\n\n"+item.text+"\n")}>

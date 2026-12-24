@@ -1,3 +1,4 @@
+import { profileLabel } from "./analysisProfiles.mjs";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle, ArrowUpRight, BookOpen, Bookmark, CalendarDays, ChartColumn, Check,
@@ -323,6 +324,7 @@ function PaperDetail({
       {tab === "论文解析" && <>
         {deepActions}
         {analysis && <div className="ga-paper-jumps">
+          <small>{profileLabel(docs?.profile)}</small>
           {chapters.length > 0 && <details>
             <summary>在研读台打开章节</summary>
             <div className="ga-paper-links">

@@ -61,7 +61,7 @@ try {
     window.fetch=async (url,opts={})=>{
       if(url==="/api/analysis/prompt")return Response.json({prompt:"## 论文概览\n简述\n## 论文解析\n详细解释\n### 分类建议\n主类："});
       if(url.includes("/api/analysis/history/"))return Response.json([]);
-      if(url.endsWith("/api/analysis/preview"))return Response.json({...JSON.parse(opts.body),ticket:"mock",version:"mock"});
+      if(url.endsWith("/api/analysis/preview"))return Response.json({...JSON.parse(opts.body),ticket:"mock",version:"mock",maxOutputTokens:3500});
       if(url.includes("/api/analysis/run/")){
         const i=++window.calls;
         while(i>window.gate)await new Promise(done=>setTimeout(done,10));

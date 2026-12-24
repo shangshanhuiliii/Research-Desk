@@ -32,6 +32,20 @@ let fail = false, replyStatus = "completed", replyText = answer;
 globalThis.fetch = async (url, init) => {
   if (url === baseUrl + "/v1/models") return Response.json({ data: [{ id: model }] });
   calls.push({ url, body: JSON.parse(init.body) });
+  if (fail === "sse" || fail==="interrupted") {
+    const stream = [
+      {type:"response.output_text.delta",delta:answer.slice(0,12)},
+      {type:"response.output_text.delta",delta:answer.slice(12)},
+    ];
+    if(fail==="sse")stream.push({type:"response.completed",response:{model,status:"completed",usage:{output_tokens:14}}});
+    const bytes=Buffer.from(stream.map(e=>"data: "+JSON.stringify(e)+"\r\n\r\n").join(""));
+    return new Response(new ReadableStream({start(ctrl){
+      const cut=bytes.indexOf("论")+1;
+      ctrl.enqueue(bytes.subarray(0,cut));
+      ctrl.enqueue(bytes.subarray(cut));
+      ctrl.close();
+    }}),{headers:{"Content-Type":"text/event-stream; charset=utf-8"}});
+  }
   if (fail === "timeout") throw new DOMException("simulated timeout", "TimeoutError");
   if (fail === "http-timeout") return new Response("", { status:504 });
   if (fail) throw new TypeError("simulated lost connection");
@@ -279,6 +293,26 @@ try {
   assert.equal(value.files[0].blocked,false);
   assert.equal((await call(route(value.ticket,0),{text})).status,"review");
   assert.equal((await call("history/"+light.libraryId)).find(r=>r.mode==="classify").status,"completed");
+  await call("preview",{...light,profile:"deep"},400);
+  await call("preview",{...plan,profile:"digest"},400);
+  await call("preview",{...plan,profile:"invalid"},400);
+  for (const [profile,cap] of [["standard",3500],["deep",8000],["replicate",15000],["quick",2000],["custom",24000]]) {
+    const batch=await call("preview",{...plan,libraryId:randomUUID(),profile,stream:true});
+    assert.equal(batch.maxOutputTokens,cap);
+    fail=profile==="deep"?"interrupted":"sse";
+    const before=calls.length;
+    const got=await call(route(batch.ticket,0),pdfs[0]);
+    assert.equal(calls.length,before+1);
+    assert.equal(calls.at(-1).body.max_output_tokens,cap);
+    assert.equal(calls.at(-1).body.stream,true);
+    assert.equal(got.profile,profile);
+    if(fail==="sse"){
+      assert.equal(got.text,answer);
+      assert.ok(got.firstTextSeconds>=0 && got.headersSeconds>=0);
+      assert.equal(got.status,"completed");
+    }else assert.notEqual(got.status,"completed");
+  }
+  console.log("OK: profile ceilings, streamed text, interrupted stream, single dispatch");
   console.log("OK: text-only preview binding, per-mode deduplication and Markdown output");
   console.log("OK: timeout settings, mixed failure pause, manual recovery, simulated gateway, raw PDF, receipt recovery, quota, stale preview, library isolation, directions 12→13, incomplete and invalid replies, ticket isolation, stable duplicate checks, local aliases, 286 dispatches with rolling expiry");
 } finally {

@@ -65,7 +65,7 @@ export function indexRelations(db) {
 
 const names={problem:"问题",motivation:"动机",method:"方法",mechanism:"机制",environment:"环境",results:"主要结果",limitations:"局限",opportunity:"研究问题候选"};
 const status={matched:"短引唯一命中",page:"仅页码",unverified:"未核查"};
-const sourceNames={analysis:"精读",guide:"导读",abstract:"摘要",overview:"概览",classify:"分类",value:"价值分析"};
+const sourceNames={analysis:"精读",guide:"导读",abstract:"摘要",overview:"概览",classify:"分类",digest:"导读增强（未读全文）",value:"价值分析"};
 const md=v=>String(v??"").replace(/\s+/g," ").replace(/([\\|\x60*_~<>\[\]])/g,"\\$1");
 function representative(records) {
   const counts={}, selected=[];

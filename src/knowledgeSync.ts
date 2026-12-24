@@ -26,7 +26,7 @@ async function snapshot(libraryId:string, ws:Workspace) {
     const labels = atlasLabels(p,primaryHash,catalog);
     const briefs = Object.fromEntries(files.filter(h=>p.briefs?.[h]).map(h=>{
       const b = p.briefs![h];
-      return [h,{classify:brief(b.classify), value:brief(b.value)}];
+      return [h,{digest:brief(b.digest), classify:brief(b.classify), value:brief(b.value)}];
     }));
     return {id,diskId:await diskPaperId(id),title,authors,year,abstract,tags,files,primaryHash,briefs,
       category:directionName(labels.primary,catalog),categorySuggested:labels.preview,

@@ -180,7 +180,7 @@ function enrich(copy,mirror) {
       mirror.stateInfo.pendingMetadata = (mirror.stateInfo.pendingMetadata || 0)+1;
     }
   }
-  for (const key of ["classify","value"]) {
+  for (const key of ["classify","value","digest"]) {
     const brief = paper.briefs?.[hash]?.[key];
     if (typeof brief?.text === "string" && brief.text.trim()) copy.briefs[key] = {text:brief.text,model:brief.model};
   }

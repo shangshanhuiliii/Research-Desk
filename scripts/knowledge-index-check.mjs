@@ -30,7 +30,7 @@ try {
   const a = copies[0];
   copies[1].title = "";
   a.guides = [{ text: "third party", url: "https://example.org/post" }];
-  a.briefs = { value: { text: "AI brief", model: "synthetic" } };
+  a.briefs = { digest:{text:"AI digest",model:"synthetic"}, value: { text: "AI brief", model: "synthetic" } };
   a.notes = ["private"];
   a.browserId = "fixture";
   a.suggestedTags = ["探索"];
@@ -45,11 +45,17 @@ try {
   await writeFile(join(readings, "analysis.md"), "first");
   await writeFile(join(readings, "overview.md"), "   \n");
   const catalog = { papers: [{ id, hashes: [hash], aliases: [] }], copies,
-    duplicates: [{ kind: "exact", key: hash, ids: [id] }], issues: [], mirrors: [] };
+    duplicates: [{ kind: "exact", key: hash, ids: [id], copies:copies.map(({libraryId,paperId,hash})=>({libraryId,paperId,hash})) }], issues: [], mirrors: [] };
   const first = await buildIndex(root, catalog);
   assert.equal(first.versions, 1);
-  assert.deepEqual(first.sourceCounts, { abstract: 1, analysis: 1, guide: 1, pdf: 2, value: 1 });
+  assert.deepEqual(first.sourceCounts, { abstract: 1, analysis: 1, digest:1, guide: 1, pdf: 2, value: 1 });
   assert.equal(first.issues, 0);
+  const digest=await queryIndex("read",{library:a.libraryId,id,hash,source:"digest"},root);
+  assert.equal(digest.items[0].text,"AI digest");
+  assert.equal(digest.items[0].sourceProfile,"L1 导读增强");
+  assert.equal((await queryIndex("stats",{library:a.libraryId},root)).analysisProfiles["L1 导读增强"],1);
+  const legacy=await queryIndex("read",{library:a.libraryId,id,hash,source:"analysis"},root);
+  assert.equal(legacy.items[0].sourceProfile,"legacy");
   const initial = await currentIndex(root);
   const read = name => readFile(join(initial.dir, name + ".jsonl"), "utf8");
   for (const file of ["papers", "copies", "documents", "issues", "duplicates"]) {

@@ -78,10 +78,10 @@ export default function LabelReview({ws,ids,hash,change,notify,close}:Props) {
       <button onClick={()=>choose({})}>清除</button>
     </div>
     <section>
-      {!items.length&&<p>当前范围没有待审建议。快速分类和全文精读的分类建议会出现在这里。</p>}
+      {!items.length&&<p>当前范围没有待审建议。快速分类、导读增强和全文精读的分类建议会出现在这里。</p>}
       {items.map(item=><fieldset key={item.hash}>
         <legend>{item.title}</legend>
-        <small>{item.quick?"快速分类 · 未读全文":"全文精读"}　当前主类 · {item.category||"未分类"}　附件 · {item.hash.slice(0,8)}</small>
+        <small>{item.digest?"导读增强 · 未读全文":item.quick?"快速分类 · 未读全文":"全文精读"}　当前主类 · {item.category||"未分类"}　附件 · {item.hash.slice(0,8)}</small>
         {item.rows.map(row=>{
           const k=item.hash+row.key;
           return <div className="lr-row" key={k}>

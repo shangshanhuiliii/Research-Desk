@@ -10,7 +10,7 @@ const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const sha = /^[0-9a-f]{64}$/;
 const isPaper = id => uuid.test(id) || sha.test(id);
 const libraryDoc = name => name?.endsWith(".md") && uuid.test(name.slice(0, -3));
-const documents = ["abstract", "overview", "analysis", "raw"];
+const documents = ["abstract", "overview", "analysis", "raw", "profile"];
 const isDoc = name => documents.some(key => name === key + ".md");
 const isPicture = name => /^[\p{L}\p{N}_-][\p{L}\p{N}._ -]{0,115}\.(?:png|jpe?g|webp|gif)$/iu.test(name)
   && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])\./i.test(name);
@@ -91,7 +91,7 @@ async function createOnce(path, data) {
 
 async function save(folder, payload) {
   if (!payload || typeof payload.revision !== "string" ||
-      documents.some(key => !(key === "raw" && payload.raw === undefined) && typeof payload[key] !== "string")) {
+      documents.some(key => !((key === "raw" || key === "profile") && payload[key] === undefined) && typeof payload[key] !== "string")) {
     throw new ApiError(400, "研读稿内容或版本无效。");
   }
   const before = await snapshot(folder);

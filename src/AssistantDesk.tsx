@@ -8,6 +8,7 @@ import AtlasSpaceEditor from "./AtlasSpaceEditor";
 import QualityCheck from "./QualityCheck";
 import ResearchReport from "./ResearchReport";
 import AnalysisTasks from "./AnalysisTasks";
+import {profiles,profileLabel,pdfProfile} from "./analysisProfiles.mjs";
 import {analysisApi,problemReceipts,type Receipt} from "./analysisClient";
 import LabelReview,{pendingLabels} from "./LabelReview";
 import {openReaderTab} from "./ReaderWindow";
@@ -21,6 +22,7 @@ const tools=[
   ["智能分类",Tags,"按问题建议专题方向"],
   ["自定义任务",SlidersHorizontal,"编辑自己的研究指令"],
 ] as const;
+const tiers=Object.keys(profiles).filter(id=>id==="digest" || (pdfProfile(id) && profiles[id].tier));
 const filters=["所有文献","尚未解析","已有精读","待审核分类","最近导入","今日导入","收集箱","我的收藏","解析异常"];
 export default function AssistantDesk(props:Props) {
   const {ws,libraryId,initial,notify,change}=props;
@@ -62,6 +64,18 @@ export default function AssistantDesk(props:Props) {
     if(cat && !categories.includes(cat))category("");
     if(tag && !tags.includes(tag))label("");
   },[categories,tags,cat,tag]);
+  // Resolve the attachment as well as the paper so an upgrade opens the matching version.
+  const preferredHashes=useMemo(()=>{
+    if(status==="解析异常")return problems;
+    if(!tiers.includes(status))return;
+    const versions=new Map<string,string>();
+    for(const p of ws.papers){
+      const hash=p.files.find(h=>status==="digest" ? p.briefs?.[h]?.digest?.text.trim()
+        : p.readings?.[h]?.profile===status && p.readings[h].analysis.trim());
+      if(hash)versions.set(p.id,hash);
+    }
+    return versions;
+  },[status,problems,ws.papers]);
   const list=useMemo(()=>{
     const ids=ws.projects.find(p=>"project:"+p.id===scope)?.paperIds??space?.paperIds;
     const words=query.toLowerCase().trim().split(/\s+/);
@@ -70,11 +84,15 @@ export default function AssistantDesk(props:Props) {
       const info=classified.get(p.id)!;
       if((ids&&!ids.includes(p.id)) || (cat && info.primary!==cat) || (tag && !info.tags.includes(tag)))return false;
       const read=Object.values(p.readings??{}).some(r=>r.analysis.trim());
-      if(![true,!read,read,pendingLabels(p),recent.has(p.id),new Date(p.added).toDateString()===new Date().toDateString(),p.inbox,p.favorite,problems.has(p.id)][filters.indexOf(status)])return false;
+      if(preferredHashes && !preferredHashes.has(p.id))return false;
+      if((status==="尚未解析" && read) || (status==="已有精读" && !read)
+        || (status==="待审核分类" && !pendingLabels(p)) || (status==="最近导入" && !recent.has(p.id))
+        || (status==="今日导入" && new Date(p.added).toDateString()!==new Date().toDateString())
+        || (status==="收集箱" && !p.inbox) || (status==="我的收藏" && !p.favorite))return false;
       const hay=[p.title,p.authors,p.year,p.category,info.primary,...info.tags,p.atlas?.简称,p.atlas?.编号].join(" ").toLowerCase();
       return words.every(w=>hay.includes(w));
     });
-  },[ws,classified,query,scope,space,cat,tag,status,problems]);
+  },[ws,classified,query,scope,space,cat,tag,status,preferredHashes]);
   const ids=useMemo(()=>validateScope(ws,selection),[selection,ws]);
   const selected=useMemo(()=>new Set(ids),[ids]);
   const onlyPicked=reviewPicks&&ids.length>0;
@@ -130,7 +148,9 @@ export default function AssistantDesk(props:Props) {
           <button aria-label="更多范围" title="按方向、标签或项目选择" aria-pressed={extra} onClick={()=>show(!extra)}><SlidersHorizontal/></button>
         </div>
         <select aria-label="处理状态" value={status} onChange={e=>state(e.target.value)}>
-          {filters.map(k=><option key={k} value={k}>{k==="最近导入"?"最近导入 · 30 篇":k==="解析异常"?"解析异常 · "+problems.size+" 篇":k}</option>)}</select>
+          {filters.map(k=><option key={k} value={k}>{k==="最近导入"?"最近导入 · 30 篇":k==="解析异常"?"解析异常 · "+problems.size+" 篇":k}</option>)}
+          <optgroup label="已保存的解析层级">{tiers.map(id=><option key={id} value={id}>{profileLabel(id)}</option>)}</optgroup>
+        </select>
         {extra && <>
           <select aria-label="项目或专题" value={scope} onChange={e=>{setScope(e.target.value);category("");label("")}}><option value="">全部项目与专题</option>
             {ws.projects.map(p=><option key={p.id} value={"project:"+p.id}>项目 · {p.name}</option>)}
@@ -220,7 +240,7 @@ export default function AssistantDesk(props:Props) {
         </>}
       </section>
     </section>
-    {task && <AnalysisTasks {...{ws,change,libraryId,notify}} ids={task} problemHashes={status==="解析异常"?problems:undefined} initialPrompt={task.length?batchText:undefined} onClose={()=>launch(undefined)}/>}
+    {task && <AnalysisTasks {...{ws,change,libraryId,notify}} ids={task} preferredHashes={preferredHashes} initialPrompt={task.length?batchText:undefined} onClose={()=>launch(undefined)}/>}
     {analysisOpen&&<ResearchReport key={libraryId} {...{ws,libraryId,change,notify,ids}} categories={space?.categories} filtered={list.map(p=>p.id)} close={()=>showAnalysis(false)}/>}
     {quality&&<QualityCheck key={libraryId} {...{ws,libraryId,change,notify,ids}} close={()=>showQuality(false)}
       select={v=>{reset();select(v);showPicks(true);pane("sources")}}/>}

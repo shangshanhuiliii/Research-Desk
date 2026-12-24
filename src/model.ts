@@ -1,6 +1,6 @@
 export type Status = "待读" | "在读" | "已读";
 export type Area = "home" | "import" | "inbox" | "assistant" | "atlas" | "ideas" | "library" | "projects" | "notes";
-export type BriefMode = "classify" | "value";
+export type BriefMode = "classify" | "value" | "digest";
 export type Brief = {id:string; text:string; model:string; started:number; reviewed?:boolean};
 export interface Paper {
   briefs?: Record<string,Partial<Record<BriefMode,Brief>>>;
@@ -11,7 +11,7 @@ export interface Paper {
   year: string;
   abstract: string;
   labelReviews?:Record<string,{revision:string;applied:Record<string,string[]>}>;
-  readings?: Record<string, {overview:string;analysis:string;abstract:string;revision:string}>;
+  readings?: Record<string, {overview:string;analysis:string;abstract:string;profile?:string;revision:string}>;
   manualSummary?: string;
   aiSummary?: { text: string; model: string };
   category?: string;

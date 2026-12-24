@@ -33,6 +33,7 @@ async function put(lib,{hash,bytes},text) {
   await mkdir(dir,{recursive:true});
   await writeFile(join(paper,"fixture -- "+hash+".pdf"),bytes);
   await writeFile(join(dir,"analysis.md"),text);
+  if(text===analysis) await writeFile(join(dir,"profile.md"),"standard");
   await writeFile(join(dir,"raw.md"),hidden);
 }
 async function call(name,args={}) {
@@ -96,6 +97,10 @@ try {
   assert.match(page.items[0].text,/Second page one/);
   const read={id,hash,source:"analysis"};
   const first=(await call("read",read)).items[0];
+  assert.equal(first.sourceProfile,"L2 标准解析");
+  assert.equal((await call("stats")).analysisProfiles["L2 标准解析"],1);
+  assert.equal((await call("cards",{id})).items[0].analysisProfile,"L2 标准解析");
+  assert.equal((await call("search",{q:"人工接管",source:"digest"})).papers,0);
   assert.equal(Array.from(first.text).length,6000);
   assert.equal(first.nextStart,6000);
   const last=(await call("read",{...read,start:first.nextStart})).items[0];

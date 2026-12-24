@@ -12,11 +12,11 @@ export async function indexReading(change:Change,paperId:string,hash:string,docs
     if(addedDirection)registerDirection(ws,addedDirection);
     const prior=p.readings?.[hash];
     if(prior?.revision===docs.revision)return;
-    const {overview,analysis,abstract,revision}=docs;
+    const {overview,analysis,abstract,revision,profile}=docs;
     const review=p.labelReviews?.[hash];
     if(prior && review?.revision===prior.revision &&
         JSON.stringify(labelLines(prior.analysis))===JSON.stringify(labelLines(analysis)))review.revision=revision;
-    (p.readings??={})[hash]={overview,analysis,abstract,revision};
+    (p.readings??={})[hash]={overview,analysis,abstract,revision,profile};
   });
 }
 
@@ -56,8 +56,8 @@ export async function syncMissingReadings(library:string, source:Workspace, chan
     if(!paths.has(prefix+"analysis.md") || !paths.has(prefix+"raw.md"))continue;
     const doc=await readReading(library,item.id,item.hash).catch(()=>null);
     if(!doc || doc.offline || !doc.revision || !doc.analysis.trim() || item.prior===doc.revision)continue;
-    const {revision,abstract,overview,analysis}=doc;
-    found.push({...item,reading:{revision,abstract,overview,analysis}});
+    const {revision,abstract,overview,analysis,profile}=doc;
+    found.push({...item,reading:{revision,abstract,overview,analysis,profile}});
   }
   if((!found.length && !remove.length) || signal.aborted)return 0;
   let count=0;

@@ -103,6 +103,15 @@ try {
   await tasks.getByText(/已保存 1 篇/).first().waitFor();
   await button("关闭解析任务").click();
   assert(requests.length===1&&requests[0].pdf);
+  const status=desk.getByLabel("处理状态");
+  await status.selectOption({label:"L2 标准解析"});
+  assert.equal(await desk.locator(".ai-paper").count(),1);
+  assert(await pick(0).isChecked());
+  for(const tier of ["L1 导读增强","L3 深度教学","L4 复现研读"]){
+    await status.selectOption({label:tier});
+    assert.equal(await desk.locator(".ai-paper").count(),0);
+  }
+  await status.selectOption("所有文献");
   await desk.locator(".ai-tool").filter({hasText:"质量检查"}).click();
   const quality=page.getByRole("dialog",{name:"解析质量检查"});
   await quality.getByRole("button",{name:/重新检查 · 1/}).click();

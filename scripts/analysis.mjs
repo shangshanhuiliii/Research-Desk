@@ -2,6 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, lstat, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { profiles, pdfProfile } from "../src/analysisProfiles.mjs";
+import { readAnalysisResponse } from "./analysis-response.mjs";
 import { Agent } from "undici";
 import { checkAnalysis } from "../src/analysisQuality.mjs";
 import { splitAnalysis } from "../src/analysisMarkdown.mjs";
@@ -65,13 +67,15 @@ function assess(record, source) {
   if (record.status !== "completed") return record;
   if (record.mode) {
     const text=record.text || "";
-    const valid=record.mode==="classify"
+    const valid=record.mode==="digest"
+      ? /^## 导读增强\s*$/m.test(text) && text.trim().length>=60 && labelLines(text).some(([field,name])=>field==="主类" && validDirection(name))
+      : record.mode==="classify"
       ? labelLines(text).some(([field,name])=>field==="主类" && validDirection(name))
       : text.trim().length>=40 && /^#{1,4}\s*研究价值/m.test(text);
     if(!valid) {
       record.status="review";
       record.issue="structure";
-      record.error=record.mode==="classify" ? "没有可审核的分类主类。" : "缺少研究价值章节或内容过短。";
+      record.error=record.mode==="digest" ? "缺少导读增强正文或有效分类。" : record.mode==="classify" ? "没有可审核的分类主类。" : "缺少研究价值章节或内容过短。";
     }
     return record;
   }
@@ -141,7 +145,12 @@ function extendDirections(plan, record) {
 
 async function preview(input) {
   const { files, libraryId, prompt, model, limit, mode, timeoutMinutes = 15 } = input;
-  if (mode !== undefined && !["classify","value"].includes(mode)) throw invalid("未知的解析模式。");
+  if (mode !== undefined && !["classify","value","digest"].includes(mode)) throw invalid("未知的解析模式。");
+  const profile=input.profile ?? mode;
+  if ((mode && profile!==mode) || (!mode && profile!==undefined && !pdfProfile(profile)))
+    throw invalid("解析层级与发送材料不匹配。");
+  const maxOutputTokens=profile ? profiles[profile].cap : 24000; // old clients
+  const stream=input.stream===true;
   if (!Number.isInteger(timeoutMinutes) || timeoutMinutes < 1 || timeoutMinutes > 60)
     throw invalid("单篇超时请填写 1 到 60 之间的整数分钟。");
   const base = gateway(input.baseUrl);
@@ -184,11 +193,11 @@ async function preview(input) {
   }
   const ticket = randomUUID();
   const plan = {
-    path, base, prompt, directions, aliasKeys, model, mode, version, limit, timeoutMinutes,
+    path, base, prompt, directions, aliasKeys, model, mode, version, limit, timeoutMinutes, profile, maxOutputTokens, stream,
     files: list, cache, sources, consecutiveIssues: 0, inFlight: 0, expires: Date.now() + ttl,
   };
   tickets.set(ticket, plan);
-  return { ticket, mode, endpoint: base + "/responses", model, version, prompt: initialPrompt, directions, limit, timeoutMinutes, files: [...list.values()] };
+  return { ticket, mode, profile, maxOutputTokens, stream, endpoint: base + "/responses", model, version, prompt: initialPrompt, directions, limit, timeoutMinutes, files: [...list.values()] };
 }
 
 async function bytes(req) {
@@ -243,12 +252,13 @@ async function run(req, res, ticket, hash) {
     plan.inFlight++;
     const record = {
       id: randomUUID(), started: Date.now(), version, model, hash, pages: file.pages, timeoutMinutes: plan.timeoutMinutes,
+      profile:plan.profile, maxOutputTokens:plan.maxOutputTokens, stream:plan.stream,
       ...(mode && {mode,inputHash:file.inputHash}),
       ...(directions && { directions, promptHash: hashOf(prompt) }),
       status: "review", error: "发送结果待核查，请先核对网关。", seconds: 0,
     };
     const body = JSON.stringify({
-      model, store: false, max_output_tokens: mode==="classify" ? 2000 : mode==="value" ? 6000 : 24000,
+      model, store: false, max_output_tokens: plan.maxOutputTokens, ...(plan.stream && {stream:true}),
       input: [{ role: "user", content: [...content, { type: "input_text", text: prompt }] }],
     });
     // Never replay a reserved attempt on restart, even if no reply was persisted.
@@ -268,24 +278,30 @@ async function run(req, res, ticket, hash) {
         method: "POST", body, headers: headers(base),
         redirect: "error", signal, dispatcher: pdfGateway,
       });
+      record.headersSeconds=(Date.now()-record.started)/1000;
       if (!response.ok) {
         record.status = "failed";
         if ([408, 504, 524].includes(response.status)) record.issue = "timeout";
         record.error = "网关返回 HTTP " + response.status + "。请核对网关日志，未自动重试。";
         await response.body?.cancel();
       } else {
-        const reply = await response.json();
+        const reply = await readAnalysisResponse(response,record);
         record.usage = {
           input_tokens: reply.usage?.input_tokens,
           output_tokens: reply.usage?.output_tokens,
           total_tokens: reply.usage?.total_tokens,
+          reasoning_tokens: reply.usage?.output_tokens_details?.reasoning_tokens,
         };
         record.reportedModel = reply.model;
         record.responseStatus = reply.status;
         record.text = (reply.output || []).filter(o => o.type === "message")
           .flatMap(o => o.content ?? []).filter(c => c.type === "output_text")
           .map(c => c.text).join("") || reply.output_text || "";
-        if (reply.status !== "completed" || reply.model !== model || !record.text.trim())
+        if (record.textSeconds>0 && record.text)
+          record.charactersPerSecond=Math.round(Array.from(record.text).length/record.textSeconds);
+        if (reply.status==="incomplete" && reply.incomplete_details?.reason==="max_output_tokens")
+          record.error="达到输出上限，未保存为解析稿。请减少选项或选择更高层级。未自动重发。";
+        else if (reply.status !== "completed" || reply.model !== model || !record.text.trim())
           record.error = "网关未确认完整响应、模型不符或正文为空。请核对调用记录。";
         else {
           record.status = "completed";
@@ -309,7 +325,7 @@ async function run(req, res, ticket, hash) {
     await persist(path, record);
     if(mode && record.status==="completed") {
       // Distinct files per receipt. A retry never replaces a prior assessment.
-      const name=mode==="classify"?"快速分类":"研究价值分析";
+      const name=profiles[mode].label;
       await writeFile(join(path,record.id+".md"),"# "+name+" · 轻量分析（未读全文）\n\n附件 SHA-256 · "+hash+"\n\n"+record.text+"\n",{flag:"wx"});
     }
     return plan.halted ? { ...record, halted: true } : record;

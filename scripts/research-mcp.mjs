@@ -10,7 +10,7 @@ import { researchPrompts } from "./research-prompts.mjs";
 const term=z.string().trim().min(1).max(256);
 const id=z.string().regex(/^(?:rd-)?[0-9a-f]{64}$/).describe("论文 ID 或完整 PDF SHA-256");
 const hash=z.string().regex(sha).describe("完整 PDF SHA-256");
-const source=z.enum(["abstract","overview","analysis","guide","classify","value","pdf"]);
+const source=z.enum(["abstract","overview","analysis","guide","classify","value","digest","pdf"]);
 const optionalSource=source.optional();
 const work={id:id.optional(),hash:hash.optional()};
 const facets={category:term.optional(),tag:term.optional(),venue:term.optional(),year:term.optional()};
@@ -19,13 +19,13 @@ const page={limit:z.number().int().min(1).max(30).optional(),offset:offset.optio
 const q=term.optional();
 const segment=6000;
 const catalog = {
-  stats:["当前库的去重篇数、材料覆盖、重复与异常计数。先记录 generatedAt。",{}],
+  stats:["当前库的去重篇数、材料覆盖、重复与异常计数。digest 为 L1 导读增强（未读全文），guide 为第三方导读。层级可以重叠，不相加。先记录 generatedAt。",{}],
   list:["按论文去重。source 要求当前版本存在材料，missing 检查论文所有版本。按 next 翻页。",
     {...facets,source:optionalSource,missing:optionalSource,...page}],
   search:["在当前库题录、解读与原文中检索单个词或短语。中英文同义词可分别检索。返回摘录和来源。",
     {...facets,q:term,source:z.enum([...source.options,"metadata"]).optional(),hash:hash.optional(),...page}],
-  paper:["核对某篇论文的附件版本、题录及来源覆盖。",{id,hash:hash.optional(),...page}],
-  read:["按指定版本读原文或 Markdown。PDF 可指定物理页码。多条材料用 offset，长文用 nextStart 传给 start。",
+  paper:["核对某篇论文的附件版本、题录及来源覆盖。analysisProfile 为全文解析层级，legacy 表示未记录。",{id,hash:hash.optional(),...page}],
+  read:["按指定版本读原文或 Markdown。digest 仅依据摘要或导读，analysis 为 AI 全文解析，sourceProfile 标明命中材料层级，均应回查 pdf。PDF 可指定物理页码。多条材料用 offset，长文用 nextStart 传给 start。",
     {id,hash,source,page:z.number().int().min(1).max(1000000).optional(),offset:offset.optional(),start:offset.optional()}],
   cards:["读取八项知识卡、字段来源与缺项。用 id 或 hash 可定位同一版本。",
     {...work,...facets,q,source:optionalSource,...page}],

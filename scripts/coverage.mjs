@@ -162,7 +162,7 @@ function md(text, limit = 220) {
   return shown.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replace(/([\\|*_\x60\[\]~$])/g,"\\$1");
 }
 const labels = {support:"支持候选",counter:"反例候选",context:"线索"};
-const sourceNames = {analysis:"研读解析",overview:"概览",abstract:"摘要",guide:"外部导读",catalog:"题录及分类",classify:"分类稿",value:"价值分析"};
+const sourceNames = {analysis:"研读解析",overview:"概览",abstract:"摘要",guide:"外部导读",catalog:"题录及分类",digest:"导读增强（未读全文）",classify:"分类稿",value:"价值分析"};
 function excerpt(n,c) {
   const proof = quoteMatch(c) ? "PDF 短引命中，待人工核实" : c.verification === "page" ? "仅定位到页" : "未核实";
   const ref = [sourceNames[c.source] || c.source,c.section,c.page ? "第 " + c.page + " 页" : "",proof].filter(Boolean);

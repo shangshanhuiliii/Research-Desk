@@ -19,7 +19,7 @@ type Task = Record<Metric,number> & {
 const roles = {support:"支持候选",counter:"反例候选",context:"相关线索"};
 const sources:Record<string,string> = {
   analysis:"AI 精读",overview:"论文概览",guide:"第三方导读",abstract:"摘要",
-  value:"价值初筛",classify:"快速分类",catalog:"题录与标签",
+  digest:"导读增强 · 未读全文",value:"价值初筛",classify:"快速分类",catalog:"题录与标签",
 };
 type Clue = {
   role:keyof typeof roles; text:string; source:string; section?:string; locator?:string;

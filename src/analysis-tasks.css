@@ -177,6 +177,45 @@
   padding: 14px 0;
   border-block: 1px solid var(--line);
 }
+.analysis-tasks .at-levels {
+  display: grid;
+  grid-template-columns: repeat(4,minmax(0,1fr));
+  gap: 8px;
+}
+.analysis-tasks .at-levels button {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  justify-content: stretch;
+  text-align: left;
+  padding: 12px;
+  gap: 6px;
+  white-space: normal;
+  min-width: 0;
+  border-radius: 10px;
+}
+.analysis-tasks .at-levels strong { font-size: 14px; }
+.analysis-tasks .at-levels b { color: var(--accent); margin-right: 7px; font-size: 12px; }
+.analysis-tasks .at-levels span { color: var(--muted); font-size: 12px; }
+.analysis-tasks .at-levels button[aria-pressed=true] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.analysis-tasks .at-levels button[aria-pressed=true] span,
+.analysis-tasks .at-options .at-cap { color: var(--accent); }
+.analysis-tasks .at-estimate {
+  padding: 12px 15px;
+  border-radius: 10px;
+  margin: 12px 0;
+  background: var(--accent-soft);
+}
+.analysis-tasks .at-estimate p { margin: 4px 0; color: var(--ink); }
+.analysis-tasks .at-upgrade { margin: 12px 0 8px; }
+@media (max-width: 780px) {
+  .analysis-tasks .at-levels { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .analysis-tasks .at-levels button { padding: 9px; }
+}
 .analysis-tasks .at-presets,
 .analysis-tasks .at-choice,
 .analysis-tasks .at-choice label,

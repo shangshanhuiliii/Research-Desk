@@ -102,6 +102,7 @@ function companions(ws:Workspace,p:Paper,hash:string,sources:KnowledgeSources,id
   const linked=ideas.filter(i=>i.paperIds.includes(p.id)).map(i=>i.title+" · "+i.body);
   const extra=[
     {label:sourceNames.guide,text:guides.join("\n\n"),limit:1800},
+    {label:"导读增强 · 未读全文",text:sources.analysis?p.briefs?.[hash]?.digest?.text||"":"",limit:900},
     {label:"研究价值分析 · 待核",text:sources.analysis?p.briefs?.[hash]?.value?.text||"":"",limit:780},
     {label:sourceNames.notes,text:personal.join("\n\n"),limit:850},
     {label:sourceNames.ideas,text:linked.join("\n\n"),limit:850},

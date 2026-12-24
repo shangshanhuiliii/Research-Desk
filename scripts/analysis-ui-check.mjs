@@ -85,7 +85,9 @@ globalThis.fetch = async (url, init) => {
     calls++;
     assert.deepEqual(content.map(x=>x.type),["input_text","input_text"]);
     sent.push(content[0].text);
-    const output_text=content[1].text.includes("研究价值分析")
+    const output_text=content[1].text.includes("导读增强")
+      ?"## 导读增强\n未读全文。根据摘要与导读梳理研究动机、核心问题和机制。证据边界和对照结果需要进一步核查。\n### 分类建议\n主类：协作机制"
+      :content[1].text.includes("研究价值分析")
       ?"## 研究价值分析\n摘要提示存在误差，建议阅读原文中的基线设置和消融。未见全文，尚不确定是否有足够证据。"
       :"### 分类建议\n主类：待审核方向\n研究主题：界面元素";
     return Response.json({model,status:"completed",output_text});
@@ -114,6 +116,12 @@ try {
     if(req.url().includes("/api/analysis/run/")) runs.push(req.url().split("/").at(-1));
   });
   await page.goto(origin+"fixture");
+  await button("标准解析").waitFor();
+  assert.equal(await button("标准解析").getAttribute("aria-pressed"),"true");
+  assert.ok(!await page.getByRole("checkbox",{name:"图表解读"}).isChecked());
+  await button("深度教学").click();
+  assert.ok(await page.getByRole("checkbox",{name:"图表解读"}).isChecked());
+  await button("标准解析").click();
   const timeout = page.getByLabel("单篇超时（分钟）");
   assert.equal(await timeout.inputValue(),"15");
   await timeout.fill("61");
@@ -161,7 +169,9 @@ try {
   assert.ok(docs.analysis.includes("测试正文") && docs.analysis.includes("主类：测试"));
   await button("打开研读文档").first().waitFor();
   assert.match(sent[0],/## 论文解析/);
-  assert.match(sent[0],/### 图表解读/);
+  assert.doesNotMatch(sent[0],/### 图表解读|### 潜在研究机会|## 摘要中译/);
+  assert.equal(docs.profile,"standard");
+  assert.equal(plans.at(-1).profile,"standard");
   assert.match(sent[0],/当前文献库的一级研究方向/);
   assert.equal(await page.evaluate(()=>window.ws.directions.length),13);
   assert.equal(await page.evaluate(()=>window.ws.directions.at(-1).name),"测试");
@@ -206,6 +216,19 @@ try {
   assert.deepEqual(plans.at(-1).files.map(f=>f.hash),hashes.slice(1));
   assert.equal(await button("允许此篇重新计费").count(),2);
   assert.ok(await page.locator(".at-scroll").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await button("返回调整").click();
+  await button("深度教学").click();
+  await page.getByLabel("仅升级低层级全文稿").check();
+  await button("预览发送内容").click();
+  await button("确认发送 2 份").waitFor();
+  assert.equal(plans.at(-1).profile,"deep");
+  assert.equal(calls,3);
+  await button("确认发送 2 份").click();
+  await page.getByText(/本轮结束。已保存 2 篇/).waitFor();
+  assert.equal(await page.evaluate(()=>window.ws.papers[1].readings[window.ws.papers[1].files[0]].profile),"deep");
+  await button("预览发送内容").click();
+  await page.getByText(/没有可升级的低层级全文稿/).waitFor();
+  assert.equal(calls,5);
   await page.goto(origin+"fixture?version");
   assert.equal(await page.getByLabel("附件版本 Example 1").inputValue(),
     await page.evaluate(()=>window.ws.papers[1].files[1]));
@@ -228,7 +251,7 @@ try {
   assert.equal(await button("确认发送 0 份").count(),0);
   await button("允许此篇重新计费").click();
   await button("确认发送 1 份").waitFor();
-  assert.equal(calls,3);
+  assert.equal(calls,5);
   await button("返回调整").click();
   await page.getByLabel("每篇附加任务").fill("比较所有对照实验");
   await page.locator(".at-options summary").filter({hasText:"编辑精读提示词"}).click();
@@ -245,11 +268,11 @@ try {
   const body=await page.locator(".at-inspect pre").textContent();
   assert.match(body,/## 论文概览[\s\S]*## 论文解析[\s\S]*给出可执行路线[\s\S]*比较所有对照实验/);
   assert.doesNotMatch(body,/摘要中译|图表解读|潜在研究机会|分类建议/);
-  assert.equal(calls,3);
+  assert.equal(calls,5);
   await button("确认发送 1 份").click();
   await page.getByText(/本轮结束。已保存 1 篇/).waitFor();
-  assert.equal(calls,4);
-  assert.equal(sent[3],body);
+  assert.equal(calls,6);
+  assert.equal(sent[5],body);
   assert.equal(plans.at(-1).directions,undefined);
   await page.goto(origin+"fixture");
   await page.getByLabel("跳过已有解析").uncheck();
@@ -258,7 +281,7 @@ try {
   await button("预览发送内容").click();
   await button("确认发送 1 份").click();
   await page.getByText(/本轮结束。已保存 1 篇/).waitFor();
-  assert.equal(calls,5);
+  assert.equal(calls,7);
   assert.equal(runs.at(-1),hashes[2]);
   await page.goto(origin+"fixture?history");
   await button("继续上次的列表").click();
@@ -372,10 +395,17 @@ try {
     const p=window.ws.papers[0],h=p.files[0];
     return [Object.keys(p.briefs[h]).sort(),p.readings[h].analysis];
   }),[["classify","value"],"Full draft"]);
+  await button("导读增强").click();
+  await button("预览发送内容").click();
+  await button("确认发送 1 份文字材料").click();
+  await page.getByText(/本轮结束。已保存 1 篇/).waitFor();
+  assert.equal(plans.at(-1).profile,"digest");
+  assert.equal(sent.at(-1),material);
+  assert.equal(await page.evaluate(()=>window.ws.papers[0].briefs[window.ws.papers[0].files[0]].digest.text.includes("未读全文")),true);
   await button("全文精读").click();
   await button("预览发送内容").click();
   await page.getByText(/全部所选版本均有解析稿/).waitFor();
-  assert.equal(calls,beforeBrief+2);
+  assert.equal(calls,beforeBrief+3);
   await page.evaluate(()=>window.review());
   await page.getByLabel("研究主题",{exact:true}).check();
   await button("保存所选").click();

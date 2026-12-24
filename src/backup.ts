@@ -110,7 +110,7 @@ function validateWorkspace(raw: unknown): Workspace {
     ),"论文研读稿索引错误。");
     if(p.briefs!==undefined)requireValue(record(p.briefs) && Object.entries(p.briefs).every(([hash,entries])=>
       p.files.includes(hash) && record(entries) && Object.entries(entries).every(([mode,r])=>
-        (mode==="classify" || mode==="value") && record(r) && number(r.started) &&
+        (mode==="classify" || mode==="value" || mode==="digest") && record(r) && number(r.started) &&
         [r.id,r.model,r.text].every(v=>typeof v==="string") && (r.reviewed===undefined || typeof r.reviewed==="boolean"))
     ),"轻量分析记录损坏。");
     if(p.labelReviews!==undefined)requireValue(record(p.labelReviews) && Object.entries(p.labelReviews).every(([hash,r])=>
@@ -269,7 +269,7 @@ function validReading(name: string, versions: Set<string>) {
   if(name.startsWith("research/")) return versions.has(name);
   const [paper, hash, ...parts] = name.split("/");
   if (!versions.has(paper + "/" + hash)) return false;
-  return /^(?:history\/[0-9a-f]{64}\/)?(?:abstract|analysis|overview|raw)\.md$/.test(parts.join("/")) ||
+  return /^(?:history\/[0-9a-f]{64}\/)?(?:abstract|analysis|overview|raw|profile)\.md$/.test(parts.join("/")) ||
     /^figures\/[\p{L}\p{N}_-][\p{L}\p{N}._ -]{0,115}\.(?:png|jpe?g|webp|gif)$/iu.test(parts.join("/"));
 }
 

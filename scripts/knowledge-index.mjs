@@ -8,6 +8,7 @@ import { createWriteStream } from "node:fs";
 import { mkdir, readFile, rmdir, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { pdfProfile, profileLabel } from "../src/analysisProfiles.mjs";
 import { labelLines, directionKey, seedDirections, validDirection } from "../src/directionRules.mjs";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
@@ -78,7 +79,7 @@ const schema = `
   CREATE TABLE copies(id TEXT,libraryId TEXT,paperId TEXT,hash TEXT,path TEXT,
     title TEXT,authors TEXT,year TEXT,abstract TEXT,category TEXT,tags TEXT,doi TEXT,
     publication TEXT,arxiv TEXT,pages INTEGER,pdfStatus TEXT,categorySuggested INTEGER,suggestedTags TEXT,
-    primaryVersion INTEGER,browserId TEXT,titleSource TEXT,metadataPatch TEXT,PRIMARY KEY(libraryId,paperId,hash));
+    primaryVersion INTEGER,browserId TEXT,titleSource TEXT,metadataPatch TEXT,analysisProfile TEXT,PRIMARY KEY(libraryId,paperId,hash));
   CREATE INDEX copies_hash ON copies(hash);
   CREATE INDEX copies_id ON copies(id);
   CREATE TABLE pdf_pages(hash TEXT,locator TEXT,text TEXT,PRIMARY KEY(hash,locator));
@@ -161,7 +162,7 @@ function bibliographicRecord(copy, pdf) {
   return [id, libraryId, paperId, hash, path, title || fallback, authors || "", year || "", abstract || "",
     category || "", json(tags || []), doi || "", json(publication), arxiv || "", pdf.pages, pdf.pdfStatus,
     Number(!!copy.categorySuggested), json(copy.suggestedTags || []), Number(!!copy.primaryVersion), copy.browserId || "",
-    title ? copy.titleSource || "catalog" : "filename",copy.metadataPatch || ""];
+    title ? copy.titleSource || "catalog" : "filename",copy.metadataPatch || "",copy.analysisProfile || ""];
 }
 
 async function indexMaterials(root, c, insert) {
@@ -194,8 +195,14 @@ async function indexMaterials(root, c, insert) {
     if (text && text.trim()) add(source, locator, text);
     else if (source === "abstract") add(source, c.abstractSource || "catalog", c.abstract);
   }
+  if (materials.some(m=>m.source==="analysis")) {
+    const file = join(root,...prefix,"profile.md");
+    const marker = await stat(file);
+    const id = marker?.isFile() && marker.size<=64 && (await readFile(file,"utf8")).trim();
+    c.analysisProfile=pdfProfile(id) ? profileLabel(id) : "legacy";
+  }
   for (const guide of c.guides || []) add("guide", guide.url, guide.text);
-  for (const mode of ["classify", "value"]) add(mode, "mirror", c.briefs?.[mode]?.text);
+  for (const mode of ["classify", "value", "digest"]) add(mode, "mirror", c.briefs?.[mode]?.text);
   return materials;
 }
 
@@ -206,7 +213,7 @@ async function populate(root, db, catalog, cache) {
   const paper = db.prepare("INSERT INTO papers VALUES(?,?,?)");
   for (const p of catalog.papers) paper.run(p.id, json(p.hashes), json(p.aliases || []));
   const page = db.prepare("INSERT INTO pdf_pages VALUES(?,?,?)");
-  const copy = db.prepare("INSERT INTO copies VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+  const copy = db.prepare("INSERT INTO copies VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
   const pageText = db.prepare("SELECT locator,text FROM pdf_pages WHERE hash=?");
   const evidence = db.prepare("INSERT INTO evidence VALUES(?,?,?,?,?,?,?,?,?)");
   const card = db.prepare("INSERT INTO cards VALUES(?,?,?,?,?)");
@@ -238,7 +245,7 @@ async function populate(root, db, catalog, cache) {
     card.run(c.id,libraryId,paperId,hash,json(summary));
     if (materials.length) {
       for (const row of extractEvidence(c,materials,pageText.all(hash))) {
-        const entry={id:c.id,libraryId,paperId,hash,title:summary.title,...row};
+        const entry={id:c.id,libraryId,paperId,hash,title:summary.title,analysisProfile:projected.analysisProfile,...row};
         evidence.run(c.id,libraryId,paperId,hash,row.key,row.kind,row.verification,row.source,json(entry));
       }
     }

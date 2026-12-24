@@ -29,7 +29,7 @@ try {
     });
     const args = [id,paper,hash];
     const docs = await r.readReading(...args);
-    const initial = await r.writeReading(...args, {...docs, analysis:"# Initial",raw:"Original"});
+    const initial = await r.writeReading(...args, {...docs, analysis:"# Initial",raw:"Original",profile:"standard"});
     await r.saveFigure(...args, "图1.png", new Blob(["image"]));
     Object.assign(window,{r,s,args,initial});
     return {id, hash, paper, rev: initial.revision};
@@ -40,7 +40,7 @@ try {
   const result = await page.evaluate(async () => {
     const message = await r.writeReading(...args,initial).then(()=>"unexpected", e=>e.message);
     const docs = await r.readReading(...args);
-    const updated = await r.writeReading(...args,{...docs,analysis:"# Final"});
+    const updated = await r.writeReading(...args,{...docs,analysis:"# Final",profile:"deep"});
     return [message,docs.revision,updated.revision];
   });
   assert.match(result[0], /重新载入/);
@@ -52,8 +52,8 @@ try {
     const run=async()=>syncMissingReadings(args[0],await s.openWorkspace(),f=>s.updateWorkspace(f),new AbortController().signal);
     const first=await run();
     const doc=(await s.openWorkspace()).papers[0].readings[args[2]];
-    return [first,doc.analysis,doc.raw,await run()];
-  }),[1,"# Final",undefined,0]);
+    return [first,doc.analysis,doc.raw,doc.profile,await run()];
+  }),[1,"# Final",undefined,"deep",0]);
   await page.context().setOffline(true);
   assert.deepEqual(await page.evaluate(async () => {
     const cached = await r.readReading(...args);
@@ -86,13 +86,13 @@ try {
   assert.notEqual(restored,id);
   assert.equal(await readFile(join(temp,restored,"ideas",idea.id+".md"),"utf8"),"# 修订");
   const newFolder = join(temp,restored,paper,"readings",hash);
-  for (const name of ["analysis.md","raw.md","history/"+result[1]+"/analysis.md","figures/图1.png"])
+  for (const name of ["analysis.md","raw.md","profile.md","history/"+result[1]+"/profile.md","history/"+result[1]+"/analysis.md","figures/图1.png"])
     assert.deepEqual(await readFile(join(folder,name)), await readFile(join(newFolder,name)));
   // Clear an explicitly discarded version, even when every paper is indexed.
   await mkdir(join(temp,id,".analysis"),{recursive:true});
   await writeFile(join(temp,id,".analysis","discarded-readings.json"),
     JSON.stringify([{paper,hash,revision:result[2]}]));
-  for(const name of ["abstract","overview","analysis","raw"]) await unlink(join(folder,name+".md"));
+  for(const name of ["abstract","overview","analysis","raw","profile"]) await unlink(join(folder,name+".md"));
   assert.deepEqual(await page.evaluate(async()=>{
     const {syncMissingReadings}=await import("/src/readingIndex.ts");
     const run=()=>s.readLibrary(args[0]).then(ws=>syncMissingReadings(args[0],ws,f=>s.modifyLibrary(args[0],f),new AbortController().signal));

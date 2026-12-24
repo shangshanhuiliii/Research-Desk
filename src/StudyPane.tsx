@@ -1,4 +1,5 @@
-﻿import {
+﻿import { profileLabel } from "./analysisProfiles.mjs";
+import {
   useCallback, useEffect, useLayoutEffect, useRef, useState,
   type CSSProperties, type ReactNode,
 } from "react";
@@ -336,7 +337,7 @@ export default function StudyPane({
           </> : mode==="guide" ? <GuidePane notes={guides}/> : mode === "topics" ? <>
             <ResearchNotes key={hash} {...{ws,paper,libraryId,hash,change,notify,onCite}} analysis={docs?.analysis || ""}/>
             <button onClick={onRead} className="study-primary">查看完整解析 <ArrowRight /></button>
-          </> : docs?.analysis ? show(docs.analysis) : !working && (
+          </> : docs?.analysis ? <><small>{profileLabel(docs.profile)}</small>{show(docs.analysis)}</> : !working && (
             <div className="study-empty">
               <BookOpen /><h2>为这篇论文添加解析</h2>
               <p>选择本地 Markdown 文件，检查内容后保存。每个 PDF 版本单独保留研读稿。</p>
