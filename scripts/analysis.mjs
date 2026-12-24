@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { profiles, pdfProfile } from "../src/analysisProfiles.mjs";
 import { readAnalysisResponse } from "./analysis-response.mjs";
 import { Agent } from "undici";
+import { arxivId } from "../src/arxiv.mjs";
 import { checkAnalysis } from "../src/analysisQuality.mjs";
 import { splitAnalysis } from "../src/analysisMarkdown.mjs";
 import { directionPrompt, proposedDirection, directionKey, validDirection, labelLines } from "../src/directionRules.mjs";
@@ -143,9 +144,61 @@ function extendDirections(plan, record) {
   record.addedDirection = name;
 }
 
+// Freeze the delivery on a per-attachment basis. Older clients only send PDF.
+function delivery(file, choice) {
+  const { inputKind="pdf", inputHash, imagePages, arxiv }=file;
+  if (!["text","illustrated","pdf","arxiv"].includes(inputKind) ||
+      (choice==="auto" ? inputKind==="arxiv" : (choice??"pdf")!==inputKind))
+    throw invalid("预览与所选输入方式不一致。");
+  if (inputKind==="arxiv") {
+    if (typeof arxiv!=="string" || !/^\d{4}\.\d{4,5}v[1-9]\d{0,5}$/.test(arxiv) || !arxivId(arxiv))
+      throw invalid("请先核对 arXiv 版本编号。");
+    return {inputKind,arxiv};
+  }
+  if (inputKind==="pdf") return {inputKind};
+  if (typeof inputHash!=="string" || !sha.test(inputHash)) throw invalid("缺少逐页全文指纹。");
+  if (inputKind==="text")return {inputKind,inputHash};
+  if (!Array.isArray(imagePages) || !imagePages.length || imagePages.length>3 ||
+      imagePages.some((n,i)=>!Number.isInteger(n) || n<1 || n>file.pages || (i && n<=imagePages[i-1])))
+    throw invalid("请检查预览中的原文图页。");
+  return {inputKind,inputHash,imagePages};
+}
+
+async function appendMaterial(req, file, content) {
+  if (req.method!=="POST")throw invalid("请按预览提交论文材料。");
+  if (file.inputKind==="arxiv") {
+    const payload=await readJson(req,1024,"链接信息过长。");
+    if(payload?.arxiv!==file.arxiv)throw invalid("arXiv 版本已变化，请重新预览。");
+    // Never pass through an arbitrary URL or silently upload a local file.
+    content.push({type:"input_file",file_url:"https://arxiv.org/pdf/"+file.arxiv});
+    return;
+  }
+  const payload=await readJson(req,file.imagePages?24*1024*1024:6*1024*1024,"单篇材料过大，未发送。");
+  if(typeof payload?.text!=="string" || !payload.text.startsWith("[PDF 第 1 页]\n") ||
+      payload.text.length>1_000_000 || hashOf(payload.text)!==file.inputHash)
+    throw invalid("逐页文字与预览不一致，请重新预览。");
+  content.push({type:"input_text",text:payload.text});
+  if (!file.imagePages) {
+    if(payload.images!==undefined)throw invalid("逐页全文不附带页图。");
+    return;
+  }
+  if (!Array.isArray(payload.images) || payload.images.length!==file.imagePages.length)
+    throw invalid("图页数量有变化，请重新预览。");
+  for(const [i,image] of payload.images.entries()) {
+    if(image?.page!==file.imagePages[i] || typeof image.url!=="string" ||
+        !/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+=*$/.test(image.url))
+      throw invalid("原文页图与预览不符，请重新预览。");
+    content.push({type:"input_text",text:"[PDF 第 "+image.page+" 页原图]"},
+      {type:"input_image",image_url:image.url});
+  }
+}
+
 async function preview(input) {
   const { files, libraryId, prompt, model, limit, mode, timeoutMinutes = 15 } = input;
   if (mode !== undefined && !["classify","value","digest"].includes(mode)) throw invalid("未知的解析模式。");
+  const {inputChoice}=input;
+  if (inputChoice!==undefined && (mode || !["auto","text","illustrated","pdf","arxiv"].includes(inputChoice)))
+    throw invalid("输入方式无效。");
   const profile=input.profile ?? mode;
   if ((mode && profile!==mode) || (!mode && profile!==undefined && !pdfProfile(profile)))
     throw invalid("解析层级与发送材料不匹配。");
@@ -187,17 +240,17 @@ async function preview(input) {
       && past.find(r => r.hash === file.hash && r.mode === mode)?.id === last.id;
     list.set(file.hash, {
       hash: file.hash, pages: file.pages, previous: last?.id, status: last?.status,
-      ...(mode && {inputHash:file.inputHash}),
+      ...(mode ? {inputHash:file.inputHash} : delivery(file,inputChoice)),
       running, retryable, blocked: running || Boolean(last && file.repeat !== last.id),
     });
   }
   const ticket = randomUUID();
   const plan = {
-    path, base, prompt, directions, aliasKeys, model, mode, version, limit, timeoutMinutes, profile, maxOutputTokens, stream,
+    path, base, prompt, directions, aliasKeys, model, mode, inputChoice, version, limit, timeoutMinutes, profile, maxOutputTokens, stream,
     files: list, cache, sources, consecutiveIssues: 0, inFlight: 0, expires: Date.now() + ttl,
   };
   tickets.set(ticket, plan);
-  return { ticket, mode, profile, maxOutputTokens, stream, endpoint: base + "/responses", model, version, prompt: initialPrompt, directions, limit, timeoutMinutes, files: [...list.values()] };
+  return { ticket, mode, inputChoice, profile, maxOutputTokens, stream, endpoint: base + "/responses", model, version, prompt: initialPrompt, directions, limit, timeoutMinutes, files: [...list.values()] };
 }
 
 async function bytes(req) {
@@ -231,6 +284,8 @@ async function run(req, res, ticket, hash) {
       if(typeof payload?.text!=="string" || !payload.text.trim() || hashOf(payload.text)!==file.inputHash)
         throw invalid("材料与预览不一致，请重新预览。");
       content.push({type:"input_text",text:payload.text});
+    } else if (file.inputKind!=="pdf") {
+      await appendMaterial(req,file,content);
     } else {
       if(req.method!=="PUT") throw invalid("全文精读须提交 PDF。");
       const pdf = await bytes(req);
@@ -253,7 +308,10 @@ async function run(req, res, ticket, hash) {
     const record = {
       id: randomUUID(), started: Date.now(), version, model, hash, pages: file.pages, timeoutMinutes: plan.timeoutMinutes,
       profile:plan.profile, maxOutputTokens:plan.maxOutputTokens, stream:plan.stream,
-      ...(mode && {mode,inputHash:file.inputHash}),
+      ...(mode ? {mode,inputHash:file.inputHash} : {
+        inputChoice:plan.inputChoice ?? "pdf", inputKind:file.inputKind, inputHash:file.inputHash,
+        arxiv:file.arxiv, imagePages:file.imagePages,
+      }),
       ...(directions && { directions, promptHash: hashOf(prompt) }),
       status: "review", error: "发送结果待核查，请先核对网关。", seconds: 0,
     };

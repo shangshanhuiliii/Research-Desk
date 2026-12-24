@@ -1,5 +1,9 @@
 # 研读台架构导读
 
+## 逐篇解析
+
+[输入选择](src/analysisInput.ts) 按附件选择带页码的正文、正文加页图、PDF 或带版本的 arXiv 链接。[解析任务](src/AnalysisTasks.tsx) 独立选择生成深度、核对材料并签发预览请求。[解析服务](scripts/analysis.mjs) 限定每篇的发送方式和输出上限。具体规则见 [AI 解析流程](docs/architecture/AI解析流程.md)。
+
 ## Agent 本机知识库
 
 从 [知识库结构](docs/architecture/本机知识库.md) 了解版本归组、同步边界和索引格式。前端 knowledgeSync 从已保存的工作空间生成投影，knowledge-mirror 按库保存。knowledge-catalog 核验附件，knowledge-build 与 knowledge-index 生成分代资料。research 命令和 knowledge-service 复用 knowledge-query 的只读查询。索引维护与查询权限分开。

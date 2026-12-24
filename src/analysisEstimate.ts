@@ -1,5 +1,6 @@
 import type {Receipt} from "./analysisClient";
-import {pdfProfile,profiles,type Profile} from "./analysisProfiles.mjs";
+import type {Delivery} from "./analysisInput";
+import {profiles,type Profile} from "./analysisProfiles.mjs";
 
 function duration(seconds:number) {
   const min=Math.ceil(seconds/60);
@@ -8,13 +9,14 @@ function duration(seconds:number) {
 }
 function tokens(n:number) { return Math.round(n).toLocaleString(); }
 
-// Keep full-PDF and text-only traffic separate. Prefer the exact template,
+// Keep delivery methods separate, including older PDF-only receipts. Prefer the exact template,
 // then the same preset. Never treat the maximum output as measured usage.
-export function estimate(history:Receipt[], model:string, profile:Profile, version:string, count:number, concurrency:number) {
+export function estimate(history:Receipt[], model:string, profile:Profile, version:string, count:number, concurrency:number, delivery?:Delivery|"mixed") {
   if (!count) return "";
   const cap=profiles[profile].cap;
   const budget="本轮最多输出 "+tokens(count*cap)+" Token";
-  const valid=history.filter(r=>r.status==="completed" && r.seconds>0 && r.model===model &&
+  if(delivery==="mixed")return budget+"。不同输入方式混合，本轮不合并估算等待时间。";
+  const valid=history.filter(r=>(delivery ? !r.mode && (r.inputKind??"pdf")===delivery : !!r.mode) && r.status==="completed" && r.seconds>0 && r.model===model &&
     Number(r.usage?.input_tokens)>0 && Number(r.usage?.output_tokens)>0);
   const exact=valid.filter(r=>r.version===version && r.profile===profile);
   const matching=valid.filter(r=>r.profile===profile);
@@ -27,11 +29,5 @@ export function estimate(history:Receipt[], model:string, profile:Profile, versi
       duration(per*Math.ceil(count/parallel))+" · 输入 "+tokens(count*mean(sample,r=>r.usage!.input_tokens!))+
       " / 输出 "+tokens(count*Math.min(cap,mean(sample,r=>r.usage!.output_tokens!)))+" Token。"+budget+"。";
   }
-  const pdf=valid.filter(r=>!r.mode).slice(0,60);
-  if (pdfProfile(profile) && pdf.length>=3) {
-    return "此层级样本不足。同模型最近 "+pdf.length+" 次全文请求平均 "+Math.round(mean(pdf,r=>r.seconds))+
-      " 秒/篇。按原速度约 "+duration(mean(pdf,r=>r.seconds)*Math.ceil(count/parallel))+
-      "，输入约 "+tokens(count*mean(pdf,r=>r.usage!.input_tokens!))+" Token。仅作参照，未计入层级差异。"+budget+"。";
-  }
-  return budget+"。同模型同层级至少需要 3 次有用量的成功记录才能估算耗时。";
+  return budget+"。同模型、同层级、同输入方式至少需要 3 次有用量的成功记录才能估算耗时。";
 }

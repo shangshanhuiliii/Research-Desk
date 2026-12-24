@@ -20,8 +20,9 @@ globalThis.fetch=async(url,init)=>{
   assert.equal(url,"http://127.0.0.1:3425/v1/responses");
   const {model,input}=JSON.parse(init.body);
   const pdf=input[0].content.some(item=>item.type==="input_file");
+  const paged=input[0].content[0].text?.startsWith("[PDF 第 1 页]");
   requests.push({pdf,input,model});
-  return Response.json({model,status:"completed",usage:{input_tokens:23,output_tokens:12},output_text:pdf?
+  return Response.json({model,status:"completed",usage:{input_tokens:23,output_tokens:12},output_text:pdf||paged?
     "论文原题：Action Repair\n## 摘要中译\n测试摘要\n## 论文概览\n研究失败任务的恢复。\n## 论文解析\n### 失败恢复\n示例操作 $4/10=40$ 个百分点 [图 2 · 第 1 页](#page=1 \"chart text\")\n### 分类建议\n主类：机器人运动控制\n研究主题：任务重试、状态还原\n核心问题：发生中断，如何恢复？\n技术机制：任务回退\n研究环境：浏览器\n评测平台：ExampleBench\n关联方向：状态追踪、环境、仿真与世界模型、部署、成本与安全；自测、组合\n研究类型：消融实验":
     "### 对比结果\n模拟分析。证据来自第一份材料 [1]，需要进一步验证。"});
 };
@@ -41,7 +42,7 @@ try {
   await upload.setFiles(await Promise.all(names.map(async title=>{
     const pdf=await PDFDocument.create();
     pdf.setTitle(title);pdf.setAuthor("Test author");
-    pdf.addPage().drawText("Abstract\n"+title+" for GUI systems. Human oversight in navigation tasks.\n1 Introduction\nRecovery test.");
+    pdf.addPage().drawText("Abstract\n"+title+" for GUI systems. Human oversight in navigation tasks.\n1 Introduction\nRecovery test.",{x:40,y:740,size:12});
     return {name:title+".pdf",mimeType:"application/pdf",buffer:Buffer.from(await pdf.save())};
   })));
   await page.getByText(/已导入 6 篇/).first().waitFor();
@@ -97,12 +98,16 @@ try {
   assert.equal(requests.length,0);
   await desk.locator(".ai-tool-main").click();
   const tasks=page.locator(".analysis-tasks");
+  assert.equal(await button("标准解析",tasks).getAttribute("aria-pressed"),"true");
+  assert.equal(await button("智能选择",tasks).getAttribute("aria-pressed"),"true");
   await button("预览发送内容",tasks).click();
   assert.equal(requests.length,0);
-  await button("确认发送 1 份 PDF",tasks).click();
+  await button("确认发送 1 份论文材料",tasks).click();
   await tasks.getByText(/已保存 1 篇/).first().waitFor();
   await button("关闭解析任务").click();
-  assert(requests.length===1&&requests[0].pdf);
+  assert.equal(requests.length,1);
+  assert(requests[0].input[0].content.every(item=>item.type==="input_text"));
+  assert.match(requests[0].input[0].content[0].text,/^\[PDF 第 1 页\][\s\S]*Action Repair/);
   const status=desk.getByLabel("处理状态");
   await status.selectOption({label:"L2 标准解析"});
   assert.equal(await desk.locator(".ai-paper").count(),1);

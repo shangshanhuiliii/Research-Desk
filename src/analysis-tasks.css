@@ -177,6 +177,18 @@
   padding: 14px 0;
   border-block: 1px solid var(--line);
 }
+.analysis-tasks .at-heading,
+.analysis-tasks .at-delivery { display:flex; flex-wrap:wrap; gap:6px 12px; align-items:center; }
+.analysis-tasks .at-heading { justify-content:space-between; }
+.analysis-tasks .at-input { display:grid; gap:9px; padding-top:14px; border-top:1px solid var(--line); }
+.analysis-tasks .at-input .at-presets button { flex-basis:116px; min-height:36px; }
+.analysis-tasks .at-delivery { margin:8px 0; color:var(--accent); }
+.analysis-tasks .at-material-info b { color:var(--accent); }
+.analysis-tasks .at-material-info button { margin-top:6px; padding:4px 8px; font-size:12px; }
+.analysis-tasks .at-material > div { display:flex; gap:8px; flex-wrap:wrap; }
+.analysis-tasks .at-material figure { flex:1 1 100px; margin:8px 0 0; min-width:0; text-align:center; font-size:12px; }
+.analysis-tasks .at-material img { width:100%; border:1px solid var(--line); }
+.analysis-tasks .at-material pre { max-height:260px; }
 .analysis-tasks .at-levels {
   display: grid;
   grid-template-columns: repeat(4,minmax(0,1fr));

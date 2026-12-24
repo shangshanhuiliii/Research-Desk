@@ -27,11 +27,19 @@ function emptySection(text) {
 // The new prompt asks for an original title before any Markdown section.
 // Older drafts sometimes name the paper explicitly in the opening paragraph.
 function declaredTitle(text, analysis, requireTitle) {
-  const first = text.trimStart().replace(/^`{3}(?:md|markdown)?\s*/i,"").split(/\r?\n/,1)[0].trim();
+  const [first,...lines] = text.trimStart().replace(/^`{3}(?:md|markdown)?\s*/i,"").split(/\r?\n/,4);
   const title = /^(?:#{1,4}\s*)?[*\s]*论文原题[*\s]*[：:](.*)$/.exec(first)
     ?? (!requireTitle && /^(?:#{1,4}[ \t]*)?[* \t]*(?:论文)?(?:题名|标题|题目|title)\**(?:[：:]|为|[ \t]+)[ \t]*([^\n，。]+)/im.exec(analysis.slice(0, 700)));
   if (!title) return "";
-  const value = title[1].replace(/[*_`]/g, "").trim();
+  let value = title[1].replace(/[*_`]/g, "").trim();
+  if (!value) {
+    // A label-only first line may precede the title. Never consume a section
+    // heading or skip over it looking for a plausible title in the answer.
+    const next=lines.find(line=>line.trim())?.trim() || "";
+    if (/^(?:#|>|[-+*]\s|`{3}|~{3})/.test(next)) return "";
+    value=next.replace(/[*_`]/g,"").trim();
+    if (/^(?:论文概览|论文解析|摘要中译|中文摘要|分类建议)[：:]?$/.test(value))return "";
+  }
   return value.match(/^《([^》]+)》/)?.[1] ?? value;
 }
 

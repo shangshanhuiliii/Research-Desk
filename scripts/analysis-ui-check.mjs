@@ -5,10 +5,15 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { createServer } from "vite";
 import { chromium } from "playwright-core";
+import { PDFDocument } from "pdf-lib";
 import { handleAnalysis } from "./analysis.mjs";
 import { handleReadings } from "./readings.mjs";
 
 const library = randomUUID(), safetyLibrary = randomUUID();
+const sample=await PDFDocument.create();
+for(const n of [1,2,3,4])sample.addPage([280,390]).drawText("Figure "+n,{x:20,y:310,size:16});
+const encoded=await sample.saveAsBase64();
+const inputsLibrary=randomUUID();
 const harness = `
   import "/src/base.css";
   import {createRoot} from "react-dom/client";
@@ -17,14 +22,20 @@ const harness = `
   import LabelReview from "/src/LabelReview.tsx";
   import BriefResults from "/src/BriefResults.tsx";
   const params = new URLSearchParams(location.search), safety = params.has("safety");
-  const libraryId = safety ? "${safetyLibrary}" : "${library}", ws = {papers:[],files:{},reading:{}};
+  const inputs=params.has("inputs");\n  const libraryId = inputs?"${inputsLibrary}":safety ? "${safetyLibrary}" : "${library}", ws = {papers:[],files:{},reading:{}};
   window.ws = ws;
   for(let i=0; i<(safety?5:3); i++){
-    const pdf = new Blob(["%PDF-1.7 fixture"+(safety?"-safety":"")+i]);
+    const pdf = inputs&&i===1 ? new Blob([Uint8Array.from(atob("${encoded}"),c=>c.charCodeAt(0))]) : new Blob(["%PDF-1.7 fixture"+(safety?"-safety":"")+i]);
     const hash = await digest(pdf);
     await verifyAndStoreFile(libraryId,hash,pdf);
     ws.papers.push({id:String(i),title:"Example "+i, abstract:"Author abstract "+i, files:[hash]});
     ws.files[hash]={name:"sample-"+i+".pdf",hash,pages:1};
+  }
+  if(inputs){
+    const [one,two]=ws.papers.map(p=>ws.files[p.files[0]]);
+    const heading="Example 0. The original study text with enough readable words for testing the title and methods. ";
+    Object.assign(one,{indexing:"ready",texts:[heading.repeat(12)+"\\n1\\n2\\n3\\n4\\n5\\n6\\n7\\n8\\n9\\n10\\n11\\n12\\n"+"\\uE000".repeat(7)+"\\narXiv:2412.12345v2 [cs.AI]"],arxiv:"2412.12345"});
+    Object.assign(two,{indexing:"ready",pages:4,texts:[heading.replace("Example 0","Example 1"),"",heading+"Table 1. Comparative results",heading+"Ablation study"]});
   }
   if (params.has("brief")) {
     const p=ws.papers[0], hash=p.files[0];
@@ -75,12 +86,17 @@ const server = await createServer({
   }],
 });
 let browser, release, calls=0, recoveredGateway=false;
-const sent=[];
+const sent=[], deliveries=[];
 const original = globalThis.fetch;
 globalThis.fetch = async (url, init) => {
   assert.equal(url,"http://127.0.0.1:3425/v1/responses");
   const { model,input } = JSON.parse(init.body);
   const content=input[0].content;
+  if (model==="fixture/materials"){
+    deliveries.push(content);
+    const i=deliveries.length-1;
+    return Response.json({model,status:"completed",output_text:"论文原题：\nExample "+i+"\n## 论文概览\n模拟概览\n## 论文解析\n模拟方法"});
+  }
   if(content[0].type==="input_text"){
     calls++;
     assert.deepEqual(content.map(x=>x.type),["input_text","input_text"]);
@@ -416,6 +432,63 @@ try {
     const p=window.ws.papers[0];
     return [p.category,p.tags,p.briefs[p.files[0]].classify.reviewed];
   }),["已确认分类",["user tag","界面元素"],true]);
+  await page.goto(origin+"fixture?inputs");
+  assert.equal(await button("标准解析").getAttribute("aria-pressed"),"true");
+  assert.equal(await button("智能选择").getAttribute("aria-pressed"),"true");
+  await page.getByLabel("Responses 模型").fill("fixture/materials");
+  await page.getByLabel("本轮请求上限").fill("3");
+  await button("逐页全文").click();
+  await button("深度教学").click();
+  assert.equal(await button("逐页全文").getAttribute("aria-pressed"),"true");
+  await button("预览发送内容").click();
+  await button("确认发送 1 份").waitFor();
+  assert.equal(plans.at(-1).profile,"deep");
+  assert.equal(plans.at(-1).files[0].inputKind,"text");
+  assert.equal(await page.getByText("材料不符",{exact:true}).count(),2);
+  await button("返回调整").click();
+  await button("arXiv 在线读取").click();
+  await button("预览发送内容").click();
+  await button("确认发送 1 份").waitFor();
+  await page.getByText("https://arxiv.org/pdf/2412.12345v2",{exact:true}).waitFor();
+  assert.equal(plans.at(-1).files[0].arxiv,"2412.12345v2");
+  await button("返回调整").click();
+  await button("完整 PDF").click();
+  await button("预览发送内容").click();
+  await button("确认发送 3 份").waitFor();
+  assert.ok(plans.at(-1).files.every(f=>f.inputKind==="pdf"));
+  await button("返回调整").click();
+  await button("全文＋关键页图").click();
+  await button("预览发送内容").click();
+  await button("确认发送 2 份").waitFor();
+  assert.deepEqual(plans.at(-1).files[1].imagePages,[2,3,4]);
+  await button("返回调整").click();
+  await button("标准解析").click();
+  await button("智能选择").click();
+  await page.setViewportSize({width:390,height:800});
+  assert.ok(await page.locator(".at-scroll").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await button("预览发送内容").click();
+  await button("确认发送 3 份").waitFor();
+  assert.deepEqual(plans.at(-1).files.map(f=>f.inputKind),["text","illustrated","pdf"]);
+  assert.deepEqual(plans.at(-1).files[1].imagePages,[2]);
+  assert.match(plans.at(-1).prompt,/同一行|不在冒号后换行/);
+  assert.match(plans.at(-1).prompt,/单项增益/);
+  assert.match(plans.at(-1).prompt,/唯一定位/);
+  await button("核对发送材料").nth(1).click();
+  const picture=page.getByAltText("随全文发送的第 2 页");
+  await picture.waitFor();
+  const url=await picture.getAttribute("src");
+  assert.match(url,/^data:image\/jpeg;base64,/);
+  assert.ok(await page.locator(".at-scroll").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  assert.equal(deliveries.length,0);
+  await button("确认发送 3 份").click();
+  await page.getByText(/本轮结束。已保存 3 篇/).waitFor();
+  assert.equal(deliveries.length,3);
+  assert.deepEqual(deliveries[0].map(i=>i.type),["input_text","input_text"]);
+  assert.match(deliveries[0][0].text,/^\[PDF 第 1 页\]\nExample 0/);
+  assert.equal(deliveries[1][2].image_url,url);
+  assert.ok(deliveries[2][0].file_data.startsWith("data:application/pdf;base64,"));
+  assert.ok(await page.evaluate(()=>window.ws.papers.every(p=>p.readings[p.files[0]].profile==="standard")));
+  console.log("OK: separate depth/input, smart per-file selection, mobile, image preview matches actual JPEG, model title on next line");
   console.log("OK: text-only preview, private notes excluded, independent results, reviewed tags and Markdown export");
   console.log("OK: isolated UI, quality pause, explicit retry, selection, preview invalidation, explicit resume, manual start, pause, parallel resume, templates, extra task, edition, skip, repeat guard, prompt parity, reader link");
 } finally {

@@ -312,6 +312,47 @@ try {
       assert.equal(got.status,"completed");
     }else assert.notEqual(got.status,"completed");
   }
+  // A changed file type, page list or version must not reach the gateway.
+  fail=false;
+  const body="[PDF 第 1 页]\nExample title and full text";
+  const inputHash=digest(body);
+  const modern={...plan,libraryId:randomUUID(),profile:"standard",inputChoice:"auto",limit:2,
+    files:[{...files[0],inputKind:"text",inputHash},{...files[1],inputKind:"illustrated",inputHash,imagePages:[1]}]};
+  await call("preview",{...modern,inputChoice:"pdf"},400);
+  await call("preview",{...modern,inputChoice:"auto",files:[files[0],{...files[1],inputKind:"arxiv",arxiv:"2412.12345v1"}]},400);
+  await call("preview",{...modern,files:[files[0],{...modern.files[1],imagePages:[2]}]},400);
+  const mixedInputs=await call("preview",modern);
+  assert.deepEqual(mixedInputs.files.map(f=>f.inputKind),["text","illustrated"]);
+  const beforeChange=calls.length;
+  await call(route(mixedInputs.ticket,0),{text:body+" change"},400);
+  await call(route(mixedInputs.ticket,0),pdfs[0],400);
+  await call(route(mixedInputs.ticket,0),{text:body,images:[]},400);
+  await call(route(mixedInputs.ticket,1),{text:body,images:[{page:2,url:"data:image/jpeg;base64,/9j/AA=="}]},400);
+  await call(route(mixedInputs.ticket,1),{text:body,images:[{page:1,url:"https://example.org/"}]},400);
+  assert.equal(calls.length,beforeChange);
+  replyText=answer;
+  const delivered=await call(route(mixedInputs.ticket,0),{text:body});
+  assert.equal(delivered.inputKind,"text");
+  assert.equal(delivered.mode,undefined);
+  assert.equal(delivered.status,"completed");
+  assert.deepEqual(calls.at(-1).body.input[0].content,[{type:"input_text",text:body},{type:"input_text",text:prompt}]);
+  const url="data:image/jpeg;base64,/9j/AA==";
+  const visual=await call(route(mixedInputs.ticket,1),{text:body,images:[{page:1,url}]});
+  assert.deepEqual(visual.imagePages,[1]);
+  assert.deepEqual(calls.at(-1).body.input[0].content,[{type:"input_text",text:body},
+    {type:"input_text",text:"[PDF 第 1 页原图]"},{type:"input_image",image_url:url},{type:"input_text",text:prompt}]);
+  const newKind=await call("preview",{...modern,inputChoice:"pdf",files});
+  assert.ok(newKind.files.every(f=>f.blocked));
+  const linkPlan=arxiv=>({...plan,profile:"deep",inputChoice:"arxiv",libraryId:randomUUID(),files:[{...files[0],inputKind:"arxiv",arxiv}]});
+  for(const value of ["2412.12345","2412.12345v0","https://example.org/","2412.12345v1?a=2"])
+    await call("preview",linkPlan(value),400);
+  const pinned=await call("preview",linkPlan("2412.12345v1"));
+  await call(route(pinned.ticket,0),{arxiv:"2412.12345v2"},400);
+  const linked=await call(route(pinned.ticket,0),{arxiv:"2412.12345v1"});
+  assert.equal(linked.arxiv,"2412.12345v1");
+  assert.equal(calls.length,beforeChange+3);
+  assert.deepEqual(calls.at(-1).body.input[0].content,[{type:"input_file",file_url:"https://arxiv.org/pdf/2412.12345v1"},{type:"input_text",text:prompt}]);
+  console.log("OK: mixed material preview, text integrity, fixed image pages, pinned URL, duplicate guard across inputs");
   console.log("OK: profile ceilings, streamed text, interrupted stream, single dispatch");
   console.log("OK: text-only preview binding, per-mode deduplication and Markdown output");
   console.log("OK: timeout settings, mixed failure pause, manual recovery, simulated gateway, raw PDF, receipt recovery, quota, stale preview, library isolation, directions 12→13, incomplete and invalid replies, ticket isolation, stable duplicate checks, local aliases, 286 dispatches with rolling expiry");

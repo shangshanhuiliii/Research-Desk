@@ -2,25 +2,27 @@ import { pdfProfile, type Profile } from "./analysisProfiles.mjs";
 import type { BriefMode, Change, Paper, Workspace } from "./model";
 import { guideText } from "./noteSources";
 import { originalAbstract } from "./summaryPreview";
-import { getLibraryFile } from "./storage";
+import { inputPayload, type InputChoice, type InputPlan, type Prepared } from "./analysisInput";
 import { indexReading } from "./readingIndex";
 import { readReading, writeReading } from "./readingFiles";
 import { proposedDirection } from "./directionRules.mjs";
 import { checkAnalysis, type AnalysisIssue } from "./analysisQuality.mjs";
 import { splitAnalysis } from "./analysisMarkdown.mjs";
 
-export type FilePlan = {
+export type FilePlan = Partial<InputPlan> & {
   hash: string; pages: number; previous?: string;
   blocked: boolean; running?:boolean; retryable?:boolean; status?: Receipt["status"];
 };
 export type Preview = {
+  inputChoice?:InputChoice;
   profile:Profile; maxOutputTokens:number; stream:boolean;
   mode?:BriefMode;
   directions?:string[];
   ticket: string; endpoint: string; model: string; prompt: string;
   version: string; limit: number; timeoutMinutes: number; files: FilePlan[];
 };
-export type Receipt = {
+export type Receipt = Partial<InputPlan> & {
+  inputChoice?:InputChoice;
   profile?:Profile; maxOutputTokens?:number; stream?:boolean;
   headersSeconds?:number; firstTextSeconds?:number; textSeconds?:number; charactersPerSecond?:number;
   mode?:BriefMode;
@@ -117,17 +119,27 @@ export async function saveBrief(
   return {status:"已完成",reason:mode==="classify"?"可在 Atlas 审核分类建议。":"在论文概览查看或导出 Markdown。"};
 }
 
+// A previously rejected label-only line can be checked locally. Do not
+// promote failed, mismatched or truncated replies or mutate the original receipt.
+export function recoverTitle(record:Receipt,source:ReturnType<typeof localSource>) {
+  return record.status==="review" && record.issue==="identity" && !!record.text &&
+    record.error?.startsWith("未返回可核对的论文原题") && !!source.firstPage.trim() &&
+    !checkAnalysis(record.text,{...source,requireTitle:true});
+}
+
 // Keep the revision read before contacting the model. Editors can update notes
 // while the PDF is being read, in which case the raw reply remains recoverable.
 export async function saveAnalysis(
   library: string, ws: Workspace, change: Change, hash: string, paperId: string,
-  source: { ticket: string } | { receipt: string; missingOnly?: boolean },
+  source: { ticket: string; prepared:Prepared; paused:()=>boolean } | { receipt: string; missingOnly?: boolean },
   onHalt?: () => void,
 ) {
   const paper = ws.papers.find(p => p.id === paperId && p.files.includes(hash));
   if (!paper) throw new Error("此版本的附件已不在原文献库中。");
+  const material = "ticket" in source ? await inputPayload(library,hash,source.prepared) : undefined;
   const previous = await readReading(library, paperId, hash);
   if (previous.offline) throw new Error("请先恢复研读服务。");
+  if ("ticket" in source && source.paused())return {status:"已暂停",reason:"未发送。"};
   const missingOnly = "receipt" in source && source.missingOnly;
   if (missingOnly && previous.revision) {
     // A page may have closed between the disk write and the browser index update.
@@ -137,14 +149,16 @@ export async function saveAnalysis(
     return {status:"已同步", reason:""};
   }
   const record = "ticket" in source
-    ? await analysisApi<Receipt>("run/" + source.ticket + "/" + hash, await getLibraryFile(library, hash))
+    ? await analysisApi<Receipt>("run/" + source.ticket + "/" + hash, material!)
     : await analysisApi<Receipt>("history/" + library + "/" + source.receipt);
   if (record.mode) throw Error("轻量分析不能覆盖全文精读稿。");
   if (record.halted) onHalt?.();
-  if (record.status !== "completed" || record.hash !== hash || !record.text?.trim())
+  const local=localSource(ws,paperId,hash);
+  const recheck="receipt" in source && recoverTitle(record,local);
+  if ((!recheck && record.status !== "completed") || record.hash !== hash || !record.text?.trim())
     return { status: record.status === "failed" ? "失败" : "待核查", reason: record.error, issue: record.issue };
   // A manual restore can come from an older gateway without identity checks.
-  const issue = checkAnalysis(record.text, localSource(ws, paperId, hash));
+  const issue = checkAnalysis(record.text, local);
   if (issue) return { status: "待核查", reason: issue.reason, issue: issue.code };
   const original = originalAbstract({
     ...paper,

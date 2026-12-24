@@ -27,6 +27,13 @@ const old = draft("### 论文身份\n题名 *A Survey of Robot Manipulation and 
 assert.equal(checkAnalysis(old,{firstPage:pages})?.code,"identity");
 assert.equal(checkAnalysis(withTitle("A Study of Reading Errors in PDF Documents"),source),null);
 assert.equal(checkAnalysis(withTitle("PDF 文档阅读错误研究"),source),null);
+for(const ending of ["\n","\r\n\r\n"]) {
+  const wrapped=withTitle(ending+"**A Study of Reading Errors in PDF Documents**");
+  assert.equal(checkAnalysis(wrapped,source),null);
+  assert.equal(checkAnalysis(withTitle(ending+"A Survey of Robot Manipulation and Physical Control"),source)?.code,"identity");
+  assert.equal(checkAnalysis(withTitle(ending+"## 论文概览"),source)?.code,"identity");
+  assert.equal(checkAnalysis(withTitle(ending+"《待补充》"),source)?.code,"identity");
+}
 assert.equal(checkAnalysis(withTitle("A Study of Reading Errors in PDF Documents").replaceAll("\n","\r\n"),source),null);
 assert.equal(checkAnalysis("未按结构回答",source)?.code,"structure");
 assert.equal(checkAnalysis(draft("正文")),null);
