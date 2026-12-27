@@ -42,8 +42,8 @@ async function snapshot(libraryId:string, ws:Workspace) {
     const hash = note.id.split("-")[1];
     const {id,paperId,body,updated} = note;
     if (header && paperId && owners.get(paperId)?.includes(hash))
-      guides.push({...header,id,paperId,hash,body,updated});
-    else notes.push(note);
+      guides.push({...header,id,paperId,hash,body:note.guideOriginal!,updated});
+    if(!header || body!==note.guideOriginal)notes.push(note);
   }
   const paperState = ws.papers.map(({id,manualSummary,aiSummary,labelReviews,briefs,status,favorite,inbox,added,category})=>
     ({id,manualSummary,aiSummary,labelReviews,briefs,status,favorite,inbox,added,category}));

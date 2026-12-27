@@ -296,13 +296,13 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
   // A fresh preview rechecks disk versions, receipt IDs and the request cap.
   function allowAgain(targets:Preview["files"]) {
     if(!preview || stale || busy.current)return;
-    const approved:Record<string,string>={};
+    const approved:Record<string,{repeat:string;repeatStatus:string;approval:string}>={};
     for(const f of preview.files){
-      if(f.previous && !f.running && (!f.blocked || targets.includes(f)))approved[f.hash]=f.previous;
+      if(f.previous && !f.running && (!f.blocked || targets.includes(f)))approved[f.hash]={repeat:f.previous,repeatStatus:f.status!,approval:f.status==="completed"?"redo":"retry"};
     }
     void perform("正在核对重试范围，尚未发送",()=>inspect(approved));
   }
-  async function inspect(approved:Record<string,string>={}) {
+  async function inspect(approved:Record<string,{repeat:string;repeatStatus:string;approval:string}>={}) {
     setPreview(undefined);
     const selection = Object.fromEntries(files.map(f => [f.paperId, f.hash]));
     const next = { ...config, selection, extra };
@@ -364,7 +364,7 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
       ...(!mode && {inputChoice}),
       ...(classify && {directions:catalog.map(d=>d.name),directionAliases:catalog.flatMap(d=>d.aliases)}),
       files: pending.map(({ hash, pages, paperId }) => ({
-        hash, pages, repeat:approved[hash],
+        hash, pages, ...approved[hash],
         ...(mode ? {inputHash:inputHashes.get(hash)} : {source:localSource(ws,paperId,hash),...prepared.get(hash)!.plan}),
       })),
       limit: Math.min(limit, pending.length),
@@ -423,7 +423,7 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
         const state = mode
           ? await saveBrief(libraryId,ws,change,file.hash,paperId,mode,{ticket:preview.ticket,text:preview.materials.get(file.hash)!},halt)
           : await saveAnalysis(libraryId, ws, change, file.hash, paperId,
-            {ticket:preview.ticket,prepared:preview.prepared.get(file.hash)!,paused:()=>pause.current},halt);
+            {ticket:preview.ticket,expectedRevision:preview.revisions.get(file.hash)!,prepared:preview.prepared.get(file.hash)!,paused:()=>pause.current},halt);
         if (state.status === "已完成") {
           completed++;
           if(!mode){
@@ -433,6 +433,7 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
         }
         update(file.hash, state);
       } catch (error) {
+        halt();
         update(file.hash, { status: "待核查", reason: message(error) + " 请先查看调用记录，未自动重发。" });
       }
     });
@@ -444,7 +445,7 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
     setPausing(false);
     setPreview(undefined);
     setExpanded("");
-    setNotice(halted ? "连续 3 篇解析异常，已自动暂停。已保存 "+completed+" 篇。请核对网关、计费与模型的回答，再预览继续。"
+    setNotice(halted ? "队列异常或连续 3 篇解析异常，已自动暂停。已保存 "+completed+" 篇。请核对网关、计费与模型的回答，再预览继续。"
       : (pause.current ? "队列已暂停。" : "本轮结束。") + "已保存 " + completed +
       " 篇。再预览可继续处理剩余论文，已有记录的附件会自动跳过。");
     await refresh();

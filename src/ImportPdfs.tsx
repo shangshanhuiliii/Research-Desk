@@ -95,7 +95,7 @@ export default function ImportPdfs({
           <p>可一次导入多篇论文。选择文件夹时会收集其中的 PDF。</p>
           <label><input type="checkbox" checked={publications.auto}
             onChange={e=>publications.setAuto(e.target.checked)}/> 新论文自动查询发表信息</label>
-          <small>导入后通过题名或编号查询公开题录。不会上传 PDF、解析或笔记。</small>
+          <small>启用后通过题名、作者或编号查询公开题录。不会上传 PDF、解析或笔记。</small>
           {publications.progress.running && <small role="status">发表信息查询 {publications.progress.done}/{publications.progress.total}，可在 Atlas 查看或停止。</small>}
           {!publications.progress.running && publications.progress.failed>0 &&
             <small role="status">上次发表查询有 {publications.progress.failed} 篇失败，可在 Atlas 查看原因。PDF 导入不受影响。</small>}

@@ -131,7 +131,7 @@ export function recoverTitle(record:Receipt,source:ReturnType<typeof localSource
 // while the PDF is being read, in which case the raw reply remains recoverable.
 export async function saveAnalysis(
   library: string, ws: Workspace, change: Change, hash: string, paperId: string,
-  source: { ticket: string; prepared:Prepared; paused:()=>boolean } | { receipt: string; missingOnly?: boolean },
+  source: { ticket: string; expectedRevision:string; prepared:Prepared; paused:()=>boolean } | { receipt: string; missingOnly?: boolean },
   onHalt?: () => void,
 ) {
   const paper = ws.papers.find(p => p.id === paperId && p.files.includes(hash));
@@ -139,6 +139,7 @@ export async function saveAnalysis(
   const material = "ticket" in source ? await inputPayload(library,hash,source.prepared) : undefined;
   const previous = await readReading(library, paperId, hash);
   if (previous.offline) throw new Error("请先恢复研读服务。");
+  if ("ticket" in source && source.expectedRevision!==previous.revision)throw Error("材料准备期间稿件变化，未发送，请重新预览。");
   if ("ticket" in source && source.paused())return {status:"已暂停",reason:"未发送。"};
   const missingOnly = "receipt" in source && source.missingOnly;
   if (missingOnly && previous.revision) {

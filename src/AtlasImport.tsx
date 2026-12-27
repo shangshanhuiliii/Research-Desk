@@ -87,7 +87,7 @@ export default function AtlasImport({notify,onDone,disabled,osu,onBusy}: Props) 
         <p>{preview.existing ? "这些附件已经导入，可直接打开已有库。" :
           "SHA-256 校验通过。PDF 将各保存一份在本机文献库和浏览器，导入后继续建立全文索引。"}</p>
         {!preview.existing && <label><input type="checkbox" checked={publications.auto}
-          onChange={e=>publications.setAuto(e.target.checked)}/> 新论文自动查询发表信息，仅向公开题录服务发送题名或编号。</label>}
+          onChange={e=>publications.setAuto(e.target.checked)}/> 新论文自动查询发表信息，向公开题录服务发送题名、作者或编号。</label>}
       </div>
       <button type="button" className="primary" disabled={locked} onClick={apply}>
         <BookOpen size={16}/>{preview.existing ? "打开已有库" : preview.resume || error ? "继续导入" : "导入独立库"}

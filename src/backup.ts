@@ -182,6 +182,7 @@ function validateWorkspace(raw: unknown): Workspace {
   for (const note of ws.notes) {
     requireValue(record(note), "笔记记录损坏。");
     addId(noteIds, note.id);
+    requireValue(optionalText(note.guideOriginal),"导读副本格式错误。");
     requireValue(
       ["note", "highlight", "underline", "bookmark"].includes(note.kind) &&
         typeof note.body === "string" &&

@@ -3,7 +3,7 @@ import { rankPapers, searchDataset, unitVector, type SearchSource } from "./ragR
 import { listEmbeddingModels, embedTexts } from "./ragApi";
 import { openVectorCache, cachedVectors, saveVectors } from "./ragVectorCache";
 import { originalAbstract } from "./summaryPreview";
-import { guideMeta, loadLinkedIdeas, type KnowledgeSources } from "./noteSources";
+import { privateBody,guideMeta, loadLinkedIdeas, type KnowledgeSources } from "./noteSources";
 
 export const DEFAULT_ASSISTANT_MODEL = "zhouliu/auto/horizon-og-sol";
 export const MAX_EVIDENCE = 24;
@@ -70,7 +70,8 @@ function collect(ws:Workspace, item:Paper, {sources,hash}:Options,
       if (guide) {
         if (sources.guide) add("第三方导读",guide.text,"guide:"+n.id,edition,
           [guide.author,guide.title].filter(Boolean).join(" · "),guide.url);
-      } else if (sources.notes) add("个人笔记",n.body,"note:"+n.id,edition);
+      }
+      if (sources.notes && privateBody(n)) add("个人笔记",privateBody(n),"note:"+n.id,edition);
     }
   }
   if (!multi) for (const idea of ideas) {

@@ -106,7 +106,7 @@ try {
   const post="https://www.xiaohongshu.com/explore/"+"b".repeat(24);
   const sample=ws.papers[1];
   const guides={...ws,notes:[...ws.notes,
-    {paperId:sample.id,kind:"note",id:"md-external",body:"# Entry\n- 博主 · Reader\n- [小红书原帖]("+post+")\n## 笔记正文\nhandoff blog"},
+    {paperId:sample.id,kind:"note",id:"md-external",guideOriginal:"# Entry\n- 博主 · Reader\n- [小红书原帖]("+post+")\n## 笔记正文\nhandoff blog",body:"# Entry\n- 博主 · Reader\n- [小红书原帖]("+post+")\n## 笔记正文\nhandoff blog"+" PRIVATE_APPEND"},
     {paperId:sample.id,kind:"note",id:"md-private",body:"private handoff Markdown"},
   ]};
   const lookup=kind=>retrieve(guides,[sample.id],"handoff",solo(kind));

@@ -8,7 +8,7 @@ import {diskPaperId,listLocalPdfs} from "./localFiles";
 import {readReading,type ReadingDocs} from "./readingFiles";
 import {originalAbstract} from "./summaryPreview";
 import {checkAnalysis} from "./analysisQuality.mjs";
-import {guideMeta,loadLinkedIdeas,sourceNames,type KnowledgeSources} from "./noteSources";
+import {privateBody,guideMeta,loadLinkedIdeas,sourceNames,type KnowledgeSources} from "./noteSources";
 
 export type ReportPlan={title:string;scope:string;keywords:string[];fullReading?:boolean;sources:KnowledgeSources};
 const facets:Record<string,RegExp>={
@@ -95,8 +95,9 @@ function companions(ws:Workspace,p:Paper,hash:string,sources:KnowledgeSources,id
         guides.push(guide.author+" · "+guide.text);
         links.push("["+esc(guide.author)+" 原帖 "+guides.length+"]("+guide.url+")");
       }
-    }else if(sources.notes){
-      personal.push((note.source?"第 "+note.source.page+" 页批注 · ":"")+note.body);
+    }
+    if(sources.notes && privateBody(note)){
+      personal.push((note.source?"第 "+note.source.page+" 页批注 · ":"")+privateBody(note));
     }
   }
   const linked=ideas.filter(i=>i.paperIds.includes(p.id)).map(i=>i.title+" · "+i.body);

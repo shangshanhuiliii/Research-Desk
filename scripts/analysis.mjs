@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, lstat, rename, writeFile } from "node:fs/promises";
+import { mkdir, rmdir, readFile, readdir, lstat, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { profiles, pdfProfile } from "../src/analysisProfiles.mjs";
@@ -61,7 +61,13 @@ async function receipt(path, id) {
   const name = join(path, id + ".json");
   if (!(await lstat(name)).isFile()) throw invalid("记录文件无效。");
   // Apply the same gate to old receipts without mutating the original evidence.
-  return assess(JSON.parse(await readFile(name, "utf8")));
+  const row=JSON.parse(await readFile(name,"utf8"));
+  if(row?.id!==id||!sha.test(row.hash)||!sha.test(row.version)||!Number.isFinite(row.started)||
+    typeof row.model!=="string"||!row.model.trim()||!["completed","review","failed"].includes(row.status)||
+    (row.mode!==undefined&&!["classify","value","digest"].includes(row.mode))||
+    (row.status==="completed" && typeof row.text!=="string")||
+    (row.text!==undefined&&typeof row.text!=="string"))throw invalid("解析回执身份或内容损坏 "+id);
+  return assess(row);
 }
 
 function assess(record, source) {
@@ -89,25 +95,34 @@ function assess(record, source) {
   return record;
 }
 
-// A ticket checks for new receipts before every dispatch. Existing receipts
-// keep their id, hash, model and version, so don't re-read hundreds of essays.
-// Public history and subsequent previews always read fresh statuses.
-async function history(path, cache) {
-  const records = [];
-  for (const item of await readdir(path)) {
-    if (!item.endsWith(".json") || !uuid.test(item.slice(0, -5))) continue;
-    const id = item.slice(0, -5);
-    let row = cache?.get(id);
-    if (!row) {
-      const { text, directions, ...summary } = await receipt(path, id);
-      row = { ...summary, hasText: Boolean(text) };
-      cache?.set(id, row);
+// Cache a projection only while its on-disk identity is unchanged.
+async function history(path, cache, dispatch=false) {
+  const records=[];
+  for(const item of await readdir(path)){
+    const id=item.slice(0,-5);
+    if(!item.endsWith(".json")||!uuid.test(id))continue;
+    try {
+      const st=await lstat(join(path,item),{bigint:true});
+      const identity=[st.ino,st.size,st.ctimeNs,st.mtimeNs].join("/");
+      let row=cache?.get(id);
+      if(row?.identity!==identity){
+        const {text,directions,...summary}=await receipt(path,id);
+        row={identity,data:{...summary,hasText:Boolean(text)}};
+        cache?.set(id,row);
+      }
+      records.push(row.data);
+    }catch{
+      if(dispatch)throw new ApiError(409,"回执损坏或无法读取，已冻结本库发送。请核对记录 "+id+"，不要删除台账。");
+      records.push({id,hash:"",started:0,model:"回执损坏",version:"",status:"review",seconds:0,error:"无法确认该条记录，已冻结发送，请核对原文件。"});
     }
-    records.push(row);
   }
-  return records.sort((a, b) => b.started - a.started);
+  return records.sort((a,b)=>b.started-a.started);
 }
-
+const uncertain=row=>row?.pending || row?.error==="发送结果待核查，请先核对网关。";
+const lease=(path,hash)=>join(path,".dispatch-"+hash);
+async function occupied(path,hash){
+  try{await lstat(lease(path,hash));return true;}catch(e){if(e.code==="ENOENT")return false;throw e;}
+}
 async function persist(path, record) {
   const name = join(path, record.id + ".json");
   const temp = join(path, randomUUID() + ".tmp");
@@ -220,7 +235,7 @@ async function preview(input) {
   // Growing the vocabulary alone must never unlock a repeat request.
   const version = hashOf(mode ? mode+"\n"+prompt : prompt);
   const list = new Map(), cache = new Map(), sources = new Map();
-  const past = await history(path, cache);
+  const past = await history(path, cache,true);
   for (const file of files) {
     if (!sha.test(file?.hash) || !Number.isInteger(file.pages) || file.pages < 1 ||
         list.has(file.hash)) throw invalid("PDF 指纹、页数无效或同一列表中有重复附件。");
@@ -235,13 +250,16 @@ async function preview(input) {
     }
     // A pending reservation can become a success under the same receipt ID.
     // Only a settled, most recent failure is eligible for grouped retry.
-    const running = active.has(path + file.hash);
+    const running = active.has(path + file.hash) || await occupied(path,file.hash) ||
+      past.some(r=>r.hash===file.hash&&uncertain(r));
     const retryable = !running && !!last && ["review","failed"].includes(last.status)
       && past.find(r => r.hash === file.hash && r.mode === mode)?.id === last.id;
+    const approved=last && file.repeat===last.id && file.repeatStatus===last.status &&
+      (file.approval==="redo" ? last.status==="completed" : retryable);
     list.set(file.hash, {
       hash: file.hash, pages: file.pages, previous: last?.id, status: last?.status,
       ...(mode ? {inputHash:file.inputHash} : delivery(file,inputChoice)),
-      running, retryable, blocked: running || Boolean(last && file.repeat !== last.id),
+      running, retryable, blocked: running || Boolean(last && !approved),
     });
   }
   const ticket = randomUUID();
@@ -274,7 +292,7 @@ async function run(req, res, ticket, hash) {
   const key = plan.path + hash;
   if (active.has(key)) throw new ApiError(409, "同一附件正在解析，请稍后查看记录。");
   active.add(key);
-  let reserved = false;
+  let reserved = false, locked=false;
   try {
     const { base, model, version, path, mode } = plan;
     const content = [];
@@ -293,9 +311,17 @@ async function run(req, res, ticket, hash) {
         throw invalid("附件内容与预览不符，请核对 PDF 版本。");
       content.push({type:"input_file",filename:"paper.pdf",file_data:"data:application/pdf;base64,"+pdf.toString("base64")});
     }
-    const last = (await history(path, plan.cache)).find(r => r.hash === hash && r.model === model && r.mode === mode && r.version === version);
+    try{await mkdir(lease(path,hash));locked=true;}
+    catch(e){
+      if(e.code==="EEXIST")throw new ApiError(409,"附件已占用，请核对正在处理或未结算的请求。");
+      plan.halted=true;throw e;
+    }
+    const recent=await history(path,plan.cache,true);
+    if(recent.some(r=>r.hash===hash && uncertain(r)))throw new ApiError(409,"发现待对账请求，已冻结发送。");
+    const last = recent.find(r => r.hash === hash && r.model === model && r.mode === mode && r.version === version);
     if (plan.halted) throw new ApiError(409, "队列已暂停，未发送此篇。");
-    if (last?.id !== file.previous || !plan.limit || (!plan.inFlight && plan.expires < Date.now()))
+    if (last?.id !== file.previous || last?.status!==file.status ||
+        (last && file.retryable && recent.find(r=>r.hash===hash&&r.mode===mode)?.id!==last.id) || !plan.limit || (!plan.inFlight && plan.expires < Date.now()))
       throw new ApiError(409, "额度或记录已更新，请重新预览。");
     const { directions } = plan;
     const prompt = requestPrompt(plan.prompt, directions);
@@ -320,7 +346,8 @@ async function run(req, res, ticket, hash) {
       input: [{ role: "user", content: [...content, { type: "input_text", text: prompt }] }],
     });
     // Never replay a reserved attempt on restart, even if no reply was persisted.
-    await persist(path, record);
+    try{await persist(path,{...record,pending:true});}
+    catch{plan.halted=true;throw new ApiError(507,"未能记录请求占位，已停止领取，没有发送。");}
     const signal = AbortSignal.timeout(plan.timeoutMinutes * 60_000);
     // Keep the UI connection alive for slow PDFs. JSON permits leading whitespace.
     const keepAlive = setInterval(() => {
@@ -380,7 +407,8 @@ async function run(req, res, ticket, hash) {
     plan.consecutiveIssues = record.status === "completed" ? 0 : plan.consecutiveIssues + 1;
     if (plan.consecutiveIssues >= 3) plan.halted = true;
     record.seconds = (Date.now() - record.started) / 1000;
-    await persist(path, record);
+    try{await persist(path, record);}
+    catch{plan.halted=true;throw new ApiError(507,"回答未能落盘，可能已计费。已冻结此篇并暂停队列，请核对网关和磁盘。");}
     if(mode && record.status==="completed") {
       // Distinct files per receipt. A retry never replaces a prior assessment.
       const name=profiles[mode].label;
@@ -392,6 +420,7 @@ async function run(req, res, ticket, hash) {
       plan.inFlight--;
       plan.expires = Date.now() + ttl;
     }
+    if(locked)await rmdir(lease(plan.path,hash)).catch(()=>{plan.halted=true;});
     active.delete(key);
   }
 }

@@ -156,6 +156,7 @@ try {
     .getByText("原文依据 · 2 处来源")
     .waitFor();
   const evidence = await openReader(page.locator(".coll-matrix-edit .coll-sources button").nth(1));
+  assert(!decodeURIComponent(evidence.url()).includes('"quote"'));
   await evidence
     .locator(".rd-mark.selected")
     .first()

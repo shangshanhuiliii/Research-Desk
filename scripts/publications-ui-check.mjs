@@ -96,6 +96,10 @@ try {
   await page.goto(origin);
   await page.getByRole("navigation",{name:"工作空间"}).waitFor();
   library=await page.evaluate(async()=>(await import("/src/storage.ts")).currentId());
+  await page.locator(".import-btn").click();
+  const consent=page.getByRole("checkbox",{name:"新论文自动查询发表信息"}).first();
+  assert(!await consent.isChecked());
+  await consent.check();
   await upload(0);
   await line(0).filter({hasText:"ICLR"}).waitFor();
   await detail.filter({hasText:"ICLR"}).waitFor();

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, readdir, mkdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash, randomUUID } from "node:crypto";
@@ -28,10 +28,12 @@ const server = "http://127.0.0.1:" + app.address().port + "/api/analysis/";
 const libraryId = randomUUID();
 const baseUrl = "http://127.0.0.1:3425";
 const model = "fixture/reader";
+let intercept;
 let fail = false, replyStatus = "completed", replyText = answer;
 globalThis.fetch = async (url, init) => {
   if (url === baseUrl + "/v1/models") return Response.json({ data: [{ id: model }] });
   calls.push({ url, body: JSON.parse(init.body) });
+  if(intercept)await intercept();
   if (fail === "sse" || fail==="interrupted") {
     const stream = [
       {type:"response.output_text.delta",delta:answer.slice(0,12)},
@@ -261,7 +263,7 @@ try {
   assert.deepEqual(next.files.map(f=>f.blocked),[true,true,true,true,true,false]);
   assert.deepEqual(next.files.map(f=>f.retryable),[true,false,true,true,true,false]);
   const recheck=await call("preview",{...mixed,files:mixed.files.map((f,i)=>({
-    ...f,repeat:next.files[i].retryable?next.files[i].previous:undefined
+    ...f,repeatStatus:next.files[i].status,approval:"retry",repeat:next.files[i].retryable?next.files[i].previous:undefined
   }))});
   assert.deepEqual(recheck.files.map(f=>f.blocked),[false,true,false,false,false,false]);
   assert.equal(calls.length,startCount+5);
@@ -355,6 +357,51 @@ try {
   console.log("OK: mixed material preview, text integrity, fixed image pages, pinned URL, duplicate guard across inputs");
   console.log("OK: profile ceilings, streamed text, interrupted stream, single dispatch");
   console.log("OK: text-only preview binding, per-mode deduplication and Markdown output");
+  {
+  const fresh={...plan,libraryId:randomUUID(),limit:2};
+  const dir=join(root,fresh.libraryId,".analysis");
+  const lock=join(dir,".dispatch-"+files[0].hash);
+  const race=await call("preview",fresh);
+  const before=calls.length;
+  await mkdir(lock);
+  await call(route(race.ticket,0),pdfs[0],409);
+  assert.equal(calls.length,before);
+  await rm(lock,{recursive:true});
+  // A failed reservation becomes completed under the same id before dispatch.
+  const old={...result,id:randomUUID(),status:"failed",error:"fixture"};
+  const file=join(dir,old.id+".json");
+  await writeFile(file,JSON.stringify(old));
+  const repeat={...fresh,limit:1,files:[{...files[0],repeat:old.id,repeatStatus:"failed",approval:"retry"}]};
+  const reserved=await call("preview",repeat);
+  assert.equal(reserved.files[0].blocked,false);
+  await writeFile(file,JSON.stringify({...result,id:old.id}));
+  assert.equal((await call("preview",repeat)).files[0].blocked,true);
+  await call(route(reserved.ticket,0),pdfs[0],409);
+  for(const bad of ["{","{}",JSON.stringify({...old,id:randomUUID()})]){
+    await writeFile(file,bad);
+    await call("preview",fresh,409);
+    assert.equal((await call("history/"+fresh.libraryId))[0].model,"回执损坏");
+  }
+  await rm(file);
+  const terminal=await call("preview",fresh);
+  intercept=async()=>{
+    const name=(await readdir(dir)).find(f=>f.endsWith(".json"));
+    const path=join(dir,name);
+    assert.equal(JSON.parse(await readFile(path,"utf8")).pending,true);
+    await rename(path,path+".saved");
+    await mkdir(path);
+  };
+  await call(route(terminal.ticket,0),pdfs[0],507);
+  intercept=undefined;
+  await call(route(terminal.ticket,1),pdfs[1],409);
+  assert.equal(calls.length,before+1);
+  const saved=(await readdir(dir)).find(f=>f.endsWith(".saved"));
+  await rm(join(dir,saved.slice(0,-6)),{recursive:true});
+  await rename(join(dir,saved),join(dir,saved.slice(0,-6)));
+  const interrupted=(await call("preview",fresh)).files[0];
+  assert(interrupted.blocked&&!interrupted.retryable);
+  console.log("OK: reservation, same-id status race, damaged receipts, terminal write failure freezes at one");
+  }
   console.log("OK: timeout settings, mixed failure pause, manual recovery, simulated gateway, raw PDF, receipt recovery, quota, stale preview, library isolation, directions 12→13, incomplete and invalid replies, ticket isolation, stable duplicate checks, local aliases, 286 dispatches with rolling expiry");
 } finally {
   Date.now = originalNow;

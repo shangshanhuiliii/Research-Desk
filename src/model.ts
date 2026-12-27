@@ -47,6 +47,7 @@ export interface Jump {
 }
 // Page numbers start at 1. Rectangles use normalized top-left x, y, width, height.
 export interface Note {
+  guideOriginal?:string;
   id: string;
   paperId?: string;
   projectId?: string;

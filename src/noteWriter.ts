@@ -9,6 +9,7 @@ export function guardCell(current:Cell|undefined, base:Cell|undefined){
 export function patchNote(ws:Workspace,id:string,base:string,patch:Partial<Note>){
   const item=ws.notes.find(n=>n.id===id);
   if(!item)throw Error("笔记不存在。");
+  if(patch.guideOriginal!==undefined && (item.guideOriginal || patch.guideOriginal!==item.body)) throw Error(conflict);
   if(patch.body!==undefined && item.body!==base && item.body!==patch.body) throw Error(conflict);
   Object.assign(item,patch,{updated:Date.now()});
 }

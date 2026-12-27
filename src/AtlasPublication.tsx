@@ -102,7 +102,7 @@ export function PublicationDialog({all,picked,filtered,single,scoped,hash,close}
   return createPortal(<dialog className="ga-pub-dialog" aria-label="更新发表信息" ref={dialog}
     onCancel={e=>{e.preventDefault();close()}}>
     <header><h2>更新发表信息</h2><button onClick={close} aria-label="关闭发表信息"><X/></button></header>
-    <p>仅使用论文题名或编号在线查询公开题录，不发送 PDF、解析或笔记。不调用大模型，不产生模型费用。</p>
+    <p>使用论文题名、作者或编号在线查询公开题录，不发送 PDF、解析或笔记。不调用大模型，不产生模型费用。</p>
     {syncWarning && <p className="ga-pub-error" role="status">{syncWarning}</p>}
     <fieldset disabled={running}>
       <legend>查询范围</legend>

@@ -13,7 +13,7 @@ export const defaultSources:KnowledgeSources = {
 // Generic companion Markdown may be private. Recognize the collector's source header
 // rather than treating every imported file as an external article.
 export const isCompanion = (n:Pick<Note,"id">) => n.id.startsWith("md-");
-export function guideMeta(n:Pick<Note,"id"|"body">) {
+export function localGuide(n:Pick<Note,"id"|"body">) {
   if (!isCompanion(n)) return;
   const m = /^## 笔记正文[ \t]*\r?$/m.exec(n.body);
   if(!m) return;
@@ -23,7 +23,12 @@ export function guideMeta(n:Pick<Note,"id"|"body">) {
   if(!author || !url) return;
   return {author,url,title:header.split("\n")[0].replace(/^#\s*/,"").trim(),text:n.body.slice(m.index+m[0].length).trim()};
 }
-export const isGuide = (n:Note) => !!guideMeta(n);
+export function guideMeta(n:Pick<Note,"id"|"guideOriginal">) {
+  return n.guideOriginal ? localGuide({id:n.id,body:n.guideOriginal}) : undefined;
+}
+export const isGuide = (n:Note) => !!(guideMeta(n)||localGuide(n));
+export const privateBody=(n:Note)=>n.guideOriginal&&n.body.startsWith(n.guideOriginal)
+  ?n.body.slice(n.guideOriginal.length).trim():n.body;
 export const guideText = (n:Note) => guideMeta(n)?.text || "";
 
 export async function loadLinkedIdeas(libraryId:string) {

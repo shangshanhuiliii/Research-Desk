@@ -1,3 +1,4 @@
+import {localGuide} from "./noteSources";
 import {guardCell,useNoteWriter} from "./noteWriter";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
@@ -1076,6 +1077,9 @@ function NoteEditor({
           }}
         />
       </label>
+      {!note.guideOriginal && localGuide(note) && <button className="coll-btn" disabled={body!==note.body}
+        onClick={()=>{if(confirm("将当前整条笔记保存为可供导读分析的来源。确认没有私人补充？"))
+          update({guideOriginal:body});}}>核对并确认第三方导读原文</button>}
       {status.startsWith("保存失败") && (
         <button className="coll-btn" onClick={() => update({ body })}>
           重试保存

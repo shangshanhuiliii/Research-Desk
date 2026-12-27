@@ -17,7 +17,15 @@ export function openReaderTab(library: string, paper: string, target?: Jump, stu
   }
   if (target) {
     const { hash, page, offset, quote, prefix, suffix, y, rects } = target;
-    params.set("source", JSON.stringify({ hash, page, offset, quote, prefix, suffix, y, rects }));
+    params.set("source", JSON.stringify({hash,page,offset,y,rects}));
+    if(quote||prefix||suffix){
+      const key="ydt-jump-"+crypto.randomUUID();
+      try{
+        sessionStorage.setItem(key,JSON.stringify({quote,prefix,suffix}));
+        params.set("jump",key);
+        window.setTimeout(()=>sessionStorage.removeItem(key),15000);
+      }catch{/* Page and coordinates are still usable. */}
+    }
   }
   const url = new URL(location.href);
   url.hash = params.toString();
@@ -43,7 +51,14 @@ export default function ReaderWindow({ route }: { route: URLSearchParams }) {
   const [target] = useState<Jump | undefined>(() => {
     const source = route.get("source");
     if (!source) return;
-    try { return JSON.parse(source); } catch { return undefined; }
+    try {
+      const target=JSON.parse(source);
+      const key=route.get("jump");
+      if(key?.startsWith("ydt-jump-")){
+        try{Object.assign(target,JSON.parse(sessionStorage.getItem(key)||"{}"));}catch{/* optional */}
+      }
+      return target;
+    } catch { return undefined; }
   });
   const { notify, notice } = useNotice();
   useAppTheme();

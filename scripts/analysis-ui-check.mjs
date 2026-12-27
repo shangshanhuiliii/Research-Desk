@@ -49,7 +49,7 @@ const harness = `
     };
     p.readings={[hash]:{analysis:"Full draft",revision:"already-read"}};
     ws.notes=[
-      {id:"md-"+hash+"-guide",paperId:p.id,body:"# Note\\n- 博主 · WebAgentLab\\n- [小红书原帖](https://www.xiaohongshu.com/explore/123456789012345678901234)\\n## 笔记正文\\nPublic guide example"},
+      {id:"md-"+hash+"-guide",paperId:p.id,guideOriginal:"# Note\\n- 博主 · WebAgentLab\\n- [小红书原帖](https://www.xiaohongshu.com/explore/123456789012345678901234)\\n## 笔记正文\\nPublic guide example",body:"# Note\\n- 博主 · WebAgentLab\\n- [小红书原帖](https://www.xiaohongshu.com/explore/123456789012345678901234)\\n## 笔记正文\\nPublic guide example"+" PRIVATE_APPEND"},
       {id:"md-"+hash+"-private",paperId:p.id,body:"Private companion"},
       {id:"private",paperId:p.id,body:"Personal data"}
     ];
@@ -389,6 +389,7 @@ try {
   const material=await page.locator(".at-paper pre").innerText();
   assert.match(material,/Author abstract 0/);
   assert.match(material,/Public guide example/);
+  assert.doesNotMatch(material,/PRIVATE_APPEND/);
   assert.doesNotMatch(material,/Full draft|Personal|Private|xiaohongshu/);
   assert.equal(calls,beforeBrief);
   await button("确认发送 1 份文字材料").click();

@@ -149,7 +149,12 @@ function createQueue(id:string,change:Change,notify:(s:string)=>void,render:()=>
 }
 
 export function usePublicationController(libraryId:string,ws:Workspace,change:Change,notify:(s:string)=>void) {
-  const [auto,enabled]=useState(()=>localStorage.getItem(setting)!=="off");
+  const [auto,enabled]=useState(()=>localStorage.getItem(setting)==="on");
+  useEffect(()=>{
+    const sync=(e:StorageEvent)=>{if(!e.key||e.key===setting)enabled(localStorage.getItem(setting)==="on");};
+    window.addEventListener("storage",sync);
+    return ()=>window.removeEventListener("storage",sync);
+  },[]);
   const imports=useRef(new Map<string,Set<string>>());
   const [revision,redraw]=useState(0);
   const queue=useMemo(()=>createQueue(libraryId,change,notify,()=>redraw(n=>n+1)),[libraryId,change,notify]);
@@ -162,7 +167,8 @@ export function usePublicationController(libraryId:string,ws:Workspace,change:Ch
   },[queue]);
   useEffect(()=>{
     const pending=imports.current.get(libraryId);
-    if(!auto || !pending?.size)return;
+    if(!auto){imports.current.clear();return;}
+    if(!pending?.size || localStorage.getItem(setting)!=="on")return;
     const entries:Task[]=[];
     for(const p of ws.papers) for (const hash of p.files) {
       if(!pending.has(hash))continue;
@@ -182,11 +188,11 @@ export function usePublicationController(libraryId:string,ws:Workspace,change:Ch
       auto,get,progress:queue.progress,syncWarning:queue.syncWarning,
       setAuto(value:boolean) {
         localStorage.setItem(setting,value?"on":"off");
-        if (!value) imports.current.clear();
+        if (!value) {imports.current.clear();queue.cancel();}
         enabled(value);
       },
       imported(id:string,hash:string) {
-        if(localStorage.getItem(setting)==="off")return;
+        if(localStorage.getItem(setting)!=="on")return;
         if(!imports.current.has(id)) imports.current.set(id,new Set());
         imports.current.get(id)!.add(hash);
       },

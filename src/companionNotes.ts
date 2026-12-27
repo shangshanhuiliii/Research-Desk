@@ -9,7 +9,7 @@ export type Companion = {
   title?: string;
   arxiv?:string;
   doi?:string;
-  notes: { id: string; body: string }[];
+  notes: { id: string; body: string; guideOriginal?:string }[];
 };
 export type CompanionPlan = {
   entries: Map<File, Companion>;
@@ -78,7 +78,7 @@ export async function parseCompanions(files: File[], progress?: (done:number,tot
     // This id survives edits to the imported copy, merges and backup restores.
     const id = "md-" + entry.hash + "-" + text.hash;
     if (!entry.notes.some(note => note.id === id)) {
-      entry.notes.push({id,body:text.body});
+      entry.notes.push({id,body:text.body,...(row?{guideOriginal:text.body}:{})});
       linkCount++;
     }
   }

@@ -364,7 +364,7 @@ try {
     paper.authors="abstract-sample";
     ws.files[hash].texts=["pdf-sample"];
     const guide="# Example\n- 博主 · WebAgentLab\n- [小红书原帖](https://www.xiaohongshu.com/explore/"+"a".repeat(24)+")\n## 笔记正文\n";
-    ws.notes.push({id:"md-"+hash+"-fromblog",paperId,kind:"note",body:guide+"guide-sample"},
+    ws.notes.push({id:"md-"+hash+"-fromblog",paperId,kind:"note",guideOriginal:guide+"guide-sample",body:guide+"guide-sample"+" PRIVATE_APPEND"},
       {id:"md-"+hash+"-private",paperId,kind:"note",body:"private-sample"},
       {id:"md-"+"b".repeat(64)+"-old",paperId,kind:"note",body:guide+"wrong-edition"});
     await writeIdea(library,{...newIdea(),title:"linked",original:"idea-sample",paperIds:[paperId]});

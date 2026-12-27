@@ -19,3 +19,9 @@ npm run build、npm run test:isolated 通过。共 36 项入口（含浏览器�
 构建、Chrome 和 Edge 冒烟、matrix、analysis-ui、analysis-quality、reading-files 通过。双页写同笔记保留先提交值，同格基线冲突拒绝，清缓存、换稿及 ZIP 恢复核对人工判定。
 
 边界与回退。双页用例覆盖存储写入及同格比较函数，未穷举浏览器调度时序。未提交的标签页草稿不属于已保存备份。回退前保留新版目录和判定字段。
+
+## B3 · 解析许可和尝试保护
+
+构建、analysis、analysis-ui、assistant、assistant-ui、matrix、publications-ui 通过。模拟 286 次派发，另覆盖占位冲突、同号状态变化、无效 JSON、身份不匹配、终态故障首项后停领、私改不外发、查刊默认关闭和回跳地址无摘录。
+
+边界与回退。用预置占位模拟跨进程冲突，未模拟断电。旧版没有可信导读原文的需人工确认。保留旧回执和未决占位，回退时停发。
