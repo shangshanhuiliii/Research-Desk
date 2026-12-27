@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { ArrowUpRight } from "lucide-react";
-import { openReaderTab } from "./ReaderWindow";
+import { openReaderTab } from "./readerNavigation";
 import { readingChapters } from "./search";
 import Markdown from "./Markdown";
 import type { Evidence } from "./assistantEngine";

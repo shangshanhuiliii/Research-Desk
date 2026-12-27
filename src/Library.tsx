@@ -1,3 +1,4 @@
+import { Pager, usePageRange } from "./PageRange";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Search,
@@ -23,7 +24,7 @@ import { locate, readingLabel, type Hit, type ReadingHit } from "./search";
 import LabelReview, {canonical,pendingLabels} from "./LabelReview";
 import {directionCatalog} from "./directions";
 import AnalysisTasks from "./AnalysisTasks";
-import {openReaderTab} from "./ReaderWindow";
+import {openReaderTab} from "./readerNavigation";
 import {originalAbstract} from "./summaryPreview";
 import PaperCard from "./PaperCard";
 import { useIdeaSearch } from "./ragSearch";
@@ -92,7 +93,7 @@ function BrowseSelect({
   );
 }
 export default function Library({
-  assist, libraryId,
+  assist, libraryId, visible = true,
   ws,
   change,
   query,
@@ -103,6 +104,7 @@ export default function Library({
   onlyRecent,
   notify,
 }: {
+  visible?: boolean;
   assist:(ids:string[])=>void;
   libraryId: string;
   ws: Workspace;
@@ -166,8 +168,8 @@ export default function Library({
   const scope = JSON.stringify([ideaMode, ideaQuery, categoryFilter, tagFilter, additionalTags, status, onlyFavorites, onlyRecent]);
   const inboxCount = ws.papers.filter((p) => p.inbox).length;
   const papers = useMemo(
-    () => ws.papers.filter((p) => (!ideaMode && includeInbox) || !p.inbox),
-    [ws.papers, includeInbox, ideaMode],
+    () => visible ? ws.papers.filter((p) => (!ideaMode && includeInbox) || !p.inbox) : [],
+    [ws.papers, includeInbox, ideaMode, visible],
   );
   const categories = useMemo(
     () => uniqueLabels(papers.map((p) => p.category ?? "")),
@@ -191,7 +193,7 @@ export default function Library({
     ),
     [papers, onlyFavorites, onlyRecent, ws.reading, status, categoryFilter, tagFilter, tagTerms],
   );
-  const idea = useIdeaSearch(ws, candidates, ideaQuery, ideaMode);
+  const idea = useIdeaSearch(ws, candidates, ideaQuery, visible && ideaMode);
   const rows = useMemo(() => {
     if (ideaMode && ideaQuery) {
       return idea.rows.map(({ paper, hits, readingHits }) => ({ p: paper, hits, readingHits }));
@@ -214,8 +216,8 @@ export default function Library({
     [rows, checked],
   );
   useEffect(() => {
-    if (multi.length < selection.length) setSelection(multi);
-  }, [multi, selection.length]);
+    if (visible && multi.length < selection.length) setSelection(multi);
+  }, [multi, selection.length, visible]);
   function togglePaper(id: string, enabled: boolean) {
     setSelection(enabled ? [...multi, id] : multi.filter((value) => value !== id));
   }
@@ -249,7 +251,9 @@ export default function Library({
       papers: chosen.map(({ p, hits }) => ({ paper: p, sources: hits })) });
     requestAnimationFrame(() => answerRegion.current?.scrollIntoView({ block: "start" }));
   }
-  const item = rows.find((r) => r.p.id === selected)?.p ?? rows[0]?.p;
+  const paged = usePageRange<(typeof rows)[number]>(rows, JSON.stringify([scope, query, sort, includeInbox]));
+  if (!visible) return null;
+  const item = paged.items.find((r) => r.p.id === selected)?.p ?? paged.items[0]?.p;
   const browseCategory = (name: string) =>
     setCategoryFilter(labelKey(name) || missingLabel);
   const browseTag = (name: string) => setTagFilter(labelKey(name));
@@ -540,6 +544,8 @@ export default function Library({
           <button onClick={() => setFolderError(undefined)}>关闭</button>
         </div>
       </div>}
+      <Pager label="文献库分页" count={rows.length} page={paged.page}
+        change={page => { clearTimeout(pendingDetail.current); setExpanded(""); paged.change(page); }} />
       <div className={"lib-layout" + (view === "cards" ? " cards-mode" : "")}>
         <section
           className={view === "cards" ? "card-grid" : "paper-list"}
@@ -558,7 +564,7 @@ export default function Library({
               </p>
             </div>
           ) : view === "cards" ? (
-            rows.map(({ p, hits, readingHits }) => (
+            paged.items.map(({ p, hits, readingHits }) => (
               <PaperCard
                 key={p.id}
                 paper={p}
@@ -584,7 +590,7 @@ export default function Library({
               </PaperCard>
             ))
           ) : (
-            rows.map(({ p, hits, readingHits }) => (
+            paged.items.map(({ p, hits, readingHits }) => (
               <article
                 tabIndex={0}
                 key={p.id}

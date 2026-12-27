@@ -99,7 +99,19 @@ try {
   const evidence=page.getByRole("region",{name:"方法、实验与证据"});
   await evidence.getByText("TestBench").waitFor();
   await evidence.locator(".kc-check").filter({hasText:"未匹配"}).waitFor();
-  const target=()=>page.evaluate(()=>JSON.parse(new URLSearchParams(new URL(window.opened).hash.slice(1)).get("source")));
+  const target=()=>page.evaluate(()=>{
+    const params = new URLSearchParams(new URL(window.opened).hash.slice(1));
+    const source = JSON.parse(params.get("source"));
+    if (["quote","prefix","suffix"].some(field => field in source)) throw Error("Excerpt leaked to URL");
+    const key = params.get("jump");
+    if (!key) return source;
+    if (!key.startsWith("ydt-jump-")) throw Error("Missing local jump key");
+    const local = JSON.parse(sessionStorage.getItem(key));
+    if (!local || (local.quote && decodeURIComponent(window.opened).includes(local.quote))) {
+      throw Error("Excerpt missing locally or exposed in URL");
+    }
+    return {...source, ...local};
+  });
   await button("回查第 2 页",evidence).click();
   assert.deepEqual(await target(),{hash:b,page:2});
   await button("回查第 4 页",evidence).click();

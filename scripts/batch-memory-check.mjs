@@ -45,6 +45,7 @@ try {
           ws.papers.push({id:crypto.randomUUID(),title:"Study "+i,authors:"Author",year:"2026",abstract:"Abstract "+i,
             status:"待读",added:i,inbox:false,favorite:false,tags:[],files:[hash]});
         }
+        window.logical=ws.papers.length;
         window.seed=(async()=>{
           const root=await navigator.storage.getDirectory();
           const dir=await root.getDirectoryHandle(key,{create:true});
@@ -77,7 +78,9 @@ try {
   await page.goto(origin+"/index.html");
   await page.getByRole("button",{name:"AI 助手",exact:true}).click();
   await page.evaluate(()=>window.seed);
-  assert.equal(await page.locator(".paper-card").count(),290);
+  assert.equal(await page.evaluate(()=>window.logical),290);
+  assert.equal(await page.locator(".paper-card").count(),0);
+  assert.equal(await page.locator(".ai-paper").count(),48);
   await page.getByLabel("选中全部筛选文献").check();
   await page.locator(".ai-tool-main").click();
   await page.getByLabel("本轮请求上限").fill(String(limit));

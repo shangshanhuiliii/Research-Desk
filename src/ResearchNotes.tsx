@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { BookOpen, Download, FilePenLine, Plus, Save } from "lucide-react";
 import type { Change, Note, Paper, Workspace } from "./model";
-import { openReaderTab } from "./ReaderWindow";
+import { openReaderTab } from "./readerNavigation";
 import Markdown from "./Markdown";
 import { researchFields, type ResearchQuestion, validQuestion } from "./researchTypes";
 import "./research-notes.css";

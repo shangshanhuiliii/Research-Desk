@@ -1,3 +1,4 @@
+import { Pager, usePageRange, PAGE_SIZE } from "./PageRange";
 import {localGuide} from "./noteSources";
 import {guardCell,useNoteWriter} from "./noteWriter";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -34,7 +35,7 @@ import { cleanLabel, labelKey, splitTags, uniqueLabels } from "./organization";
 import { directionCatalog } from "./directions";
 import { currentId, syncLibraryFiles } from "./storage";
 import { readingChapters, readingLabel } from "./search";
-import { openReaderTab } from "./ReaderWindow";
+import { openReaderTab } from "./readerNavigation";
 import "./collections.css";
 
 interface Props {
@@ -1256,27 +1257,31 @@ function mergeAttachment(draft: Workspace, source: Paper, target: Paper) {
 }
 
 export function Inbox({
+  visible = true,
   ws,
   change,
   notify,
   onImport,
   onFolder,
   openPaper,
-}: Props) {
+}: Props & { visible?: boolean }) {
   const [active, setActive] = useState<string | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [edits, setEdits] = useState<Record<string, Partial<Metadata>>>({});
   const [review, setReview] = useState<string[] | null>(null);
   const [versions, setVersions] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-  const pending = ws.papers.filter((p) => p.inbox);
-  const current = pending.find((p) => p.id === active) || pending[0];
+  const pending = visible ? ws.papers.filter((p) => p.inbox) : [];
+  const paged = usePageRange(pending);
+  if (!visible) return null;
+  const current = paged.items.find((p) => p.id === active) || paged.items[0];
   const value = current && { ...metadata(current), ...edits[current.id] };
   const categories = uniqueLabels(ws.papers.map((p) => p.category ?? "")).sort(
     (a, b) => a.localeCompare(b, "zh-CN"),
   );
+  const checked = new Set(selected);
   const chosen = pending
-    .filter((p) => selected.includes(p.id))
+    .filter((p) => checked.has(p.id))
     .map((p) => p.id);
   const titleOf = (p: Paper) => edits[p.id]?.title ?? p.title;
   const library = ws.papers.filter((p) => !p.inbox);
@@ -1371,6 +1376,7 @@ export function Inbox({
       (p) => ids.includes(p.id) && !titleOf(p).trim(),
     );
     if (missing) {
+      paged.change(Math.floor(pending.indexOf(missing) / PAGE_SIZE));
       setActive(missing.id);
       notify("请先填写论文标题");
       return;
@@ -1454,8 +1460,9 @@ export function Inbox({
                 批量入库（{chosen.length}）
               </button>
             </div>
-            <div className="coll-list">
-              {pending.map((p) => {
+            <Pager label="收集箱分页" count={pending.length} page={paged.page} change={paged.change} />
+            <div className="coll-list" key={paged.page}>
+              {paged.items.map((p) => {
                 const files = p.files.map((h) => ws.files[h]).filter(Boolean);
                 const state = files.some((f) => f.indexing === "error")
                   ? "索引失败"

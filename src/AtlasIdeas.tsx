@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, BookOpen, ChevronDown, Columns2, Download, Lightbulb, Plus, Search, Star, X } from "lucide-react";
 import type { Paper, Workspace, Change } from "./model";
-import { openReaderTab } from "./ReaderWindow";
+import { openReaderTab } from "./readerNavigation";
 import { researchFields, validQuestion, type ResearchQuestion } from "./researchTypes";
 import "./atlas-ideas.css";
 

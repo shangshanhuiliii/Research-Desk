@@ -1,0 +1,30 @@
+.rd-pagination {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px 0 10px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.rd-pagination span { margin-right: auto; white-space: nowrap; }
+.rd-pagination button, .rd-pagination select {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: inherit;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 0;
+  border-radius: 6px;
+  height: 28px;
+  min-width: 28px;
+  padding: 0 5px;
+  cursor: pointer;
+}
+.rd-pagination button:disabled { opacity: .4; cursor: default; }
+.rd-pagination button:enabled:hover { background: var(--accent); color: white; }
+.ai-sources .rd-pagination, .analysis-tasks .rd-pagination { margin-inline: 12px; }

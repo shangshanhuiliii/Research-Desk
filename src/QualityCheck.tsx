@@ -3,7 +3,7 @@ import {CheckCircle2,ChevronDown,Download,FileSearch,RotateCw,Search,X} from "lu
 import type {BaseProps} from "./assistantData";
 import {analysisApi,type Receipt} from "./analysisClient";
 import {loadChecks,scanQuality,needsReview,reviewRef,type Finding} from "./qualityRunner";
-import {openReaderTab} from "./ReaderWindow";
+import {openReaderTab} from "./readerNavigation";
 import {readReading,writeReading} from "./readingFiles";
 import {indexReading} from "./readingIndex";
 import {abstractParts} from "./readingContext";

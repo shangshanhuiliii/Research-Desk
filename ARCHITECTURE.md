@@ -1,5 +1,12 @@
 # 研读台架构导读
 
+## v1.2.0 · 界面性能与完整交付 · 2026-12-27
+
+方案 B 完成大库备份、编辑冲突保护、派发核对、知识库快照和列表性能优化。
+
+文献库、Atlas、收集箱、AI 助手和解析任务每页显示至多 48 条。页码旁给出当前区间与总数。全选覆盖该操作标示的全部结果，翻页保留勾选，请在发送前核对最终数量。筛选或切换专题可能改变可选范围。普通页面切换可找回文献库滚动位置和 AI 助手、Atlas 的列表状态，浏览器刷新或切换文献库后需重新确认。阅读器按需加载并随应用一起缓存。日用更新先停止旧客户端，并单独保管调用台账和研究任务。
+
+
 ## v1.1.24 · 知识索引及研究快照 · 2026-12-27
 
 同一研判版本可以区分不同的初筛进度。外编稿件可按修订同步。
@@ -102,7 +109,7 @@ AnalysisTasks.tsx 在轻量模式下展示文字材料，analysis.mjs 使用模�
 
 | 任务 | 首先查看 | 关键联系 |
 | --- | --- | --- |
-| 导航、首页、设置、全局快捷键 | [App.tsx](src/App.tsx)、[Home.tsx](src/Home.tsx)、[ReaderWindow.tsx](src/ReaderWindow.tsx) | 工作台通过 React 状态切页。各处的 `openPaper` 在点击时打开浏览器新标签页，原标签页保留来源页面。 |
+| 导航、首页、设置、全局快捷键 | [App.tsx](src/App.tsx)、[Home.tsx](src/Home.tsx)、[readerNavigation.ts](src/readerNavigation.ts)、[ReaderWindow.tsx](src/ReaderWindow.tsx)、[PageRange.tsx](src/PageRange.tsx) | 工作台通过 React 状态切页。各处的 `openPaper` 在点击时打开浏览器新标签页，原标签页保留来源页面。 |
 | 文献卡片、分类与标签、两种搜索 | [Library.tsx](src/Library.tsx)、[PaperCard.tsx](src/PaperCard.tsx) | 分类和标签归一化在 [organization.ts](src/organization.ts)。普通关键词查找走 [search.ts](src/search.ts)，直接匹配论文信息与逐页文本。 |
 | PDF 显示、选字和本文查找 | [readerViewer.ts](src/readerViewer.ts)、[pdf.ts](src/pdf.ts) | 按附件指纹读取本机 PDF。Mozilla PDF.js 的 `PDFViewer` 管理页面、画布、文字层、缩放和链接，`PDFFindController` 返回当前附件的逐处匹配。 |
 | 阅读进度、批注与检索出处 | [Reader.tsx](src/Reader.tsx)、[ReaderEvidence.tsx](src/ReaderEvidence.tsx) | `paperId` 选论文，`target?: Jump` 指定版本与原段。阅读器负责工具栏、阅读位置和写入，证据组件将已有矩形或文字摘录定位到官方页面。 |

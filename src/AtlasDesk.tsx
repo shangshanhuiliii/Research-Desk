@@ -1,3 +1,4 @@
+import { Pager, PAGE_SIZE, useViewState } from "./PageRange";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FolderOpen, FolderPlus, NotebookText, PencilLine, Sparkles, ArrowLeft, Bookmark, BookOpen, Boxes, Brain, ChartNoAxesColumn, ChartPie, CheckCircle,
   ChevronDown, Columns2, Compass, CornerDownRight, Database, Download, Focus,
@@ -136,15 +137,15 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
   const [analyzing,showAnalysis]=useState(false);
   const {get,progress}=usePublications();
   const [updating,showUpdate]=useState<{paper?:Paper}>();
-  const [checked, setChecked] = useState<string[]>([]);
+  const [checked, setChecked] = useViewState<string[]>("atlas.checked."+scopeId, []);
   const grid = useRef<HTMLDivElement>(null);
   const [mode,setMode]=useState<Mode>(initialReport ? "reports":"library");
   const [statsOptions,setStatsOptions]=useState(defaultStats);
   const [drill,setDrill]=useState<Drill>();
   const statsScroll=useRef(0);
-  const [f,set]=useState<Filters>(defaults);
-  const [sort,setSort]=useState(sorts[0]);
-  const [selected,select]=useState("");
+  const [f,set]=useViewState<Filters>("atlas.filters."+scopeId, defaults);
+  const [sort,setSort]=useViewState("atlas.sort", sorts[0]);
+  const [selected,select]=useViewState("atlas.paper."+scopeId, "");
   const [advanced,expand]=useState(false);
   const [filterQuery,searchFilters]=useState("");
   const [managing,manage]=useState(false);
@@ -308,6 +309,7 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
     setEditor({ids,initialCategories:space?.categories});
   }
   const pos=Math.max(0,shown.findIndex(({p})=>p.id===selected));
+  const page = Math.floor(pos / PAGE_SIZE);
   const item=shown[pos]?.p;
   const starred=ws.papers.filter(p=>p.favorite);
   const pending=ws.papers.filter(p=>p.inbox);
@@ -559,8 +561,10 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
           {active.map(([k,v])=><button key={k} onClick={()=>filter({[k]:""})}>{v}<X size={13}/></button>)}
           <button onClick={()=>{reset();searchFilters("")}}>重置</button>
         </div>}
+        <Pager label="Atlas 分页" count={shown.length} page={page}
+          change={index => { select(shown[index * PAGE_SIZE].p.id); list.current?.scrollTo(0, 0); }} />
         <div className="ga-list" tabIndex={0} ref={list}>
-          {shown.map(({p,info,cat,pub})=>{
+          {shown.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map(({p,info,cat,pub})=>{
             const color=colors[known.keys.get(cat)??-1]||"var(--accent)";
             return <div className="ga-card" key={p.id} data-selected={p.id===item?.id} data-checked={pickedSet.has(p.id)}>
               <input type="checkbox" aria-label={"勾选 "+shortName(p)} checked={pickedSet.has(p.id)}

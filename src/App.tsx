@@ -2,7 +2,8 @@ import { KnowledgeIndex } from "./KnowledgeIndex";
 import { syncMetadata, useKnowledgeMirror } from "./knowledgeSync";
 import { syncMissingReadings } from "./readingIndex";
 import { PublicationContext, usePublicationController } from "./publications";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ViewMemory } from "./PageRange";
+import { useCallback, useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import {
   House, Network, Sparkles, Lightbulb,
   Inbox as InboxIcon,
@@ -34,7 +35,7 @@ import { Projects, Notes, Inbox } from "./Collections";
 import {version} from "./version";
 import Library from "./Library";
 import { RagSettings } from "./RagSettings";
-import { openReaderTab } from "./ReaderWindow";
+import { openReaderTab } from "./readerNavigation";
 import { useAppTheme, useNotice, workspaceShortcut } from "./windowUi";
 import Home from "./Home";
 import IdeaBank from "./IdeaBank";
@@ -201,10 +202,15 @@ export default function App() {
       .catch(e=>{ if(!controller.signal.aborted) notify("同步已有解析稿失败："+label(e)); });
     return () => controller.abort();
   }, [libraryId,change,notify]);
+  const positions = useMemo(() => new Map<string, number>(), [libraryId]);
+  const viewKey = area + "/" + special;
+  useLayoutEffect(() => {
+    if (contentRef.current) contentRef.current.scrollTop = positions.get(viewKey) ?? 0;
+  }, [viewKey, positions]);
   const go = (a: Area, s = "") => {
     if (a !== area) {showDrawer(undefined);startAI(undefined);openReport(undefined)}
-    if (a !== area && contentRef.current)
-      contentRef.current.scrollTop = 0;
+    if ((a !== area || s !== special) && contentRef.current)
+      positions.set(viewKey, contentRef.current.scrollTop);
     if (a==="ideas" || location.hash==="#ideas") history.replaceState(null,"",location.pathname+location.search+(a==="ideas"?"#ideas":""));
     setArea(a);
     setSpecial(s);
@@ -611,6 +617,7 @@ export default function App() {
           ) : (
             <PublicationContext.Provider value={publications}>
             <div className={area==="atlas" || area==="assistant" ? "content showing-atlas" : "content"} ref={contentRef} key={libraryId}>
+              <ViewMemory>
               {area==="ideas" && <IdeaBank {...common}/>}
               {area==="assistant" && <AssistantDesk key={aiStart?.key??libraryId} {...{ws,libraryId,change,notify,onImport}}
                 initial={aiStart?.library===libraryId?aiStart:undefined} atlas={id=>{go("atlas");openReport(id)}}/>}
@@ -676,7 +683,7 @@ export default function App() {
                 </ImportPdfs>
               </div>
               <div hidden={area !== "library"}>
-                <Library
+                <Library visible={area === "library"}
                   assist={analyzeSelection}
                   {...common}
                   libraryId={libraryId}
@@ -704,8 +711,9 @@ export default function App() {
                     </button>
                   </div>
                 )}
-                <Inbox {...common} />
+                <Inbox {...common} visible={area === "inbox"} />
               </div>
+              </ViewMemory>
               <div hidden={area !== "projects"}>
                 <Projects {...common} />
               </div>

@@ -1,3 +1,4 @@
+import { Pager, usePageRange, useViewState } from "./PageRange";
 import {useMemo,useState,useEffect} from "react";
 import { BookOpen,Boxes,ChartNoAxesColumn,Check,ChevronRight,Clock,FileText,FlaskConical,History,Lightbulb,ListChecks,MessagesSquare,Network,Plus,ScanText,Search,SlidersHorizontal,Sparkles,Tags,Columns2,X } from "lucide-react";
 import type { BaseProps,Scope } from "./assistantData";
@@ -11,7 +12,7 @@ import AnalysisTasks from "./AnalysisTasks";
 import {profiles,profileLabel,pdfProfile} from "./analysisProfiles.mjs";
 import {analysisApi,problemReceipts,type Receipt} from "./analysisClient";
 import LabelReview,{pendingLabels} from "./LabelReview";
-import {openReaderTab} from "./ReaderWindow";
+import {openReaderTab} from "./readerNavigation";
 
 type Props=BaseProps & {initial?:Scope;atlas:(report?:string)=>void;onImport:()=>void};
 const tools=[
@@ -26,11 +27,13 @@ const tiers=Object.keys(profiles).filter(id=>id==="digest" || (pdfProfile(id) &&
 const filters=["所有文献","尚未解析","已有精读","待审核分类","最近导入","今日导入","收集箱","我的收藏","解析异常"];
 export default function AssistantDesk(props:Props) {
   const {ws,libraryId,initial,notify,change}=props;
-  const [query,find]=useState("");
-  const [scope,setScope]=useState(""),[extra,show]=useState(false);
-  const [cat,category]=useState(""),[tag,label]=useState(""),[status,state]=useState(filters[0]);
-  const [selection,pick]=useState<string[]>(initial?.ids??[]);
-  const [reviewPicks,showPicks]=useState(!!initial?.ids.length);
+  const [query,find]=useViewState("ai.query", "", !!initial);
+  const [scope,setScope]=useViewState("ai.scope", "", !!initial),[extra,show]=useState(false);
+  const [cat,category]=useViewState("ai.category", "", !!initial);
+  const [tag,label]=useViewState("ai.tag", "", !!initial);
+  const [status,state]=useViewState("ai.status", filters[0], !!initial);
+  const [selection,pick]=useViewState<string[]>("ai.selection", initial?.ids??[], !!initial);
+  const [reviewPicks,showPicks]=useViewState("ai.review", !!initial?.ids.length, !!initial);
   const [starter,prepare]=useState<Starter>(),[chat,load]=useState("");
   const [tab,see]=useState("tools"),[mobile,pane]=useState(initial?.ids.length?"":"sources");
   const [task,launch]=useState<string[]>(),[review,check]=useState(false),[creating,create]=useState(false);
@@ -97,6 +100,7 @@ export default function AssistantDesk(props:Props) {
   const selected=useMemo(()=>new Set(ids),[ids]);
   const onlyPicked=reviewPicks&&ids.length>0;
   const shown=onlyPicked?ws.papers.filter(p=>selected.has(p.id)):list;
+  const paged=usePageRange(shown,JSON.stringify([scope,cat,tag,status,query,onlyPicked]),"ai.page",!!initial);
   const visible=new Set(shown.map(p=>p.id));
   const outside=ids.filter(id=>!visible.has(id));
   const matched=ids.length-outside.length;
@@ -174,8 +178,9 @@ export default function AssistantDesk(props:Props) {
           <button title="只保留筛选内已勾选的文献" onClick={()=>select(ids.filter(id=>visible.has(id)))}>取消这部分勾选</button>
         </div>}
         </>}
-        <div className="ai-papers">
-          {shown.map(p=><div key={p.id} className="ai-paper" data-picked={selected.has(p.id)}>
+        <Pager label="AI 文献分页" count={shown.length} page={paged.page} change={paged.change} />
+        <div className="ai-papers" key={paged.page}>
+          {paged.items.map(p=><div key={p.id} className="ai-paper" data-picked={selected.has(p.id)}>
             <label title={p.title}>
               <input type="checkbox" aria-label={"选择来源 "+shortName(p)} checked={selected.has(p.id)}
                 onChange={()=>select(selected.has(p.id)?ids.filter(id=>id!==p.id):[...ids,p.id])}/>

@@ -8,7 +8,7 @@ import {DEFAULT_ASSISTANT_MODEL,models} from "./assistantEngine";
 import {defaultQuestion,planReports,type ModelPlan} from "./modelReport";
 import ReportPreview from "./ReportPreview";
 import {localLibraryPath} from "./localFiles";
-import {openReaderTab} from "./ReaderWindow";
+import {openReaderTab} from "./readerNavigation";
 import {atlasHash,libraryClassifications,shortName,unique} from "./atlasView";
 import Markdown from "./Markdown";
 import {defaultSources,isGuide} from "./noteSources";

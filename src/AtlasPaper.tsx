@@ -6,7 +6,7 @@ import {
   Link2, Network, PencilLine, ScanText, Sparkles, Target, Users, type LucideIcon,
 } from "lucide-react";
 import type { Change, Jump, Paper, Workspace } from "./model";
-import { openReaderTab } from "./ReaderWindow";
+import { openReaderTab } from "./readerNavigation";
 import { originalAbstract } from "./summaryPreview";
 import { type metadata, shortName } from "./atlasView";
 import { facetKeys, facetTitles, facetValues, isProposal, TopicTags } from "./AtlasFacets";

@@ -1,3 +1,4 @@
+import { Pager, usePageRange } from "./PageRange";
 import {previewSlice} from "./previewSlice";
 import { profiles, profileLabel, pdfProfile } from "./analysisProfiles.mjs";
 import { estimate } from "./analysisEstimate";
@@ -12,7 +13,7 @@ import { briefNames, briefMaterial, briefPrompts, saveBrief } from "./analysisCl
 import { analysisApi, dispatchAnalysis, localSource, problemReceipts, recoverTitle, saveAnalysis, type Preview, type Receipt } from "./analysisClient";
 import { directionCatalog } from "./directions";
 import { readReading } from "./readingFiles";
-import { openReaderTab } from "./ReaderWindow";
+import { openReaderTab } from "./readerNavigation";
 import "./analysis-tasks.css";
 
 type Props = {
@@ -174,6 +175,7 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
       return paper?.files.length ? [paper] : [];
     });
   }, [sources, ws.papers]);
+  const paged = usePageRange(papers);
   const selectedHash=(p:Workspace["papers"][number])=>
     [hashes[p.id],ws.reading[p.id]?.hash].find(h=>p.files.includes(h)) || p.files[0];
   const materialsByHash = useMemo(()=>{
@@ -734,7 +736,9 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
           <strong aria-live="polite">已选 {files.length} / {papers.length} 篇</strong>
           <button disabled={!!activity || !files.length} onClick={() => choose(new Set())}>清空</button>
         </div>}
-          {papers.map((paper, i) => {
+          <Pager label="解析文献分页" count={papers.length} page={paged.page} change={paged.change} />
+          {paged.items.map((paper, index) => {
+            const i = paged.start + index;
             const file = candidates[i], hash = file.hash;
             const checked = chosen.has(paper.id);
             const planned = checked ? plannedByHash.get(hash) : undefined;
