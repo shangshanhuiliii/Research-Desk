@@ -65,6 +65,8 @@ try {
     serviceWorkers: "block",
   });
   const page = await context.newPage();
+    // This static preview has no filesystem middleware.
+    await page.route("**/api/readings/*?inventory=1",r=>r.fulfill({json:{present:true,assets:[]}}));
   page.setDefaultTimeout(9000);
   const errors = [];
   const requests = [];

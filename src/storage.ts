@@ -305,7 +305,7 @@ export async function repairFile(id: string, hash: string, file: Blob) {
 
 const diskSyncs = new Map<string, Promise<number | null>>();
 
-export async function syncLibraryFiles(libraryId?: string): Promise<number | null> {
+export async function syncLibraryFiles(libraryId?: string, verify=false): Promise<number | null> {
   const id = libraryId ?? await currentId();
   const previous = diskSyncs.get(id);
   // Each caller gets a snapshot taken after any already queued migration.
@@ -343,6 +343,10 @@ export async function syncLibraryFiles(libraryId?: string): Promise<number | nul
           if (!ready) {
             const bytes = await getLibraryFile(id, hash);
             await writeLocalPdf(id, paper.id, hash, file.name, bytes);
+          }
+          if (verify) {
+            const copy=await readLocalPdf(id,paper.id,hash,file.name);
+            if (!copy || await digest(copy)!==hash) failures++;
           }
         } catch {
           failures++;

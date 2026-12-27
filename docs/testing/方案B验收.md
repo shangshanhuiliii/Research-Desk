@@ -7,3 +7,9 @@
 npm run build、npm run test:isolated 通过。共 36 项入口（含浏览器冒烟与 35 项专项）。单独无地址运行和未知专项均按预期退出 1，临时测试根数量前后均为 0。
 
 边界与回退。发布副本未包含未完成的连接实验，未接触正式服务。可通过 v1.1.21 查看基线。
+
+## B1 · 目录备份与恢复
+
+构建和 Chrome、Edge 冒烟，reading-files、publications-ui、cards、organization、assistant-ui 通过。node scripts/reading-files-check.mjs --large 使用独立 Edge 配置往返 192 × 32 MiB 合成附件及 1 份小附件，拒绝单 ZIP，导出 43.63 秒，恢复 43.77 秒。另测离线、稿件错版、目录两轮往返、缺标记、损坏件、65535 条目及旧 ZIP。
+
+边界与回退。首次临时隐私会话配额不足，改为一次性独立配置。负载为浏览器私有目录，不代表实际外置设备。目录含 complete.json 才可恢复。核对后再清理未完成的新目录。服务台账和 Agent 档案单独保管。

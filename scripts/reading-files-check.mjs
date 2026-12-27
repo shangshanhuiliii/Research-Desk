@@ -12,7 +12,8 @@ const server = await createServer({logLevel: "error", server: {host: "127.0.0.1"
 let browser;
 try {
   await server.listen();
-  browser = await chromium.launch({channel: process.env.YDT_BROWSER || "msedge"});
+  const options={channel:process.env.YDT_BROWSER || "msedge",headless:true};
+  browser=process.argv.includes("--large") ? await chromium.launchPersistentContext("",options) : await chromium.launch(options);
   const page = await browser.newPage();
   await page.route("**/__test", r => r.fulfill({contentType: "text/html", body: '<input type="file">'}));
   await page.goto("http://127.0.0.1:" + server.httpServer.address().port + "/__test");
@@ -55,6 +56,7 @@ try {
     return [first,doc.analysis,doc.raw,doc.profile,await run()];
   }),[1,"# Final",undefined,"deep",0]);
   await page.context().setOffline(true);
+  await assert.rejects(page.evaluate(()=>b.exportBackup()),/核验磁盘/);
   assert.deepEqual(await page.evaluate(async () => {
     const cached = await r.readReading(...args);
     return [cached.offline,cached.analysis];
@@ -76,6 +78,15 @@ try {
   assert.deepEqual(idea.conflicts, [409,409]);
   assert.deepEqual(idea.other, []);
   assert.deepEqual(idea.current, [{id:idea.id, markdown:"# 修订", revision:idea.revision}]);
+  await writeFile(join(folder,"analysis.md"),"# External again");
+  await assert.rejects(page.evaluate(()=>b.exportBackup()),/缺稿/);
+  await writeFile(join(folder,"analysis.md"),"# Final");
+  await page.evaluate(async()=>{
+    const root=await navigator.storage.getDirectory();
+    window.out=await root.getDirectoryHandle(await b.exportBackup(root));
+  });
+  for (const args of [[65535,1],[1,0xffffffff]]) await assert.rejects(page.evaluate(([a,c])=>b.checkZip(a,c),args),/ZIP/);
+  await assert.rejects(page.evaluate(async()=>b.restoreDirectory(await navigator.storage.getDirectory())),/complete.json/);
   const download = page.waitForEvent("download");
   await page.evaluate(()=>b.exportBackup());
   await page.locator("input").setInputFiles(await (await download).path());
@@ -88,6 +99,20 @@ try {
   const newFolder = join(temp,restored,paper,"readings",hash);
   for (const name of ["analysis.md","raw.md","profile.md","history/"+result[1]+"/profile.md","history/"+result[1]+"/analysis.md","figures/图1.png"])
     assert.deepEqual(await readFile(join(folder,name)), await readFile(join(newFolder,name)));
+  const directoryId=await page.evaluate(async()=>{
+    await b.restoreDirectory(out);
+    const first=await s.currentId();
+    const root=await navigator.storage.getDirectory();
+    await b.restoreDirectory(await root.getDirectoryHandle(await b.exportBackup(root)));
+    if(first===await s.currentId())throw Error("same library");
+    const w=await (await out.getFileHandle("part-000002")).createWritable();
+    await w.write("corruption");
+    await w.close();
+    return s.currentId();
+  });
+  assert.equal(await readFile(join(temp,directoryId,paper,"readings",hash,"analysis.md"),"utf8"),"# Final");
+  await assert.rejects(page.evaluate(()=>b.restoreDirectory(out)),/损坏/);
+  assert.equal(await page.evaluate(()=>s.currentId()),directoryId);
   // Clear an explicitly discarded version, even when every paper is indexed.
   await mkdir(join(temp,id,".analysis"),{recursive:true});
   await writeFile(join(temp,id,".analysis","discarded-readings.json"),
@@ -105,6 +130,31 @@ try {
     await run(); await run();
     return [cleared,!!stale,await indexed()];
   }),[true,false,"New"]);
+  if(process.argv.includes("--large")) {
+    const result=await page.evaluate(async()=>{
+      const id=await s.currentId(), ws=await s.openWorkspace();
+      const hashes=[];
+      for(let i=0;i<192;i++){
+        const blob=new Blob([new Uint8Array(32*1024*1024-1),Uint8Array.of(i)]);
+        const hash=await s.digest(blob);
+        await s.verifyAndStoreFile(id,hash,blob);
+        hashes.push(hash);
+      }
+      await s.updateWorkspace(w=>{
+        for(const h of hashes) w.files[h]={...ws.files[args[2]],hash:h};
+        w.papers[0].files.push(...hashes);
+      });
+      const rejected=await b.exportBackup().then(()=>false,e=>/ZIP/.test(e.message));
+      const root=await navigator.storage.getDirectory();
+      const start=performance.now();
+      const name=await b.exportBackup(root);
+      const wrote=performance.now();
+      const restored=await b.restoreDirectory(await root.getDirectoryHandle(name));
+      return [rejected,restored.papers[0].files.length,Math.round(wrote-start),Math.round(performance.now()-wrote)];
+    });
+    console.log("6 GiB OPFS roundtrip, ZIP rejected, count, export and restore ms",result);
+    assert.deepEqual(result.slice(0,2),[true,193]);
+  }
   console.log("OK: external conflict, offline cache, history, figures, idea revisions and isolation, ZIP restore, revision-specific discard");
 } finally {
   await browser?.close();

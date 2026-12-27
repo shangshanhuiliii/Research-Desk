@@ -116,3 +116,14 @@ export async function restoreReadingEntry(library: string, relative: string, blo
   return (await checked(response)).sha256 as string;
 }
 
+
+// Never fall back to the offline cache when certifying a snapshot.
+export async function inventory(library:string):Promise<{
+  present:boolean; assets:{name:string;size:number;sha:string}[]
+}> {
+  const response=await fetch(root+library+"?inventory=1",{headers:marker,cache:"no-store"}).catch(()=>null);
+  if(!response)throw Error("无法核验磁盘稿件，请连接本机服务后再备份。");
+  const data=await checked(response);
+  if(typeof data.present!=="boolean" || !Array.isArray(data.assets))throw Error("请先更新并重启研读台服务。");
+  return data;
+}

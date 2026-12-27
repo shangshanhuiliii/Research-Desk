@@ -93,6 +93,8 @@ try {
       acceptDownloads: true,
     });
     const page = await context.newPage();
+    // This static preview has no filesystem middleware.
+    await page.route("**/api/readings/*?inventory=1",r=>r.fulfill({json:{present:true,assets:[]}}));
     page.setDefaultTimeout(9000);
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(server.resolvedUrls.local[0]);

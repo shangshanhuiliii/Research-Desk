@@ -58,11 +58,11 @@ import {
   onLibraryChange,
   readLibrary,
   bindWorkspaceWriter,
-  resumeIndexing,
+  resumeIndexing, syncLibraryFiles,
   listWorkspaces,
   switchWorkspace,
 } from "./storage";
-import { exportBackup, restoreBackup } from "./backup";
+import { exportBackup, restoreBackup, restoreDirectory, pickBackupFolder } from "./backup";
 import { locate, readingLabel } from "./search";
 
 const nav = [
@@ -357,6 +357,25 @@ export default function App() {
       setSettingsBusy(false);
     }
   };
+  const [backupInfo,setBackupInfo]=useState("");
+  useEffect(()=>setBackupInfo(""),[libraryId]);
+  const verifyDisk=async (id:string)=>{
+    setBackupInfo("正在逐份核验磁盘 PDF…");
+    const missed=await syncLibraryFiles(id,true).catch(()=>null);
+    setBackupInfo((missed===0?"磁盘 PDF 已核验。":missed===null?"磁盘未核实。":missed+" 份 PDF 待补齐或修复。")+" Agent 索引请在知识库单独核对。");
+  };
+  const finishRestore=async (task:ReturnType<typeof restoreBackup>)=>{
+    setWs(await task);
+    const id=await currentId();
+    setLibraryId(id);
+    setImportResult("");
+    setQuery("");
+    setProjectId(null);
+    go("home");
+    notify("备份已在独立的新库中恢复，请在设置查看磁盘状态");
+    await verifyDisk(id);
+    void resumeIndexing(setWs);
+  };
   const common = {
     ws, libraryId,
     openTopics:(id:string)=>{
@@ -480,16 +499,7 @@ export default function App() {
           const file = e.target.files?.[0];
           e.target.value = "";
           if (file)
-            void dataAction(async () => {
-              setWs(await restoreBackup(file));
-              setLibraryId(await currentId());
-              setImportResult("");
-              setQuery("");
-              setProjectId(null);
-              go("home");
-              notify("备份已在独立的新库中恢复");
-              void resumeIndexing(setWs);
-            });
+            void dataAction(()=>finishRestore(restoreBackup(file)));
         }}
       />
       <div className="shell">
@@ -764,8 +774,9 @@ export default function App() {
                 <KnowledgeIndex key={libraryId} id={libraryId} mirror={mirror} disabled={!!busy || settingsBusy} />
                 <h3>整库备份</h3>
                 <p>
-                  将 PDF、笔记、研究项目和矩阵保存到 ZIP
-                  文件。恢复会新建一个独立文献库。
+                  大库请用目录备份，保留含 complete.json 的整个子目录。小库也可导出 ZIP。
+                  包含 PDF、笔记、矩阵和磁盘稿件。请另存任务、调用台账及 Agent 档案。
+                  恢复会新建独立库，请预留浏览器和磁盘副本的空间。完成后请在这里检查磁盘状态。
                 </p>
                 <div className="inline-tools">
                   <button
@@ -788,6 +799,17 @@ export default function App() {
                     恢复备份
                   </button>
                 </div>
+                <div className="inline-tools">
+                  <button disabled={settingsBusy || busy} onClick={()=>dataAction(async()=>{
+                    const parent=await pickBackupFolder(true);
+                    setBackupInfo("核验稿件清单…");
+                    try { const folder=await exportBackup(parent,setBackupInfo);setBackupInfo("已完成目录备份 "+folder); }
+                    catch(e){setBackupInfo("备份未完成。"+label(e));throw e;}
+                  })}>目录备份</button>
+                  <button disabled={settingsBusy || busy} onClick={()=>dataAction(async()=>finishRestore(restoreDirectory(await pickBackupFolder(false))))}>从目录恢复</button>
+                  <button disabled={settingsBusy || busy} onClick={()=>dataAction(async()=>verifyDisk(await currentId()))}>补齐并核验磁盘 PDF</button>
+                </div>
+                {backupInfo && <p role="status">{backupInfo}</p>}
                 {settingsBusy && <p>正在校验并处理文件…</p>}
                 {stores.length > 1 && (
                   <>

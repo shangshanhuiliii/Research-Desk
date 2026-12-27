@@ -242,8 +242,22 @@ export async function handleReadings(req, res, next) {
       const ledger = library && await locate(library, [".analysis"]);
       const bytes = ledger && await readRegular(join(ledger, "discarded-readings.json"));
       const discarded = bytes ? JSON.parse(bytes.toString("utf8")) : [];
+      const files = (await listFiles(library)).sort();
+      if (url.searchParams.has("inventory")) {
+        const assets = [];
+        for (const name of files) {
+          const [paper, ...parts] = name.split("/");
+          const leaf = parts.pop();
+          if (isPaper(paper)) parts.unshift("readings");
+          const source = await locate(library, [paper,...parts]);
+          const data = source && await readRegular(join(source,leaf));
+          if (!data) throw conflict();
+          assets.push({name,size:data.length,sha:hashOf(data)});
+        }
+        return send(res,200,{present:!!library,assets});
+      }
       return send(res, 200, {
-        files: await listFiles(library),
+        files,
         discarded: discarded.filter(row => isPaper(row.paper) && sha.test(row.hash) && sha.test(row.revision))
           .map(({paper,hash,revision})=>({paper,hash,revision})),
       });

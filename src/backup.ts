@@ -2,7 +2,7 @@ import {validateResearch} from "./researchTypes";
 import {validPublication} from "./publicationData.mjs";
 import { Zip, ZipPassThrough } from "fflate";
 import { diskPaperId } from "./localFiles";
-import { readingEntries, readingEntry, restoreReadingEntry } from "./readingFiles";
+import { inventory, readingEntry, restoreReadingEntry } from "./readingFiles";
 import { validCatalog } from "./directions";
 import type { Jump, Workspace } from "./model";
 import {
@@ -273,50 +273,102 @@ function validReading(name: string, versions: Set<string>) {
     /^figures\/[\p{L}\p{N}_-][\p{L}\p{N}._ -]{0,115}\.(?:png|jpe?g|webp|gif)$/iu.test(parts.join("/"));
 }
 
-export async function exportBackup(): Promise<void> {
-  const { id, workspace, readFile } = await backupSnapshot();
+type Directory = FileSystemDirectoryHandle;
+type Piece={name:string;size:number;sha:string};
+const part=(i:number)=>"part-"+String(i+1).padStart(6,"0");
+export function checkZip(count:number,bytes:number) {
+  requireValue(count<65535 && bytes<0xffffffff,"超出单个 ZIP 的容量或条目限制，请选择目录备份。");
+}
+async function writePart(dir:Directory,name:string,data:Blob) {
+  const file=await dir.getFileHandle(name,{create:true});
+  const writer=await file.createWritable();
+  try {await writer.write(data);await writer.close();}
+  catch(e){await writer.abort().catch(()=>{});throw e;}
+  return file.getFile();
+}
+async function verifyRevisions(ws:Workspace,hashes:Record<string,string>){
+  for(const paper of ws.papers){
+    if(!paper.readings)continue;
+    const prefix=await diskPaperId(paper.id);
+    for(const [hash,doc] of Object.entries(paper.readings)){
+      const values=["abstract","overview","analysis","raw","profile"].map(k=>[k,hashes[prefix+"/"+hash+"/"+k+".md"]]).filter(x=>x[1]);
+      const revision=values.length ? await digest(new Blob([JSON.stringify(values)])) : "";
+      requireValue(doc.revision===revision,"缺稿或磁盘修订与索引不同，请核对并重新载入 "+paper.title);
+    }
+  }
+}
+export async function pickBackupFolder(write:boolean){
+  const picker=(window as Window & {showDirectoryPicker?:(o:{mode:string})=>Promise<Directory>}).showDirectoryPicker;
+  if(!picker)throw Error("目录备份需要桌面版 Edge 或 Chrome。");
+  return picker.call(window,{mode:write?"readwrite":"read"});
+}
+
+export async function exportBackup(parent?:Directory, progress?:(label:string)=>void) {
+  const {id,workspace,readFile}=await backupSnapshot();
   validateWorkspace(workspace);
-  const metadata = new Blob([JSON.stringify(workspace)], { type: "application/json" });
-  const versions = await versionPaths(workspace);
-  const readings: Record<string, string> = {};
-  const parts: Blob[] = [];
-  let bytesWritten = 0;
-  const zip = new Zip((error, bytes) => {
-    if (error) throw error;
-    bytesWritten += bytes.length;
-    if (bytesWritten >= 0xffffffff) throw new Error("整库备份超出 4 GB，请分库后导出。");
+  const metadata=new Blob([JSON.stringify(workspace)],{type:"application/json"});
+  const versions=await versionPaths(workspace);
+  const before=await inventory(id);
+  const hashes=Object.keys(workspace.files);
+  requireValue(before.present || (!hashes.length && !workspace.reports?.length),"没有找到对应的本机文献库，请核对数据目录。");
+  const readings:Record<string,string>={};
+  for(const {name,sha} of before.assets) {
+    requireValue(validReading(name,versions)&&hashPattern.test(sha)&&!readings[name],"无法归属或重复的稿件 "+name);
+    readings[name]=sha;
+  }
+  await verifyRevisions(workspace,readings);
+  requireValue(!workspace.reports?.some(r=>!readings["research/"+r.id+".md"]),"缺少专题 Markdown。");
+  const created=new Date().toISOString();
+  const manifest={format:signature,created,workspaceSha256:await digest(metadata),verified:true,
+    ...(before.assets.length?{version:2,readings}:{version:1})};
+  const header=new Blob([JSON.stringify(manifest)]);
+  const count=hashes.length+before.assets.length+2;
+  if(!parent){
+    // Stored ZIP local + central headers, data descriptors, UTF-8 names and EOCD.
+    let estimate=metadata.size+header.size+22+count*128+60;
+    const enc=new TextEncoder();
+    for(const a of before.assets)estimate+=a.size+2*enc.encode("readings/"+a.name).length;
+    checkZip(count,estimate);
+    for(const hash of hashes){
+      estimate+=(await readFile(hash)).size+2*attachmentName(hash).length;
+      checkZip(count,estimate);
+    }
+  }
+  const dir=parent && await parent.getDirectoryHandle("研读台-"+created.slice(0,10)+"-"+crypto.randomUUID(),{create:true});
+  const pieces:Piece[]=[];
+  const parts:Blob[]=[];
+  let bytesWritten=0;
+  const zip=dir?undefined:new Zip((error,bytes)=>{
+    if(error)throw error;
+    bytesWritten+=bytes.length;
+    checkZip(count,bytesWritten);
     parts.push(new Blob([new Uint8Array(bytes)]));
   });
-  const created = new Date().toISOString();
-  try {
-    const entries = (await readingEntries(id)).filter(name => validReading(name, versions));
-    if(workspace.reports?.some(r=>!entries.includes("research/"+r.id+".md")))
-      throw Error("专题 Markdown 不完整，请检查本机服务和文献库内的 research 目录。");
-    requireValue(entries.length + Object.keys(workspace.files).length + 2 < 65535, "备份文件数量超过 ZIP 限制。");
-    for (const name of entries) {
-      const blob = await readingEntry(id, name);
-      readings[name] = await digest(blob);
-      await addEntry(zip, "readings/" + name, blob);
-    }
-    const manifest = {
-      format: signature, created, workspaceSha256: await digest(metadata),
-      ...(entries.length ? { version: 2, readings } : { version: 1 }),
-    };
-    await addEntry(zip, "manifest.json", new Blob([JSON.stringify(manifest)]));
-    await addEntry(zip, "workspace.json", metadata);
-    for (const hash of Object.keys(workspace.files)) {
-      const blob = await readFile(hash);
-      requireValue(
-        (await digest(blob)) === hash,
-        workspace.files[hash].name + " 的指纹不一致，请重新关联原 PDF。",
-      );
-      await addEntry(zip, attachmentName(hash), blob);
-    }
-    zip.end();
-  } catch (error) {
-    zip.terminate();
-    throw error;
+  async function add(name:string,blob:Blob,sha:string) {
+    progress?.("核验第 "+(pieces.length+1)+" / "+count+" 项");
+    requireValue(await digest(blob)===sha,"文件发生变化或指纹不一致 "+name);
+    if(dir){
+      const copy=await writePart(dir,part(pieces.length),blob);
+      requireValue(await digest(copy)===sha,"目录写入校验失败 "+name);
+    }else if(zip)await addEntry(zip,name,blob);
+    pieces.push({name,sha,size:blob.size});
   }
+  try {
+    await add("manifest.json",header,await digest(header));
+    await add("workspace.json",metadata,manifest.workspaceSha256);
+    for(const a of before.assets)await add("readings/"+a.name,await readingEntry(id,a.name),a.sha);
+    for(const hash of hashes)await add(attachmentName(hash),await readFile(hash),hash);
+    requireValue(JSON.stringify(await inventory(id))===JSON.stringify(before),"导出期间稿件有变化，请重新备份。");
+    const after=await backupSnapshot();
+    requireValue(after.id===id && await digest(new Blob([JSON.stringify(after.workspace)]))===manifest.workspaceSha256,
+      "备份期间文献库发生变化，请等待写入结束再备份。");
+    if(dir){
+      const done=new Blob([JSON.stringify({format:signature,version:3,pieces})]);
+      await writePart(dir,"complete.json",done);
+      return dir.name;
+    }
+    zip!.end();
+  }catch(e){zip?.terminate();throw e;}
   const url = URL.createObjectURL(new Blob(parts, { type: "application/zip" }));
   const link = document.createElement("a");
   link.href = url;
@@ -377,7 +429,23 @@ async function json(data?: Blob): Promise<unknown> {
 }
 
 export async function restoreBackup(file: File): Promise<Workspace> {
-  const files = await zipDirectory(file);
+  return restoreEntries(await zipDirectory(file));
+}
+export async function restoreDirectory(dir:Directory){
+  const done=await dir.getFileHandle("complete.json").catch(()=>null);
+  requireValue(done,"请选择含 complete.json 的完整备份目录。");
+  const info=await json(await done.getFile());
+  requireValue(record(info)&&info.format===signature&&info.version===3&&Array.isArray(info.pieces),"目录格式无效。");
+  const files=new Map<string,Blob>();
+  for(const row of info.pieces){
+    requireValue(record(row)&&typeof row.name==="string"&&!files.has(row.name)&&typeof row.sha==="string"&&hashPattern.test(row.sha),"清单损坏。");
+    const file=await (await dir.getFileHandle(part(files.size))).getFile();
+    requireValue(file.size===row.size && await digest(file)===row.sha,"分件不全或损坏 "+row.name);
+    files.set(row.name,file);
+  }
+  return restoreEntries(files);
+}
+async function restoreEntries(files:Map<string,Blob>){
   const manifest = await json(files.get("manifest.json"));
   requireValue(
     record(manifest) && manifest.format === signature &&
@@ -402,6 +470,12 @@ export async function restoreBackup(file: File): Promise<Workspace> {
   for (const [path, sha] of readings) {
     requireValue(await digest(files.get("readings/" + path)!) === sha, "研读文件与备份指纹不一致。");
   }
+  const estimate=await navigator.storage.estimate().catch(()=>undefined);
+  const bytes=hashes.reduce((sum,h)=>sum+files.get(attachmentName(h))!.size,metadata.size);
+  if(estimate?.quota!==undefined && estimate.usage!==undefined){
+    requireValue(estimate.quota-estimate.usage>=bytes,"浏览器可用空间不足。至少需要 "+(bytes/2**30).toFixed(2)+" GiB，另需磁盘空间存放副本。");
+  }
+  if(manifest.verified)await verifyRevisions(workspace,Object.fromEntries(readings));
   const id = crypto.randomUUID();
   try {
     for (const hash of hashes)

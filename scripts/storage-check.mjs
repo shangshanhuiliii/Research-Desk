@@ -42,6 +42,8 @@ try {
   });
   async function harness(context) {
     const page = await context.newPage();
+    // This static preview has no filesystem middleware.
+    await page.route("**/api/readings/*?inventory=1",r=>r.fulfill({json:{present:true,assets:[]}}));
     await page.route("**/__storage_test", (r) =>
       r.fulfill({
         contentType: "text/html",

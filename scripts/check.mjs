@@ -127,6 +127,7 @@ try {
         await page.locator("html").getAttribute("data-theme"),
         "dark",
       );
+      await ctx.setOffline(false);
       const download = page.waitForEvent("download");
       await page.getByRole("button", { name: "导出整库" }).click();
       const backup = path.join(temp, "backup-" + index + ".zip");
