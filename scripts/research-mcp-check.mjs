@@ -78,7 +78,9 @@ try {
   assert.equal((await call("stats")).papers,2);
   const list=await call("list",{limit:1});
   assert.equal(list.next,1);
-  assert.notEqual(list.items[0].id,(await call("list",{offset:list.next,limit:1})).items[0].id);
+  await blocked("desk_list",{offset:list.next});
+  await blocked("desk_list",{offset:list.next,generatedAt:list.generatedAt+1});
+  assert.notEqual(list.items[0].id,(await call("list",{offset:list.next,limit:1,generatedAt:list.generatedAt})).items[0].id);
   assert.equal((await call("search",{q:"人工接管",source:"analysis"})).papers,2);
   assert.equal((await call("search",{q:forbidden})).total,0);
   assert.equal((await call("search",{q:hidden})).total,0);
@@ -103,7 +105,7 @@ try {
   assert.equal((await call("search",{q:"人工接管",source:"digest"})).papers,0);
   assert.equal(Array.from(first.text).length,6000);
   assert.equal(first.nextStart,6000);
-  const last=(await call("read",{...read,start:first.nextStart})).items[0];
+  const last=(await call("read",{...read,start:first.nextStart,generatedAt:list.generatedAt})).items[0];
   assert.equal(first.text+last.text,analysis);
   assert.ok(last.nextStart==null);
 

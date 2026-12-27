@@ -772,6 +772,10 @@ export default function App() {
                       : "正在准备离线资源，请保持此页面打开。"}
                 </p>
                 <KnowledgeIndex key={libraryId} id={libraryId} mirror={mirror} disabled={!!busy || settingsBusy} />
+                <button disabled={busy||settingsBusy} onClick={()=>dataAction(async()=>{
+                  const count=await syncMissingReadings(libraryId,ws,change,new AbortController().signal,true);
+                  setBackupInfo("已同步 "+count+" 份外部修改。仅更新本库稿件索引，请另行更新 Agent 知识索引。");
+                })}>核对并同步磁盘稿件</button>
                 <h3>整库备份</h3>
                 <p>
                   大库请用目录备份，保留含 complete.json 的整个子目录。小库也可导出 ZIP。

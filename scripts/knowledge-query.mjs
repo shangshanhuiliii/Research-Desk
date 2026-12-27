@@ -6,7 +6,7 @@ import { currentIndex } from "./knowledge-index.mjs";
 
 const sources = ["abstract","overview","analysis","guide","classify","value","digest","pdf"];
 const actions = {
-  related:["hash"], compare:["hashes"],
+  related:["hash"], compare:["hashes","paperIds"],
   evidence:["id","hash","key","category","tag","year","venue","q","topic","source","kind","verification","method","benchmark","metric","model"],
   cards:["id","hash","source","q","category","tag","year","venue"],
   stats:[], list:["category","tag","year","source","missing","venue"],
@@ -23,8 +23,8 @@ function count(v,min,max,def) {
 function validate(action,opt) {
   if (!Object.hasOwn(actions,action)) fail("未知的查询。",404);
   for (const [k,v] of Object.entries(opt)) {
-    if (!["library","offset","limit",...actions[action]].includes(k) ||
-        typeof v !== "string" || !v.trim() || v.length > (k==="hashes" ? 520 : 256) || v.includes("\0")) fail("不支持的查询参数或参数值。");
+    if (!["library","offset","limit","generatedAt",...actions[action],...(["read","paper","evidence","cards","search"].includes(action)?["paperId"]:[])].includes(k) ||
+        typeof v !== "string" || !v.trim() || v.length > (k==="hashes" ? 520 : k==="paperIds"?1024:256) || v.includes("\0")) fail("不支持的查询参数或参数值。");
   }
   if (opt.library && !uuid.test(opt.library)) fail("文献库 ID 格式错误。");
   if (opt.hash && !sha.test(opt.hash)) fail("需要完整附件 SHA-256。");
@@ -34,6 +34,7 @@ function validate(action,opt) {
   if (action==="related" && !(opt.hash && opt.library)) fail("关联论文需要指定库和 PDF 指纹。");
   if (action==="compare") {
     const hashes=opt.hashes?.split(",") || [];
+    if(opt.paperIds && (opt.paperIds.split(",").length!==hashes.length||opt.paperIds.split(",").some(x=>!x.trim())))fail("请逐一指定副本。");
     if (!opt.library || hashes.length<2 || hashes.length>8 || new Set(hashes).size!==hashes.length ||
         !hashes.every(h=>sha.test(h))) fail("请指定同库 2 至 8 个不同的附件指纹。");
   }
@@ -69,6 +70,7 @@ function query(db,action,opt) {
   const all = (sql,...params) => db.prepare(sql).all(...params);
   const one = (sql,...params) => db.prepare(sql).get(...params);
   const stats = JSON.parse(one("SELECT value FROM meta WHERE key='stats'").value);
+  if(opt.generatedAt!==undefined&&String(stats.generatedAt)!==opt.generatedAt)fail("索引已更新，请从第一页重新读取。",409);
   const scope = {generatedAt:stats.generatedAt,library:opt.library ?? null};
   if (opt.library && !stats.mirrors.some(m => m.libraryId === opt.library) &&
       !one("SELECT 1 FROM copies WHERE libraryId=? LIMIT 1",opt.library) &&
@@ -76,7 +78,7 @@ function query(db,action,opt) {
     fail("本次索引没有该库。",404);
   if (action==="compare" || action==="related") {
     if (stats.relations==null) fail("请更新全库索引以生成论文关系。",409);
-    if (action==="compare") return comparePapers(db,opt.library,opt.hashes.split(","),stats.generatedAt);
+    if (action==="compare") return comparePapers(db,opt.library,opt.hashes.split(","),stats.generatedAt,opt.paperIds?.split(","));
     if (!one("SELECT 1 FROM copies WHERE libraryId=? AND hash=?",opt.library,opt.hash)) fail("本库没有该版本。",404);
     const rows=all("SELECT json FROM relations WHERE libraryId=? AND fromHash=? ORDER BY score DESC,hash",opt.library,opt.hash);
     return {...scope,...rowsPage(rows.map(r=>JSON.parse(r.json)),offset,limit)};
@@ -126,6 +128,7 @@ function query(db,action,opt) {
   if (opt.year) where("CAST(coalesce(json_extract(c.publication,'$.year'),c.year) AS TEXT)=?",opt.year);
   if (opt.venue) where("json_extract(c.publication,'$.venue')=? COLLATE NOCASE",opt.venue);
   if (opt.tag) where("(EXISTS (SELECT 1 FROM json_each(c.tags) WHERE value=? COLLATE NOCASE) OR EXISTS (SELECT 1 FROM json_each(c.suggestedTags) WHERE value=? COLLATE NOCASE))",opt.tag,opt.tag);
+  if(opt.paperId)where("c.paperId=?",opt.paperId);
   if (opt.hash) where("c.hash=?",opt.hash);
   if (opt.id) {
     if (sha.test(opt.id)) where("c.hash=?",opt.id);

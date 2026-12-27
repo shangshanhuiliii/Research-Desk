@@ -25,3 +25,9 @@ npm run build、npm run test:isolated 通过。共 36 项入口（含浏览器�
 构建、analysis、analysis-ui、assistant、assistant-ui、matrix、publications-ui 通过。模拟 286 次派发，另覆盖占位冲突、同号状态变化、无效 JSON、身份不匹配、终态故障首项后停领、私改不外发、查刊默认关闭和回跳地址无摘录。
 
 边界与回退。用预置占位模拟跨进程冲突，未模拟断电。旧版没有可信导读原文的需人工确认。保留旧回执和未决占位，回退时停发。
+
+## B4 · 知识索引及研究快照
+
+构建、agent-journal、research-mcp、knowledge-evidence、knowledge-query、agent-desk-ui、knowledge-ideas、coverage、knowledge-cards、knowledge-index、reading-files 通过。覆盖同号不同进度，错误索引时间、长文续读、重复副本比较、800 篇冻结任务和单份稿件外部修改。
+
+边界与回退。既有任务和真实知识库未重建。旧客户端续页改为携带首段返回的时间或快照，更新客户端前可保留旧索引只读。

@@ -146,7 +146,17 @@ function report(s,reviews,findings,versions) {
 export async function journal(action,opts,root=knowledgeRoot()) {
   const write=action==="review" || action==="finding";
   if (!write && !["status","queue","report"].includes(action)) fail("不支持的研究记录操作。",404);
-  const {task,library,revision}=opts || {};
+  const {task,library,snapshot}=opts || {};
+  let {revision}=opts||{};
+  let bound;
+  if(snapshot!==undefined){
+    if(write || typeof snapshot!=="string" || !/^\d+\.\d+\.\d+$/.test(snapshot))fail("研究快照无效。");
+    const [generation,count,version]=snapshot.split(".").map(Number);
+    if(revision!==undefined&&revision!==version)fail("研判修订与快照不一致。",409);
+    revision=version;
+    bound={generation,count};
+  }
+  if((opts?.start>0||opts?.offset>0)&&!bound)fail("续读需要携带第一页返回的 snapshot，请重新获取。",409);
   if (write || revision!==undefined) integer(revision,0);
   // coverage() also enforces valid UUIDs, ordinary directories and task ownership.
   let t=await coverage("status",{task,library},root);
@@ -175,6 +185,8 @@ export async function journal(action,opts,root=knowledgeRoot()) {
     const target=revision??latest;
     // A completed batch may have advanced while waiting for the journal.
     if (latest && !t.completed) t=await coverage("status",{task,library},root);
+    if(bound && (bound.generation!==t.generatedAt || bound.count>t.processed))fail("筛查进度或索引与快照不符。",409);
+    let minimum=0;
     function apply(v,event) {
       if (event.task!==task || event.library!==library || event.generatedAt!==t.generatedAt)
         fail("研究记录与任务不一致。",409);
@@ -183,11 +195,17 @@ export async function journal(action,opts,root=knowledgeRoot()) {
         reviews.set(row.n,row);
         versions.set(v,row);
       } else findings.push(event.finding);
-      if (!write && revision===v) t={...t,processed:event.processed,completed:event.processed===t.total};
+      if(!Number.isSafeInteger(event.processed)||event.processed<minimum||event.processed>t.processed)fail("筛查记录不一致。",409);
+      minimum=event.processed;
     }
     if (target) {
       const rows=db.prepare("SELECT revision,data FROM events WHERE revision<=? ORDER BY revision");
       for (const row of rows.iterate(target)) apply(row.revision,JSON.parse(row.data));
+    }
+    if(!write && revision!==undefined) {
+      const processed=bound?.count??minimum;
+      if(processed<minimum)fail("快照早于研判记录。",409);
+      t={...t,processed,completed:processed===t.total};
     }
     if (write) {
       const event={task,library,generatedAt:t.generatedAt,processed:t.processed,created:Date.now(),
@@ -197,7 +215,8 @@ export async function journal(action,opts,root=knowledgeRoot()) {
     }
     db?.exec("COMMIT");
     const status=summarize(t,write?latest+1:target,reviews,findings);
-    if (action==="queue") return {...queue(opts,dir,t,reviews),revision:target};
+    status.snapshot=[t.generatedAt,t.processed,status.revision].join(".");
+    if (action==="queue")return {...status,...queue(opts,dir,t,reviews),taskTotal:t.total};
     if (action==="report") return {...status,markdown:report(status,reviews,findings,versions)};
     return status;
   } catch (error) {

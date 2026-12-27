@@ -91,9 +91,10 @@ export async function forgetReading(library:string, item:Discarded) {
 export async function readingEntries(library: string): Promise<string[]> {
   return (await readingDirectory(library)).files;
 }
-export async function readingDirectory(library: string): Promise<{files:string[]; discarded?:Discarded[]}> {
-  const response = await fetch(root + library, { headers: marker, cache: "no-store" }).catch(() => null);
+export async function readingDirectory(library: string, reconcile=false): Promise<{files:string[]; discarded?:Discarded[];revisions?:Record<string,string>}> {
+  const response = await fetch(root + library+(reconcile?"?revisions=1":""), { headers: marker, cache: "no-store" }).catch(() => null);
   if (!response || response.status === 404 || response.headers.get("content-type")?.startsWith("text/html")) {
+    if(reconcile)throw Error(offline);
     // Original archives support offline export. Once a reading exists, don't
     // silently produce an incomplete backup from a potentially stale cache.
     const keys = await caches.open(cache).then(c => c.keys()).catch(() => []);

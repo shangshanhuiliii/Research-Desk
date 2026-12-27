@@ -62,6 +62,13 @@ try {
   await assert.rejects(call("review",note),{status:409});
 
   await coverage("step",{library,task,batch:1},root);
+  const secondScreen=await call("status");
+  assert.equal(secondScreen.revision,verified.revision);
+  assert.notEqual(secondScreen.snapshot,verified.snapshot);
+  assert.equal((await call("report",{snapshot:verified.snapshot})).processed,1);
+  assert.equal((await call("report",{snapshot:secondScreen.snapshot})).processed,2);
+  assert.equal((await call("queue",{snapshot:secondScreen.snapshot})).pending,1);
+  await assert.rejects(call("queue",{offset:1}),{status:409});
   const report=await readFile(join(dir,"report.md"),"utf8");
   const finding={revision:1,kind:"conflict",text:"different conditions",papers:[1,2]};
   await assert.rejects(call("finding",finding),{status:400});

@@ -81,7 +81,14 @@ try {
   assert.deepEqual(idea.current, [{id:idea.id, markdown:"# 修订", revision:idea.revision}]);
   await writeFile(join(folder,"analysis.md"),"# External again");
   await assert.rejects(page.evaluate(()=>b.exportBackup()),/缺稿/);
-  await writeFile(join(folder,"analysis.md"),"# Final");
+  for (const value of ["# External again","# Final"]){
+    await writeFile(join(folder,"analysis.md"),value);
+    assert.equal(await page.evaluate(async()=>{
+      const {syncMissingReadings}=await import("/src/readingIndex.ts");
+      await syncMissingReadings(args[0],await s.openWorkspace(),fn=>s.updateWorkspace(fn),new AbortController().signal,true);
+      return (await s.openWorkspace()).papers[0].readings[args[2]].analysis;
+    }),value);
+  }
   await page.evaluate(async()=>{
     const root=await navigator.storage.getDirectory();
     window.out=await root.getDirectoryHandle(await b.exportBackup(root));

@@ -39,6 +39,13 @@ const catalog = {
   duplicates:["本库中可能重复的副本。勿自动合并。",{kind:z.enum(["exact","title","doi","arxiv"]).optional(),...page}],
 };
 
+// Require clients to carry the catalog generation through every continuation.
+for(const [,fields] of Object.values(catalog))
+  fields.generatedAt=z.number().int().positive().optional().describe("续页或分段读取时回传第一页的 generatedAt。");
+for(const name of ["read","cards","paper","evidence","search"])
+  catalog[name][1].paperId=z.string().min(1).max(120).optional().describe("副本所属论文编号");
+catalog.compare[1].paperIds=z.array(z.string().min(1).max(120)).min(2).max(8).optional();
+
 function bounded(text,start=0) {
   const chars=Array.from(text);
   if (start>chars.length) throw Object.assign(Error("起点超过正文长度。"),{status:400});
@@ -47,6 +54,8 @@ function bounded(text,start=0) {
 }
 
 async function lookup(library,name,{start,...args}) {
+  if((start>0||args.offset>0)&&args.generatedAt===undefined)throw Error("请带上首页 generatedAt 继续读取。");
+  if(args.paperIds)args.paperIds=args.paperIds.join(",");
   if (args.hashes) args.hashes=args.hashes.join(",");
   const params=Object.fromEntries(Object.entries(args).map(([k,v])=>[k,String(v)]));
   if ("limit" in catalog[name][1]) params.limit ??= "5";
@@ -79,7 +88,7 @@ async function taskTools(server,library,task) {
   const revision=offset.describe("最新研判修订号，首次为 0。写入前从 desk_task_status 读取。");
   const n=z.number().int().positive().describe("任务内 P 编号");
   const text=z.string().trim().min(1).max(4000);
-  const history={revision:revision.optional()};
+  const history={revision:revision.optional(),snapshot:z.string().max(80).optional().describe("续页必须回传首次读取的 snapshot，同时锁定初筛进度和研判版本。")};
   const tool=(key,desc,fields,fn,write=false)=>expose(server,"desk_task_"+key,desc,fields,
     args=>fn({...args,...scope}),{write});
   tool("status","本次授权任务的主题、初筛分母、待研判数、原文短引定位数和最新修订号。",
@@ -103,7 +112,7 @@ async function taskTools(server,library,task) {
   tool("finding","记录专题发现与依据。仅引用已研判 P 编号，矛盾与共识至少引用两篇。实验写明基线、指标和停止条件。",
     {revision,kind:z.enum(["consensus","conflict","gap","experiment","decision"]),
       text:z.string().trim().min(1).max(8000),papers:z.array(n).min(1)},args=>journal("finding",args),true);
-  tool("report","获取 Markdown 研判报告。继续读取时将 nextStart 传给 start，指定同一 revision 读取同一版本。",
+  tool("report","获取 Markdown 研判报告。继续读取时将 nextStart 传给 start，回传同一 snapshot 读取同一版本。",
     {...history,start:offset.optional()},async args=>{
       const {markdown,...stats}=await journal("report",args);
       const {text,...meta}=bounded(markdown,args.start);

@@ -243,6 +243,18 @@ export async function handleReadings(req, res, next) {
       const bytes = ledger && await readRegular(join(ledger, "discarded-readings.json"));
       const discarded = bytes ? JSON.parse(bytes.toString("utf8")) : [];
       const files = (await listFiles(library)).sort();
+      if (url.searchParams.has("revisions")) {
+        const revisions={};
+        for(const name of files){
+          const [pid,hash,doc,...tail]=name.split("/");
+          if(!isPaper(pid) || !doc || tail.length || !isDoc(doc))continue;
+          const key=pid+"/"+hash;
+          if(key in revisions)continue;
+          const folder=await locate(library,[pid,"readings",hash]);
+          revisions[key]=await serialize(folder,async()=>(await snapshot(folder)).docs.revision);
+        }
+        return send(res,200,{files,revisions,discarded});
+      }
       if (url.searchParams.has("inventory")) {
         const assets = [];
         for (const name of files) {

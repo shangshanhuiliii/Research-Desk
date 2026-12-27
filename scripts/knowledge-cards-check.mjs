@@ -16,3 +16,24 @@ assert.match(scoreCard("在独立留出集上，F1 从 12.34 升到 19.06。").t
 assert.match(scoreCard("分析组的平均得分从 13.5 降至 12.5。").text,/降至/);
 assert.equal(scoreCard("本轮把批次从 10 提高到 80，并将参数写入配置。"),undefined);
 console.log("Knowledge cards OK: guide, explicit metadata, mixed sources, limitations and missing materials.");
+
+// Repeat copies are distinct evidence owners but share one similarity edge.
+{
+  const {DatabaseSync}=await import("node:sqlite");
+  const {indexRelations,comparePapers}=await import("./knowledge-relations.mjs");
+  const db=new DatabaseSync(":memory:");
+  try{
+    db.exec("CREATE TABLE cards(libraryId,paperId,hash,json);CREATE TABLE evidence(libraryId,paperId,hash,kind,json);CREATE TABLE relations(libraryId,src,dest,score,json,UNIQUE(libraryId,src,dest))");
+    for(const [paperId,hash] of [["p1","A"],["p2","A"],["p3","B"]]){
+      const card={id:hash,hash,paperId,title:paperId,tags:["shared"],suggestedTags:[],fields:{}};
+      db.prepare("INSERT INTO cards VALUES(?,?,?,?)").run("lib",paperId,hash,JSON.stringify(card));
+    }
+    assert.equal(indexRelations(db),2);
+    const row=JSON.parse(db.prepare("SELECT json FROM relations WHERE src='B'").get().json);
+    assert.deepEqual(row.paperIds,["p1","p2"]);
+    assert.throws(()=>comparePapers(db,"lib",["A","B"],1),{status:409});
+    const report=comparePapers(db,"lib",["A","B"],1,["p2","p3"]);
+    assert.equal(report.items[0].paperId,"p2");
+    assert.match(report.markdown,/副本 p2/);
+  }finally{db.close();}
+}

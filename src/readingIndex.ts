@@ -22,10 +22,11 @@ export async function indexReading(change:Change,paperId:string,hash:string,docs
 
 // An interrupted run can leave a complete disk draft without a browser index.
 // Refresh only missing drafts or a known predecessor preserved in disk history.
-export async function syncMissingReadings(library:string, source:Workspace, change:Change, signal:AbortSignal) {
+export async function syncMissingReadings(library:string, source:Workspace, change:Change, signal:AbortSignal, reconcile=false) {
   const missing=source.papers.flatMap(p=>p.files.filter(hash=>!p.readings?.[hash]?.analysis.trim())
     .map(hash=>({id:p.id,hash,prior:p.readings?.[hash]?.revision})));
-  const directory=await readingDirectory(library).catch(()=>null);
+  const directory=await readingDirectory(library,reconcile).catch(e=>{if(reconcile)throw e;return null;});
+  if(reconcile && !directory?.revisions)throw Error("无法核对稿件版本，请重启新版服务。");
   if (!directory || signal.aborted) return 0;
   const paths=new Set(directory.files);
   for(const paper of source.papers){
@@ -33,7 +34,10 @@ export async function syncMissingReadings(library:string, source:Workspace, chan
     const disk=await diskPaperId(paper.id);
     for(const hash of paper.files){
       const prior=paper.readings?.[hash];
-      if(prior?.analysis.trim() && paths.has(disk+"/"+hash+"/history/"+prior.revision+"/analysis.md"))
+      const current=directory.revisions?.[disk+"/"+hash];
+      if(reconcile && prior?.analysis.trim() && !current && !directory.discarded?.some(r=>r.paper===disk&&r.hash===hash&&r.revision===prior.revision))
+        throw Error("缺少磁盘稿件，已保留索引。请核对 "+paper.title);
+      if(prior?.analysis.trim() && ((current && current!==prior.revision)||paths.has(disk+"/"+hash+"/history/"+prior.revision+"/analysis.md")))
         missing.push({id:paper.id,hash,prior:prior.revision});
     }
   }
@@ -53,8 +57,10 @@ export async function syncMissingReadings(library:string, source:Workspace, chan
   for(const item of missing){
     if(signal.aborted)return 0;
     const prefix=(await diskPaperId(item.id))+"/"+item.hash+"/";
-    if(!paths.has(prefix+"analysis.md") || !paths.has(prefix+"raw.md"))continue;
+    if(!paths.has(prefix+"analysis.md") || (!reconcile&&!paths.has(prefix+"raw.md")))continue;
     const doc=await readReading(library,item.id,item.hash).catch(()=>null);
+    if(reconcile && (!doc || doc.offline || directory.revisions?.[prefix.slice(0,-1)]!==doc.revision || !doc.analysis.trim()))
+      throw Error("磁盘稿件为空或在核对中变化，请稍后重试。");
     if(!doc || doc.offline || !doc.revision || !doc.analysis.trim() || item.prior===doc.revision)continue;
     const {revision,abstract,overview,analysis,profile}=doc;
     found.push({...item,reading:{revision,abstract,overview,analysis,profile}});

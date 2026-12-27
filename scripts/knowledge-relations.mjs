@@ -18,15 +18,24 @@ function features(card,measures) {
 }
 
 export function indexRelations(db) {
-  const read=db.prepare("SELECT json FROM cards WHERE libraryId=? ORDER BY hash");
+  const read=db.prepare("SELECT json FROM cards WHERE libraryId=? ORDER BY hash,paperId");
   const benchmarks=db.prepare("SELECT DISTINCT json_extract(json,'$.benchmark') AS name FROM evidence WHERE libraryId=? AND hash=? AND kind='experiment'");
   const insert=db.prepare("INSERT INTO relations VALUES(?,?,?,?,?)");
   let links=0;
   for (const {libraryId} of db.prepare("SELECT DISTINCT libraryId FROM cards").all()) {
-    const works=read.all(libraryId).map(r=>JSON.parse(r.json));
+    const groups=new Map();
+    for(const {json} of read.all(libraryId)){
+      const work=JSON.parse(json);
+      if(!groups.has(work.hash))groups.set(work.hash,[]);
+      groups.get(work.hash).push(work);
+    }
+    const works=[...groups.values()].map(copies=>copies[0]);
+    const ids=hash=>groups.get(hash).map(c=>c.paperId);
     const documents=new Map(), inverted=new Map();
     for (const work of works) {
-      const keys=features(work,benchmarks.all(libraryId,work.hash));
+      const keys=new Map();
+      const measures=benchmarks.all(libraryId,work.hash);
+      for(const copy of groups.get(work.hash))for(const [k,v] of features(copy,measures))keys.set(k,v);
       documents.set(work.hash,keys);
       for (const key of keys.keys()) {
         if (!inverted.has(key)) inverted.set(key,[]);
@@ -39,7 +48,7 @@ export function indexRelations(db) {
         const list=inverted.get(key);
         const value=weight*(1+Math.log((1+works.length)/(1+list.length)));
         for (const candidate of list) {
-          if (candidate.id===work.id) continue;
+          if (candidate.hash===work.hash || candidate.id===work.id) continue;
           if (!related.has(candidate.hash)) related.set(candidate.hash,{target:candidate,score:0,signals:[]});
           const relation=related.get(candidate.hash);
           relation.score+=value;
@@ -53,7 +62,7 @@ export function indexRelations(db) {
         seen.add(target.id);
         const {id,hash,paperId,title}=target;
         const reasons=signals.sort((a,b)=>b.value-a.value).slice(0,6).map(s=>s.reason);
-        const row={libraryId,fromId:work.id,fromHash:work.hash,id,hash,paperId,title,reasons,score:+score.toFixed(3),type:"similarity"};
+        const row={libraryId,fromId:work.id,fromHash:work.hash,fromPaperIds:ids(work.hash),paperIds:ids(hash),id,hash,paperId,title,reasons,score:+score.toFixed(3),type:"similarity"};
         insert.run(libraryId,work.hash,hash,row.score,JSON.stringify(row));
         links++;
         if (seen.size>=50) break;
@@ -79,12 +88,12 @@ function representative(records) {
   return {counts,evidence:selected};
 }
 
-export function comparePapers(db,library,hashes,generatedAt) {
+export function comparePapers(db,library,hashes,generatedAt,paperIds) {
   const card=db.prepare("SELECT json FROM cards WHERE libraryId=? AND hash=?");
   const rows=db.prepare("SELECT json FROM evidence WHERE libraryId=? AND hash=? AND paperId=?");
-  const items=hashes.map(hash=>{
-    const found=card.all(library,hash);
-    if (found.length!==1) throw Object.assign(Error("当前库内有附件缺失或重复，请更新索引后核对版本。"),{status:409});
+  const items=hashes.map((hash,i)=>{
+    const found=card.all(library,hash).filter(r=>!paperIds||JSON.parse(r.json).paperId===paperIds[i]);
+    if (found.length!==1) throw Object.assign(Error("当前库内有附件缺失或重复，请核对版本并用 paperIds 指定副本。"),{status:409});
     const c=JSON.parse(found[0].json);
     const selected=representative(rows.all(library,hash,c.paperId).map(r=>JSON.parse(r.json)));
     return {...c,...selected};
@@ -101,7 +110,7 @@ export function comparePapers(db,library,hashes,generatedAt) {
   }
   lines.push("","## 代表性记录与定位","", "短引唯一命中仅表示文字位置可追溯。不同研究设置下的得分不能直接排名。");
   for (const item of items) {
-    lines.push("","### "+md(item.title),"","论文 "+item.id+" · SHA-256 "+item.hash,"");
+    lines.push("","### "+md(item.title),"","论文 "+item.id+" · 副本 "+item.paperId+" · SHA-256 "+item.hash,"");
     if (!item.evidence.length) lines.push("没有可用的结构化记录。");
     for (const r of item.evidence) {
       lines.push("- "+md(r.text)+"  ","  "+md([sourceNames[r.source],r.section,r.page?"第 "+r.page+" 页":"",status[r.verification],r.locator].filter(Boolean).join(" · "))+" · "+r.key);
