@@ -1,3 +1,4 @@
+import {useNoteWriter} from "./noteWriter";
 import {
   useCallback,
   useEffect,
@@ -118,40 +119,18 @@ type TextSelection = { source: Jump; left: number; top: number };
 type Tab = "outline" | "search" | "bookmarks";
 
 function NoteInput({
+  libraryId,
   id,
   initial,
   change,
 }: {
   id: string;
   initial: string;
+  libraryId:string;
   change: Change;
 }) {
-  const [body, setBody] = useState(initial);
-  const [feedback, setFeedback] = useState("");
-  const serial = useRef(0);
-  const pending = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (pending.current === initial) pending.current = undefined;
-    if (pending.current === undefined) setBody(initial);
-  }, [initial]);
-  const persist = (value: string) => {
-    const token = ++serial.current;
-    pending.current = value;
-    setBody(value);
-    setFeedback("保存中…");
-    void change((d) => {
-      const note = d.notes.find((n) => n.id === id);
-      if (!note) throw new Error("笔记不存在");
-      note.body = value;
-      note.updated = Date.now();
-    })
-      .then(() => {
-        if (token === serial.current) setFeedback("已保存到本机");
-      })
-      .catch(() => {
-        if (token === serial.current) setFeedback("保存失败");
-      });
-  };
+  const {body,status:feedback,update}=useNoteWriter(libraryId,id,initial,change);
+  const persist=(body:string)=>update({body});
   return (
     <div className="rd-editor">
       <textarea
@@ -161,7 +140,7 @@ function NoteInput({
         onChange={(e) => persist(e.target.value)}
       />
       <small role="status">{feedback}</small>
-      {feedback === "保存失败" && (
+      {feedback.startsWith("保存失败") && (
         <button onClick={() => persist(body)}>重试保存</button>
       )}
     </div>
@@ -1222,7 +1201,7 @@ function ReadingSession({
                           <blockquote>{n.source.quote}</blockquote>
                         )}
                         {selectedId === n.id ? (
-                          <NoteInput
+                          <NoteInput libraryId={libraryId}
                             key={n.id}
                             id={n.id}
                             initial={n.body}

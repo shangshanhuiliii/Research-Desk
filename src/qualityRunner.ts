@@ -1,9 +1,10 @@
+import {bucket,path,reviewKey,applyDecisions} from "./reviewDecisions";
 import {PDFWorker} from "pdfjs-dist";
 import {analysisApi,type Receipt} from "./analysisClient";
 import { parseLabels } from "./atlasLabels";
 import { directionCatalog } from "./directions";
 import type { Workspace } from "./model";
-import { digest, getLibraryFile } from "./storage";
+import { digest, getLibraryFile, modifyLibrary } from "./storage";
 import { diskPaperId, localPdfBytes } from "./localFiles";
 import { readReading } from "./readingFiles";
 import { loadPdf, pageText } from "./pdf";
@@ -17,8 +18,6 @@ export type Finding = {
   category?:string; topics?:string[]; related?:string[];
   typography?:{messages:string[];before:string;after:string};
 };
-const bucket="ydt-quality-v2";
-const path=(lib:string,hash:string)=>"/quality/"+lib+"/"+hash;
 export async function loadChecks(lib:string,ws:Workspace) {
   const cache=await caches.open(bucket);
   const rows:Record<string,Finding>={};
@@ -29,6 +28,7 @@ export async function loadChecks(lib:string,ws:Workspace) {
     const prior=await cache.match(key);
     if (!prior)continue;
     const row:Finding=await prior.json();
+    applyDecisions(ws,row);
     const paper=ws.papers.find(p=>p.files.includes(hash));
     if (paper && row.hash===hash && (paper.readings?.[hash]?.revision??"")===row.revision) rows[hash]=row;
   }
@@ -46,7 +46,16 @@ export async function reviewRef(lib:string,row:Finding,index:number) {
     throw Error("核查结果已变动，请重新检查此版本。");
   const next={...row,audit:{...row.audit,refs:row.audit.refs.map((ref,i)=>
     i===index?{...ref,reviewed:!ref.reviewed}:ref)}};
-  await cache.put(key,Response.json(next));
+  const ref=row.audit.refs[index];
+  const field=reviewKey(row.hash,row.revision,ref);
+  const ws=await modifyLibrary(lib,draft=>{
+    if(!draft.papers.some(p=>p.readings?.[row.hash]?.revision===row.revision))throw Error("稿件已变更，请先同步并重新检查。");
+    const target=draft.citationReviews??={};
+    if(target[field]!==undefined && target[field]!==!!ref.reviewed)throw Error("其他窗口已核查此项，请重新检查。");
+    target[field]=!ref.reviewed;
+  });
+  applyDecisions(ws,next);
+  await cache.put(key,Response.json(next)).catch(()=>{});
   return next;
 }
 
@@ -128,6 +137,7 @@ export async function scanQuality(library:string,ws:Workspace,hashes:string[],fu
       } catch(error) {row.error=error instanceof Error?error.message:"检查未完成";}
       if(signal.aborted)break;
       if(cache)await keepReviewed(cache,path(library,hash),row).catch(()=>{});
+      applyDecisions(ws,row);
       const saved=!!cache && await cache.put(path(library,hash),Response.json(row)).then(()=>true,()=>false);
       onResult(row,saved);
     }

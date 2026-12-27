@@ -14,7 +14,8 @@ try {
   await server.listen();
   const options={channel:process.env.YDT_BROWSER || "msedge",headless:true};
   browser=process.argv.includes("--large") ? await chromium.launchPersistentContext("",options) : await chromium.launch(options);
-  const page = await browser.newPage();
+  const context=process.argv.includes("--large")?browser:await browser.newContext();
+  const page = await context.newPage();
   await page.route("**/__test", r => r.fulfill({contentType: "text/html", body: '<input type="file">'}));
   await page.goto("http://127.0.0.1:" + server.httpServer.address().port + "/__test");
   const { id, hash, paper, rev } = await page.evaluate(async () => {
@@ -87,6 +88,43 @@ try {
   });
   for (const args of [[65535,1],[1,0xffffffff]]) await assert.rejects(page.evaluate(([a,c])=>b.checkZip(a,c),args),/ZIP/);
   await assert.rejects(page.evaluate(async()=>b.restoreDirectory(await navigator.storage.getDirectory())),/complete.json/);
+  // Two windows hold the same starting value. Only the first write may replace it.
+  const second=await page.context().newPage();
+  await second.route("**/__test",r=>r.fulfill({contentType:"text/html",body:"test"}));
+  await second.goto(page.url());
+  const noteId=await page.evaluate(async()=>{
+    const id=crypto.randomUUID();
+    await s.updateWorkspace(w=>w.notes.push({id,body:"original",kind:"note",updated:1}));
+    return id;
+  });
+  await second.evaluate(async id=>{
+    const store=await import("/src/storage.ts");
+    const writer=await import("/src/noteWriter.ts");
+    await store.updateWorkspace(w=>writer.patchNote(w,id,"original",{body:"second"}));
+    writer.guardCell(undefined,undefined);
+    try {writer.guardCell({body:"second"},{body:"original"});throw Error("missing conflict");}
+    catch(e){if(!e.message.includes("其他窗口"))throw e;}
+  },noteId);
+  await second.close();
+  await assert.rejects(page.evaluate(async id=>{
+    const writer=await import("/src/noteWriter.ts");
+    await s.updateWorkspace(w=>writer.patchNote(w,id,"original",{body:"first"}));
+  },noteId),/其他窗口/);
+  const key=await page.evaluate(async revision=>{
+    const {reviewRef}=await import("/src/qualityRunner.ts");
+    const {reviewKey,bucket,applyDecisions}=await import("/src/reviewDecisions.ts");
+    const ref={line:1,part:"analysis",page:1,label:"p1",quote:"excerpt"};
+    const hash=args[2],row={hash,revision,at:1,audit:{refs:[ref]}};
+    await reviewRef(args[0],row,0);
+    await caches.delete(bucket);
+    const ws=await s.openWorkspace();
+    if(ws.notes[0].body!=="second")throw Error("lost update");
+    applyDecisions(ws,{...row,revision:"other"});
+    if(ref.reviewed)throw Error("wrong revision");
+    applyDecisions(ws,row);
+    if(!ref.reviewed)throw Error("review lost");
+    return reviewKey(hash,revision,ref);
+  },result[2]);
   const download = page.waitForEvent("download");
   await page.evaluate(()=>b.exportBackup());
   await page.locator("input").setInputFiles(await (await download).path());
@@ -95,6 +133,7 @@ try {
     return s.currentId();
   });
   assert.notEqual(restored,id);
+  assert.equal(await page.evaluate(async k=>(await s.openWorkspace()).citationReviews[k],key),true);
   assert.equal(await readFile(join(temp,restored,"ideas",idea.id+".md"),"utf8"),"# 修订");
   const newFolder = join(temp,restored,paper,"readings",hash);
   for (const name of ["analysis.md","raw.md","profile.md","history/"+result[1]+"/profile.md","history/"+result[1]+"/analysis.md","figures/图1.png"])

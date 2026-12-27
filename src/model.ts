@@ -76,6 +76,7 @@ export interface AtlasPath {
   title:string; label:string; ids:string[]; why:string; how:string; check:string;
 }
 export interface Workspace {
+  citationReviews?:Record<string,boolean>;
   directions?: import("./directionRules.mjs").Direction[];
   atlasSpaces?: {compare?:string[];id:string;name:string;paperIds:string[];categories:Record<string,string>;updated:number}[];
   reports?: import("./assistantData").Report[];

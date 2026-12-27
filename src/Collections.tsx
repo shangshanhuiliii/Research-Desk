@@ -1,3 +1,4 @@
+import {guardCell,useNoteWriter} from "./noteWriter";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowUpRight,
@@ -276,7 +277,7 @@ function ProjectDetail(props: Props & { project: Project }) {
   const { ws, project, setProjectId, change, openPaper, notify } = props;
   const [view, setView] = useState<ProjectView>({ tab: "概览" });
   const [dimension, setDimension] = useState("");
-  const matrixDrafts = useRef(new Map<string, Cell>());
+  const matrixDrafts = useRef(new Map<string, {entry:Cell; base?:Cell}>());
   const [adding, setAdding] = useState(false);
   const [chosen, setChosen] = useState<string[]>([]);
   const [filter, setFilter] = useState("");
@@ -660,18 +661,21 @@ function MatrixEditor({
   paper: Paper;
   column: string;
   close: () => void;
-  matrixDrafts: Map<string, Cell>;
+  matrixDrafts: Map<string, {entry:Cell; base?:Cell}>;
 }) {
-  const cellKey = JSON.stringify([project.id, paper.id, column]);
+  const cellKey = JSON.stringify([libraryId,project.id, paper.id, column]);
   const existing = ws.cells.find(
     (c) =>
       c.projectId === project.id &&
       c.paperId === paper.id &&
       c.column === column,
   );
+  const held=matrixDrafts.get(cellKey);
+  const base=useRef(held?held.base:existing);
+  const [error,setError]=useState("");
   const [entry, setEntry] = useState<Cell>(
     () =>
-      matrixDrafts.get(cellKey) ||
+      held?.entry ||
       existing || {
         projectId: project.id,
         paperId: paper.id,
@@ -687,10 +691,11 @@ function MatrixEditor({
   const sources = entry.sources.map((id) => choices.find((n) => n.id === id));
   function edit(patch: Partial<Cell>) {
     const next = { ...entry, ...patch };
-    matrixDrafts.set(cellKey, next);
+    matrixDrafts.set(cellKey, {entry:next,base:base.current});
     setEntry(next);
   }
   function persist() {
+    const next = { ...entry, body: entry.body.trim() };
     void change((draft) => {
       const currentPaper = draft.papers.find((p) => p.id === paper.id);
       if (
@@ -710,17 +715,21 @@ function MatrixEditor({
           c.projectId === project.id &&
           c.column === column,
       );
-      const next = { ...entry, body: entry.body.trim() };
+      guardCell(draft.cells[i],base.current);
       if (i < 0) draft.cells.push(next);
       else draft.cells[i] = next;
       const active = draft.projects.find((p) => p.id === project.id);
       if (active) active.updated = Date.now();
     })
       .then(() => {
-        matrixDrafts.delete(cellKey);
+        base.current=next;
+        const latest=matrixDrafts.get(cellKey);
+        if(latest?.entry===entry)matrixDrafts.delete(cellKey);
+        else if(latest)latest.base=next;
+        setError("");
         notify("矩阵单元格已保存");
       })
-      .catch(saveError(notify));
+      .catch(e=>{setError(e.message);saveError(notify)(e);});
   }
   return (
     <div className="coll-panel coll-matrix-edit" aria-label="编辑矩阵单元格">
@@ -734,6 +743,7 @@ function MatrixEditor({
           <X size={15} />
         </button>
       </div>
+      {error && <p role="alert">{error} <button onClick={()=>{matrixDrafts.delete(cellKey);close();}}>放弃本格草稿并关闭</button></p>}
       <p className="coll-dim">{paper.title}</p>
       <label className="coll-field">
         矩阵内容
@@ -1017,36 +1027,12 @@ function NoteBoard(
 }
 
 function NoteEditor({
-  note,
+  libraryId, note,
   ws,
   change,
-  notify,
   openPaper,
 }: Props & { note: Note }) {
-  const [body, setBody] = useState(note.body);
-  const [status, setStatus] = useState("已保存到本机");
-  const revision = useRef(0);
-  const pendingBody = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (pendingBody.current === note.body) pendingBody.current = undefined;
-    if (pendingBody.current === undefined) setBody(note.body);
-  }, [note.body]);
-  function update(patch: Partial<Note>) {
-    const number = ++revision.current;
-    if (patch.body !== undefined) pendingBody.current = patch.body;
-    setStatus("正在保存…");
-    void change((draft) => {
-      const current = draft.notes.find((n) => n.id === note.id);
-      if (current) Object.assign(current, patch, { updated: Date.now() });
-    })
-      .then(() => {
-        if (number === revision.current) setStatus("已保存到本机");
-      })
-      .catch((err) => {
-        if (number === revision.current) setStatus("保存失败");
-        saveError(notify)(err);
-      });
-  }
+  const {body,status,update}=useNoteWriter(libraryId,note.id,note.body,change);
   return (
     <div className="coll-note-edit">
       <div className="coll-tools">
@@ -1086,12 +1072,11 @@ function NoteEditor({
           value={body}
           placeholder="写下你的研究想法…"
           onChange={(e) => {
-            setBody(e.target.value);
             update({ body: e.target.value });
           }}
         />
       </label>
-      {status === "保存失败" && (
+      {status.startsWith("保存失败") && (
         <button className="coll-btn" onClick={() => update({ body })}>
           重试保存
         </button>

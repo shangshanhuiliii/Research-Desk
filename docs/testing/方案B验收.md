@@ -13,3 +13,9 @@ npm run build、npm run test:isolated 通过。共 36 项入口（含浏览器�
 构建和 Chrome、Edge 冒烟，reading-files、publications-ui、cards、organization、assistant-ui 通过。node scripts/reading-files-check.mjs --large 使用独立 Edge 配置往返 192 × 32 MiB 合成附件及 1 份小附件，拒绝单 ZIP，导出 43.63 秒，恢复 43.77 秒。另测离线、稿件错版、目录两轮往返、缺标记、损坏件、65535 条目及旧 ZIP。
 
 边界与回退。首次临时隐私会话配额不足，改为一次性独立配置。负载为浏览器私有目录，不代表实际外置设备。目录含 complete.json 才可恢复。核对后再清理未完成的新目录。服务台账和 Agent 档案单独保管。
+
+## B2 · 并发编辑和人工核查
+
+构建、Chrome 和 Edge 冒烟、matrix、analysis-ui、analysis-quality、reading-files 通过。双页写同笔记保留先提交值，同格基线冲突拒绝，清缓存、换稿及 ZIP 恢复核对人工判定。
+
+边界与回退。双页用例覆盖存储写入及同格比较函数，未穷举浏览器调度时序。未提交的标签页草稿不属于已保存备份。回退前保留新版目录和判定字段。

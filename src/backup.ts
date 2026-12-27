@@ -1,3 +1,4 @@
+import {includeLegacyDecisions,validDecisions} from "./reviewDecisions";
 import {validateResearch} from "./researchTypes";
 import {validPublication} from "./publicationData.mjs";
 import { Zip, ZipPassThrough } from "fflate";
@@ -30,6 +31,7 @@ const optionalText = (value: unknown) =>
   value === undefined || typeof value === "string";
 
 function validateWorkspace(raw: unknown): Workspace {
+  requireValue(record(raw) && validDecisions(raw.citationReviews),"人工核查数据有误。");
   requireValue(record(raw) && raw.version === 1, "文献库格式版本不受支持。");
   requireValue(
     record(raw.files) &&
@@ -305,6 +307,7 @@ export async function pickBackupFolder(write:boolean){
 
 export async function exportBackup(parent?:Directory, progress?:(label:string)=>void) {
   const {id,workspace,readFile}=await backupSnapshot();
+  await includeLegacyDecisions(id,workspace);
   validateWorkspace(workspace);
   const metadata=new Blob([JSON.stringify(workspace)],{type:"application/json"});
   const versions=await versionPaths(workspace);
@@ -360,6 +363,7 @@ export async function exportBackup(parent?:Directory, progress?:(label:string)=>
     for(const hash of hashes)await add(attachmentName(hash),await readFile(hash),hash);
     requireValue(JSON.stringify(await inventory(id))===JSON.stringify(before),"导出期间稿件有变化，请重新备份。");
     const after=await backupSnapshot();
+    await includeLegacyDecisions(after.id,after.workspace);
     requireValue(after.id===id && await digest(new Blob([JSON.stringify(after.workspace)]))===manifest.workspaceSha256,
       "备份期间文献库发生变化，请等待写入结束再备份。");
     if(dir){
