@@ -64,7 +64,7 @@ function rowsPage(rows, offset, limit) {
   return {total:rows.length,items,next:offset+limit < rows.length ? offset+limit : null};
 }
 
-function query(db,action,opt) {
+export function query(db,action,opt) {
   const offset = count(opt.offset,0,100000000,0);
   const limit = count(opt.limit,1,action === "read" ? 10 : 200,action === "read" ? 1 : 20);
   const all = (sql,...params) => db.prepare(sql).all(...params);
@@ -167,10 +167,14 @@ function query(db,action,opt) {
     if (opt.source) where("EXISTS (SELECT 1 FROM documents d WHERE d.libraryId=c.libraryId AND d.paperId=c.paperId AND d.hash=c.hash AND d.source=?)",opt.source);
     if (opt.missing) where("NOT EXISTS (SELECT 1 FROM documents d WHERE d.id=c.id AND d.source=?"+
       (opt.library ? " AND d.libraryId=c.libraryId" : "")+")",opt.missing);
-    const sql = "WITH ranked AS (SELECT c.*,row_number() OVER (PARTITION BY c.id ORDER BY (c.browserId!='') DESC,"+
-      " (c.titleSource!='filename') DESC,c.primaryVersion DESC, "+by+") AS rank FROM copies c WHERE "+filter()+") SELECT * FROM ranked WHERE rank=1 ORDER BY id";
-    const items = all(sql,...values).map(({abstract,rank,...r}) => decode(r));
-    return {...scope,...rowsPage(items,offset,limit)};
+    // Rank only lightweight keys. Fetch bodies for this page, never for all copies.
+    const base=" FROM copies c WHERE "+filter();
+    const total=one("SELECT count(DISTINCT c.id) AS n"+base,...values).n;
+    const sql="WITH page AS (SELECT DISTINCT c.id"+base+" ORDER BY c.id LIMIT ? OFFSET ?) "+
+      "SELECT c.* FROM page p JOIN copies c ON c.rowid=(SELECT c.rowid FROM copies c WHERE c.id=p.id AND "+filter()+
+      " ORDER BY (c.browserId!='') DESC,(c.titleSource!='filename') DESC,c.primaryVersion DESC,"+by+" LIMIT 1) ORDER BY p.id";
+    const items=all(sql,...values,limit,offset,...values).map(({abstract,...r})=>decode(r));
+    return {...scope,total,items,next:offset+limit<total?offset+limit:null};
   }
   if (action === "paper") {
     const copies = all("SELECT c.* FROM copies c WHERE "+filter()+" ORDER BY "+by,...values);
@@ -193,11 +197,10 @@ function query(db,action,opt) {
 
   // Location and source travel with every hit. Do not import notes or raw model receipts.
   const phrase = opt.q.trim();
-  const hits = [];
-  const find = (text,columns,relation) => {
-    const sql = "SELECT id,libraryId,paperId,hash,title,"+(hasProfiles?"analysisProfile,":"")+"source,locator,substr(body,max(1,pos-80),320) AS excerpt FROM ("+
-      "SELECT "+ref+","+columns+","+text+" AS body,instr(lower("+text+"),lower(?)) AS pos"+relation+filter()+") WHERE pos>0";
-    for (const row of db.prepare(sql).iterate(phrase,...values)) hits.push(row);
+  const queries=[],args=[];
+  const find=(text,columns,relation)=>{
+    queries.push("SELECT "+ref+","+columns+","+text+" AS body,instr(lower("+text+"),lower(?)) AS pos"+relation+filter());
+    args.push(phrase,...values);
   };
   if (!opt.source || opt.source === "metadata") {
     const text = "c.title||' '||c.authors||' '||c.category||' '||c.tags||' '||c.suggestedTags||' '||c.arxiv||' '||c.doi||' '||coalesce(json_extract(c.publication,'$.venue'),'')";
@@ -207,10 +210,12 @@ function query(db,action,opt) {
     if (opt.source) where("d.source=?",opt.source);
     find("d.text","d.source,d.locator",from);
   }
-  const cmp = (a,b) => a < b ? -1 : a > b ? 1 : 0;
-  hits.sort((a,b) => cmp(a.id,b.id) || cmp(a.source,b.source) || cmp(a.libraryId,b.libraryId) || cmp(a.hash,b.hash) ||
-    (a.source === "pdf" ? +a.locator - +b.locator : cmp(a.locator,b.locator)));
-  return {...scope,papers:new Set(hits.map(h => h.id)).size,...rowsPage(hits,offset,limit)};
+  const fromHits=" FROM ("+queries.join(" UNION ALL ")+") WHERE pos>0";
+  const counts=one("SELECT count(*) total,count(DISTINCT id) papers"+fromHits,...args);
+  const items=all("SELECT id,libraryId,paperId,hash,title,"+(hasProfiles?"analysisProfile,":"")+
+    "source,locator,substr(body,max(1,pos-80),320) AS excerpt"+fromHits+
+    " ORDER BY id,source,libraryId,hash,CASE WHEN source='pdf' THEN CAST(locator AS INTEGER) END,locator,paperId LIMIT ? OFFSET ?",...args,limit,offset);
+  return {...scope,...counts,items,next:offset+limit<counts.total?offset+limit:null};
 }
 
 export async function queryIndex(action,opt={},root=knowledgeRoot()) {

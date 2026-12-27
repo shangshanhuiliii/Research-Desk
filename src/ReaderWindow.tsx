@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import Reader from "./Reader";
 import type { ReadingHit } from "./search";
 import type { Change, Jump, Workspace } from "./model";
-import { modifyLibrary, onLibraryChange, readLibrary } from "./storage";
+import { modifyLibrary, displayPatch, onLibraryChange, readLibrary } from "./storage";
 import { useAppTheme, useNotice, workspaceShortcut } from "./windowUi";
 
 export function openReaderTab(library: string, paper: string, target?: Jump, study: boolean | ReadingHit = false, topics: boolean | "guide" = false) {
@@ -81,7 +81,7 @@ export default function ReaderWindow({ route }: { route: URLSearchParams }) {
         (e: Error) => { if (active) setError(e.message); },
       );
     };
-    const unsubscribe = onLibraryChange(libraryId, refresh);
+    const unsubscribe = onLibraryChange(libraryId, refresh,patch=>{if(active)setWs(ws=>ws?displayPatch(ws,patch):ws);});
     refresh();
     return () => { active = false; unsubscribe(); };
   }, [libraryId]);

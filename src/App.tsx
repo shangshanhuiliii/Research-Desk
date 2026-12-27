@@ -55,7 +55,7 @@ import {
   importFiles,
   openWorkspace,
   currentId,
-  onLibraryChange,
+  displayPatch, onLibraryChange,
   readLibrary,
   bindWorkspaceWriter,
   resumeIndexing, syncLibraryFiles,
@@ -153,7 +153,7 @@ export default function App() {
       void readLibrary(libraryId).then((value) => { if (active) setWs(value); })
         .catch((e) => notify(label(e)));
     };
-    const unsubscribe = onLibraryChange(libraryId, refresh);
+    const unsubscribe = onLibraryChange(libraryId, refresh,patch=>{if(active)setWs(ws=>ws?displayPatch(ws,patch):ws);});
     window.addEventListener("focus", refresh);
     return () => { active = false; unsubscribe(); window.removeEventListener("focus", refresh); };
   }, [libraryId, notify]);

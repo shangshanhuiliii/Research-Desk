@@ -1,3 +1,4 @@
+import {saveNoteBody} from "./storage";
 import {useEffect, useRef, useState} from "react";
 import type {Change, Note, Workspace, Cell} from "./model";
 
@@ -39,7 +40,8 @@ export function useNoteWriter(lib:string,id:string,initial:string,change:Change)
     try{sessionStorage.setItem(key,value);}catch{/* The editor still retains the text. */}
     queue.current=queue.current.then(async()=>{
       try{
-        await change(ws=>patchNote(ws,id,base.current,patch));
+        if(ticket!==serial.current)return;
+        await saveNoteBody(lib,id,base.current,value);
         base.current=value;
         if(serial.current===ticket){
           pending.current=false;

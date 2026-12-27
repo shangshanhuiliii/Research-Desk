@@ -120,9 +120,6 @@ async function history(path, cache, dispatch=false) {
 }
 const uncertain=row=>row?.pending || row?.error==="发送结果待核查，请先核对网关。";
 const lease=(path,hash)=>join(path,".dispatch-"+hash);
-async function occupied(path,hash){
-  try{await lstat(lease(path,hash));return true;}catch(e){if(e.code==="ENOENT")return false;throw e;}
-}
 async function persist(path, record) {
   const name = join(path, record.id + ".json");
   const temp = join(path, randomUUID() + ".tmp");
@@ -236,11 +233,18 @@ async function preview(input) {
   const version = hashOf(mode ? mode+"\n"+prompt : prompt);
   const list = new Map(), cache = new Map(), sources = new Map();
   const past = await history(path, cache,true);
+  const leases=new Set(await readdir(path)),latest=new Map(),matches=new Map(),frozen=new Set();
+  for(const row of past){
+    if(uncertain(row))frozen.add(row.hash);
+    if(row.mode!==mode)continue;
+    if(!latest.has(row.hash))latest.set(row.hash,row);
+    if(row.version===version&&row.model===model&&!matches.has(row.hash))matches.set(row.hash,row);
+  }
   for (const file of files) {
     if (!sha.test(file?.hash) || !Number.isInteger(file.pages) || file.pages < 1 ||
         list.has(file.hash)) throw invalid("PDF 指纹、页数无效或同一列表中有重复附件。");
     if (mode && !sha.test(file.inputHash)) throw invalid("轻量分析材料缺少指纹。");
-    const last = past.find(r => r.hash === file.hash && r.version === version && r.model === model && r.mode === mode);
+    const last = matches.get(file.hash);
     // Local evidence is kept out of the outgoing model payload and the ledger.
     if (file.source) {
       const { title, firstPage } = file.source;
@@ -250,10 +254,9 @@ async function preview(input) {
     }
     // A pending reservation can become a success under the same receipt ID.
     // Only a settled, most recent failure is eligible for grouped retry.
-    const running = active.has(path + file.hash) || await occupied(path,file.hash) ||
-      past.some(r=>r.hash===file.hash&&uncertain(r));
+    const running = active.has(path + file.hash) || leases.has(".dispatch-"+file.hash) || frozen.has(file.hash);
     const retryable = !running && !!last && ["review","failed"].includes(last.status)
-      && past.find(r => r.hash === file.hash && r.mode === mode)?.id === last.id;
+      && latest.get(file.hash)?.id === last.id;
     const approved=last && file.repeat===last.id && file.repeatStatus===last.status &&
       (file.approval==="redo" ? last.status==="completed" : retryable);
     list.set(file.hash, {

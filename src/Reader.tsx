@@ -34,7 +34,7 @@ import {
   X,
 } from "lucide-react";
 import { normalizeUnicode, type PDFDocumentProxy } from "pdfjs-dist";
-import { repairFile } from "./storage";
+import { repairFile,savePositionDelta } from "./storage";
 import { useReaderViewer, type FindHit } from "./readerViewer";
 import { normalizedRects, PageEvidence, quoteTarget, type Box, type Mark, type TextTarget } from "./ReaderEvidence";
 import "pdfjs-dist/web/pdf_viewer.css";
@@ -352,14 +352,15 @@ function ReadingSession({
     if (!p) return positionWrite.current;
     lastPosition.current = undefined;
     const { change: update, notify: tell, zoom: scale } = current.current;
-    positionWrite.current = update((d) => {
+    const position={...p,zoom:scale,updated:Date.now()};
+    positionWrite.current = (paper?.status!=="待读" ? savePositionDelta(libraryId,paperId,position) : update((d) => {
       const entry = d.papers.find((item) => item.id === paperId);
       if (!entry) return;
-      d.reading[paperId] = { ...p, zoom: scale, updated: Date.now() };
+      d.reading[paperId] = position;
       if (entry.status === "待读") entry.status = "在读";
-    }).catch(() => tell("阅读位置保存失败，请检查本地存储。"));
+    })).catch(() => tell("阅读位置保存失败，请检查本地存储。"));
     return positionWrite.current;
-  }, [paperId]);
+  }, [libraryId,paperId,paper?.status]);
   useEffect(() => {
     document.addEventListener("visibilitychange", savePosition);
     window.addEventListener("pagehide", savePosition);

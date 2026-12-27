@@ -1,3 +1,4 @@
+import {previewSlice} from "./previewSlice";
 import { profiles, profileLabel, pdfProfile } from "./analysisProfiles.mjs";
 import { estimate } from "./analysisEstimate";
 import AnalysisMaterial from "./AnalysisMaterial";
@@ -38,7 +39,7 @@ type Settings = {
   baseUrl: string; model: string; preset: Preset; edits: Partial<Record<Preset,string>>; outputs: Output[]; extra: string; limit: number; concurrency: number; timeoutMinutes: number;
   selection: Record<string, string>;
 };
-type Review = Preview & { prepared:Map<string,Prepared>; selection: string; revisions: Map<string,string>; materials:Map<string,string> };
+type Review = Preview & { deferred:Set<string>; prepared:Map<string,Prepared>; selection: string; revisions: Map<string,string>; materials:Map<string,string> };
 type Progress = { status: string; reason?: string; issue?: Receipt["issue"] };
 function defaults(p:Preset):Output[] {
   if(p==="标准解析" || p==="快速精读")return ["分类建议"];
@@ -201,6 +202,8 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
   const ready = preview?.files.filter(f => !f.blocked).slice(0, preview.limit) || [];
   const deliveries=[...new Set(ready.map(f=>f.inputKind))];
   const selectionKey = JSON.stringify(files.map(f=>[f.paperId,f.hash]));
+  const plannedByHash=new Map(preview?.files.map(f=>[f.hash,f]));
+  const readyHashes=new Set(ready.map(f=>f.hash));
   const stale = preview && (preview.selection !== selectionKey || preview.mode!==mode ||
     (mode && files.some(f=>preview.materials.has(f.hash) && preview.materials.get(f.hash)!==f.material?.text)));
   const hasResult = (f:typeof candidates[number])=>f.indexed || (!mode && !!existing[f.hash]);
@@ -313,10 +316,14 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
     setOmitted(new Map());
     setExpanded("");
     const inputHashes=new Map<string,string>();
+    const {selected,deferred}=previewSlice(files,limit,skip&&!upgrade,approved,
+      new Set(history.filter(h=>h.mode===mode && h.model===model).map(h=>h.hash)),
+      f=>!!(mode&&f.material&&!f.material.available));
+    const byId=new Map(papers.map(p=>[p.id,p]));
     // A paper can have an external analysis even before its browser index is updated.
-    await dispatchAnalysis(files,6,()=>false,async ({hash,paperId,indexed,material})=>{
+    await dispatchAnalysis(selected,6,()=>false,async ({hash,paperId,indexed,material})=>{
       if(mode && material) {
-        const previous=ws.papers.find(p=>p.id===paperId)?.briefs?.[hash]?.[mode]?.id || "";
+        const previous=byId.get(paperId)?.briefs?.[hash]?.[mode]?.id || "";
         revisions.set(hash,previous);
         if(indexed)found[hash]={revision:previous};
         if(material.available && (!skip || !indexed)) {
@@ -334,13 +341,13 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
     });
     if(!mode)setExisting(current => {
       const updated = { ...current };
-      for (const {hash} of files) {
+      for (const {hash} of selected) {
         if (found[hash]) updated[hash] = found[hash];
         else delete updated[hash];
       }
       return updated;
     });
-    const eligible = files.filter(f=>mode ? materials.has(f.hash) : upgrade ? canUpgrade(found[f.hash]?.profile) : !skip || !found[f.hash]);
+    const eligible = selected.filter(f=>mode ? materials.has(f.hash) : upgrade ? canUpgrade(found[f.hash]?.profile) : !skip || !found[f.hash]);
     if(!mode) {
       await dispatchAnalysis(eligible,4,()=>false,async ({hash})=>{
         const item=await prepareInput(ws.files[hash],inputChoice);
@@ -351,6 +358,7 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
     }
     const pending=mode ? eligible : eligible.filter(f=>prepared.has(f.hash));
     if (!pending.length) {
+      if(deferred.size){setNotice("本轮未找到可发送材料，另有 "+deferred.size+" 篇未预览。请调整选择后再次预览。");return;}
       if(omittedNow.size){
         setNotice("无符合所选输入方式的材料。请查看各篇原因并调整输入方式，未发送。");
         return;
@@ -381,7 +389,7 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
     localStorage.setItem(storageKey, JSON.stringify(next));
     setConfig(next);
     setHashes({ ...hashes, ...selection });
-    setPreview({ ...plan, selection:selectionKey, revisions, materials, prepared });
+    setPreview({ ...plan, deferred, selection:selectionKey, revisions, materials, prepared });
     setProgress({});
     const included=plan.files.filter(f=>!f.blocked).slice(0,plan.limit);
     const repeats=included.filter(f=>f.previous).length;
@@ -703,7 +711,7 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
             </div>}
             {!mode && ready.some(f=>existing[f.hash]) && <p>本轮将重新分析 {ready.filter(f=>existing[f.hash]).length} 篇已有全文稿的论文。成功后归档旧稿，个人笔记与导读保留。</p>}
             <small>{preview.endpoint} · 模板 {preview.version.slice(0, 10)}</small>
-            <div className="at-totals">请求上限 {preview.limit} · 并发上限 {concurrency} · 单篇超时 {preview.timeoutMinutes} 分钟 · {mode?"不提交":"不在解析范围"} {files.length-preview.files.length-omitted.size} · 材料不符 {omitted.size} · 暂不发送 {blocked} · 已允许重发 {approvedCount} · 下轮待处理 {queued}</div>
+            <div className="at-totals">请求上限 {preview.limit} · 并发上限 {concurrency} · 单篇超时 {preview.timeoutMinutes} 分钟 · {mode?"不提交":"不在解析范围"} {files.length-preview.files.length-omitted.size-preview.deferred.size} · 材料不符 {omitted.size} · 暂不发送 {blocked} · 已允许重发 {approvedCount} · 下轮待处理 {queued+preview.deferred.size}</div>
             {!!ready.length && mode && <p>本次发送 {ready.length} 份文字材料，含 {approvedCount} 份重发。下方可逐篇展开核对。每份单独请求，不发送 PDF、私人笔记或旧稿。网关可能转发并计费。</p>}
             {!!ready.length&&!mode&&<p>本次发送 {ready.length} 份材料，含 {approvedCount} 份重发。每篇单独请求，下方可核对输入。
               {deliveries.includes("pdf") && "完整 PDF 会上传原件。"}
@@ -729,15 +737,15 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
           {papers.map((paper, i) => {
             const file = candidates[i], hash = file.hash;
             const checked = chosen.has(paper.id);
-            const planned = checked ? preview?.files.find(f=>f.hash===hash) : undefined;
+            const planned = checked ? plannedByHash.get(hash) : undefined;
             const item=preview?.prepared.get(hash);
             const hasDraft = hasResult(file);
             const state = progress[hash];
-            const status = !checked ? "未选择" : omitted.has(hash) ? "材料不符" : state?.issue ? issueNames[state.issue] : state?.status || (file.material && !file.material.available ? "缺少材料"
+            const status = !checked ? "未选择" : preview?.deferred.has(hash) ? "待下轮" : omitted.has(hash) ? "材料不符" : state?.issue ? issueNames[state.issue] : state?.status || (file.material && !file.material.available ? "缺少材料"
               : (preview ? !planned : upgrade ? !canUpgrade(file.prior) : skip && hasDraft) ? (upgrade?"不在升级范围":mode?"已跳过 · 已有结果":"已跳过 · 已有解析")
               : planned?.running ? "正在解析"
               : planned?.blocked ? (planned.retryable ? "可重试" : "已跳过 · " + names[planned.status!])
-              : ready.some(f => f.hash === hash) ? (planned?.previous?"将重发":"将发送") : preview ? "待下轮" : "待处理");
+              : readyHashes.has(hash) ? (planned?.previous?"将重发":"将发送") : preview ? "待下轮" : "待处理");
             return <article className="at-entry at-paper" key={paper.id} data-selected={checked}>
               <input id={"at-paper-"+paper.id} type="checkbox" aria-label={"选择文献 "+paper.title}
                 disabled={!!activity} checked={checked} onChange={e => {

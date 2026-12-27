@@ -20,12 +20,83 @@ let database: Promise<IDBDatabase> | undefined;
 let selected: Promise<string> | undefined;
 const changes = new BroadcastChannel("yandutai-workspace-changes");
 
-export function onLibraryChange(id: string, refresh: () => void) {
-  const listener = (event: MessageEvent) => {
-    if (event.data === id) refresh();
+// Patches share the workspace database. General edits consume them in the
+// same transaction that publishes a new base, so there is no second writer.
+type Position=Workspace["reading"][string];
+type Patch={lib:string;id:string;position:Position}|{lib:string;id:string;note:{body:string;updated:number;base:string}};
+const patches=(lib:string)=>IDBKeyRange.bound(["delta-v1",lib],["delta-v1",lib,[]]);
+
+function notifyPatch(data:Patch) {
+  changes.postMessage(data);
+  changes.dispatchEvent(new MessageEvent("message",{data}));
+}
+export function displayPatch(ws:Workspace,patch:Patch):Workspace {
+  if("position" in patch) {
+    if(!ws.papers.some(p=>p.id===patch.id && p.files.includes(patch.position.hash)) ||
+      ws.reading[patch.id]?.updated>patch.position.updated)return ws;
+    return {...ws,reading:{...ws.reading,[patch.id]:patch.position}};
+  }
+  const {body,updated}=patch.note;
+  return {...ws,notes:ws.notes.map(n=>n.id===patch.id && n.updated<=updated ? {...n,body,updated}:n)};
+}
+export function onLibraryChange(id:string,refresh:()=>void,apply?:(patch:Patch)=>void){
+  const listener=(event:MessageEvent)=>{
+    if(event.data===id)refresh();
+    else if(event.data?.lib===id){
+      if(apply)apply(event.data);else refresh();
+    }
   };
-  changes.addEventListener("message", listener);
-  return () => changes.removeEventListener("message", listener);
+  changes.addEventListener("message",listener);
+  return ()=>changes.removeEventListener("message",listener);
+}
+async function overlay(tx:IDBTransaction,lib:string,ws:Workspace,consume=false){
+  const store=tx.objectStore("settings");
+  const range=patches(lib);
+  const rows:Patch[]=await read(store.getAll(range));
+  if(!rows.length)return ws;
+  const owners=new Map(ws.papers.map(p=>[p.id,p.files]));
+  const notes=new Map(ws.notes.map(n=>[n.id,n]));
+  for(const row of rows){
+    const id=row.id;
+    if("position" in row){
+      if(owners.get(id)?.includes(row.position.hash) && !(ws.reading[id]?.updated>row.position.updated))
+        ws.reading[id]=row.position;
+    }else{
+      const n=notes.get(id);
+      if(!n || (n.body!==row.note.base && n.body!==row.note.body))
+        throw Error("旧窗口写入与笔记草稿冲突，两份数据均保留。请关闭旧版本后核对。");
+      n.body=row.note.body;n.updated=row.note.updated;
+    }
+  }
+  if(consume)await read(store.delete(range));
+  return ws;
+}
+export async function savePositionDelta(lib:string,id:string,position:Position){
+  const key=["delta-v1",lib,"position",id], patch={lib,id,position};
+  const changed=await transaction(["settings"],"readwrite",async tx=>{
+    const store=tx.objectStore("settings");
+    const last=await read(store.get(key));
+    if(last?.position.updated>position.updated)return false;
+    await read(store.put(patch,key));return true;
+  });
+  if(changed)notifyPatch(patch);
+}
+export async function saveNoteBody(lib:string,id:string,expected:string,body:string){
+  const key=["delta-v1",lib,"note",id];
+  const data=await transaction(stores,"readwrite",async tx=>{
+    const store=tx.objectStore("settings");
+    const prior=(await read(store.get(key)))?.note;
+    const ws:Workspace|undefined=prior?undefined:await read(tx.objectStore("workspaces").get(lib));
+    const current=prior??ws?.notes.find(n=>n.id===id);
+    if(!current)throw Error("笔记不存在。");
+    if(current.body!==expected && current.body!==body)throw Error("其他窗口已修改，请先复制保留的内容，核对最新版本。");
+    const note={body,base:prior?.base??current.body,updated:Math.max(Date.now(),current.updated+1)};
+    const row={lib,id,note};
+    await read(store.put(row,key));
+    return row;
+  });
+  notifyPatch(data);
+  scheduleMirror(lib,readLibrary);
 }
 
 function storageError(reason: unknown): Error {
@@ -120,20 +191,21 @@ export function currentId(): Promise<string> {
 }
 
 export async function readLibrary(id: string) {
-  return transaction(["workspaces"], "readonly", async (tx) => {
+  return transaction(stores, "readonly", async (tx) => {
     const workspace: Workspace | undefined = await read(
       tx.objectStore("workspaces").get(id),
     );
     if (!workspace) throw new Error("找不到此文献库。");
-    return workspace;
+    return overlay(tx,id,workspace);
   });
 }
 
 export async function modifyLibrary(id: string, change: (draft: Workspace) => void) {
-  const workspace = await transaction(["workspaces"], "readwrite", async (tx) => {
+  const workspace = await transaction(stores, "readwrite", async (tx) => {
     const store = tx.objectStore("workspaces");
     const draft: Workspace | undefined = await read(store.get(id));
     if (!draft) throw new Error("找不到此文献库。");
+    await overlay(tx,id,draft,true);
     change(draft);
     await read(store.put(draft, id));
     return draft;
@@ -195,7 +267,7 @@ export async function switchWorkspace(id: string) {
     );
     if (!workspace) throw new Error("该文献库不存在。");
     await read(settings.put({ ...registry, active: id }, "registry"));
-    return workspace;
+    return overlay(tx,id,workspace);
   });
   selected = Promise.resolve(id);
   return workspace;

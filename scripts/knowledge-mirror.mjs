@@ -1,11 +1,10 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { ApiError, isWorkspaceRequest, readJson, send } from "./local-ai.mjs";
-import { atomicJson, ensureDir, info, isPaper, jsonFile, knowledgeRoot, sha, uuid } from "./knowledge-catalog.mjs";
+import { mirrorLimit as limit, atomicJson, ensureDir, info, isPaper, jsonFile, knowledgeRoot, sha, uuid } from "./knowledge-catalog.mjs";
 
 const base = "/api/knowledge/mirror/";
 const writes = new Set();
-const limit = 64 * 1024 * 1024;
 const record = o => o && typeof o === "object" && !Array.isArray(o);
 const strings = arr => Array.isArray(arr) && arr.every(s => typeof s === "string");
 
@@ -50,10 +49,11 @@ async function handle(req, id) {
     if (digest(saved.snapshot) !== saved.revision) throw new ApiError(409,"磁盘快照经外部修改，已暂停写入。");
   }
   if (req.method === "GET") return meta(saved);
-  const body = await readJson(req,limit,"题录和笔记超过 64 MiB，未更新快照。");
+  const body = await readJson(req,limit,"题录和笔记超过 128 MiB，未更新快照。");
   const snapshot = body?.snapshot;
   validate(snapshot,id);
   const revision = digest(snapshot);
+  if(body.digest!==undefined && body.digest!==revision)throw new ApiError(409,"快照校验失败，原快照已保留。");
   if (revision === saved?.revision) return meta(saved);
   if (body.revision !== meta(saved).revision)
     throw new ApiError(409,"另一窗口已更新本库，请刷新后再同步。");

@@ -58,7 +58,7 @@ async function request(id:string,body?:string):Promise<Receipt> {
   const result = await fetch("/api/knowledge/mirror/"+id,{
     method:body ? "PUT" : "GET", body, cache:"no-store", redirect:"error",
     headers:{"X-Research-Workspace":"knowledge","Content-Type":"application/json"},
-    signal:AbortSignal.timeout(60000),
+    signal:AbortSignal.timeout(120000),
   }).catch(()=>{throw Error(offline)});
   if (!result.headers.get("content-type")?.includes("application/json")) throw Error(offline);
   const data = await result.json();
@@ -75,7 +75,9 @@ async function mirror(id:string,read:Read) {
   const digest = await crypto.subtle.digest("SHA-256",new TextEncoder().encode(json));
   const revision = Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("");
   if (saved.revision === revision) return saved;
-  return request(id,JSON.stringify({revision:saved.revision,snapshot:value}));
+  const updated=await request(id,JSON.stringify({revision:saved.revision,digest:revision,snapshot:value}));
+  if(updated.revision!==revision)throw Error("服务回执与当前库快照不同，请重新同步。");
+  return updated;
 }
 
 const queues = new Map<string,Queue>();

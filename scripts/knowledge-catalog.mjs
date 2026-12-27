@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { arxivId } from "../src/arxiv.mjs";
 import { validPublication } from "../src/publicationData.mjs";
 
+export const mirrorLimit=128 * 1024 * 1024;
 export const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 export const sha = /^[0-9a-f]{64}$/;
 export const isPaper = id => uuid.test(id) || sha.test(id);
@@ -126,7 +127,7 @@ async function loadMirror(folder, libraryId, mirrors) {
   const state = await info(dir);
   if (!state) return;
   if (!state.isDirectory()) throw new Error("快照目录异常。");
-  const data = await jsonFile(join(dir,"workspace.json"),64 * 1024 * 1024 + 1024);
+  const data = await jsonFile(join(dir,"workspace.json"),mirrorLimit + 1024);
   if (data === undefined) return;
   const {snapshot,revision,updated} = data;
   if (snapshot?.schema !== 1 || snapshot.libraryId !== libraryId ||

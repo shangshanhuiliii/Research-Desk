@@ -63,7 +63,7 @@ try {
         readings:{[hash]:{analysis:"cache only",revision:"1",overview:"",abstract:""}}});
       ws.files[hash]={name:"Test.pdf",hash,pages:1,indexing:"ready",texts:["page cache"]};
       ws.notes.push({id:"md-"+hash+"-"+"b".repeat(64),paperId,kind:"note",updated:2,
-        body:"# Guide\n- 博主 · Fixture\n- [小红书原帖](https://www.xiaohongshu.com/explore/"+"c".repeat(24)+")\n## 笔记正文\nContent"},
+        guideOriginal:"# Guide\n- 博主 · Fixture\n- [小红书原帖](https://www.xiaohongshu.com/explore/"+"c".repeat(24)+")\n## 笔记正文\nContent",body:"# Guide\n- 博主 · Fixture\n- [小红书原帖](https://www.xiaohongshu.com/explore/"+"c".repeat(24)+")\n## 笔记正文\nContent"+" PRIVATE-APPEND"},
         {id:"private",paperId,kind:"note",updated:1,body:"Personal note"});
     });
     return library;
@@ -110,7 +110,9 @@ try {
   assert.equal(shared.papers[0].briefs[hash].value.text,"Brief");
   assert.equal(shared.guides[0].hash,hash);
   assert.equal(shared.guides[0].text,"Content");
-  assert.equal(personal.notes[0].body,"Personal note");
+  assert(personal.notes.some(n=>n.body==="Personal note"));
+  assert(personal.notes.some(n=>n.body.includes("PRIVATE-APPEND")));
+  assert.doesNotMatch(JSON.stringify(shared),/PRIVATE-APPEND/);
   assert.equal(personal.paperState[0].manualSummary,"Private summary");
   assert.doesNotMatch(JSON.stringify(shared),/Private summary|Personal note|cache only|page cache/);
   // Change the committed library behind the rendered tab. Manual sync must reread it.

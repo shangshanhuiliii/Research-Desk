@@ -31,6 +31,8 @@ try {
     guides:[{id:"md-"+hash+"-1",paperId:"atlas-001",hash,author:"Lab",url:"https://www.xiaohongshu.com/explore/"+"a".repeat(24),title:"导读",text:"公开内容",body:"PRIVATE-HEADER"}],
     private:{notes:[{body:"PRIVATE-NOTE"}]}};
   assert.equal((await put(snapshot,"",other)).status,400);
+  assert.equal((await fetch(base+libraryId,{headers,method:"PUT",body:JSON.stringify({snapshot,revision:"",digest:"wrong"})})).status,409);
+  assert.equal((await get()).revision,"");
   const saved = await (await put(snapshot)).json();
   assert.equal(saved.count,1);
   assert.deepEqual(await get(),saved);
@@ -49,6 +51,14 @@ try {
   assert.equal(one.briefs.classify.text,"公开分类");
   assert.equal(cat.copies.find(c => c.libraryId === other).guides.length,0);
   assert.ok(!JSON.stringify(cat).includes("PRIVATE-"));
+  if(process.argv.includes("--large")){
+    const large={...changed,private:{notes:[{body:"M".repeat(65*1024*1024)}]}};
+    const updated=await put(large,(await get()).revision);
+    assert.equal(updated.status,200);
+    assert.equal((await updated.json()).revision,(await get()).revision);
+    assert.equal((await scanCatalog(root)).copies.length,cat.copies.length);
+    console.log("65 MiB mirror persisted and scanned");
+  }
   await writeFile(join(dir,"workspace.json"),JSON.stringify({...prior,snapshot:changed}));
   assert.equal((await put(snapshot,saved.revision)).status,409);
   console.log("mirror: permissions, CAS, backup, privacy, library and attachment scope OK");
