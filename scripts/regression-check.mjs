@@ -21,11 +21,14 @@ let server;
 try {
   server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
   process.env.APP_URL = "http://127.0.0.1:" + server.httpServer.address().port;
-  if (process.env.npm_execpath) await run(process.env.npm_execpath, "test");
-  else await run("scripts/check.mjs");
-  for (const suite of ["agent-desk-ui","agent-journal","research-mcp","knowledge-ideas","knowledge-ideas-ui","coverage", "coverage-ui", "knowledge-evidence", "knowledge-cards", "knowledge-cards-ui", "knowledge-catalog", "knowledge-mirror", "knowledge-index", "knowledge-query", "knowledge-ui",
+  const selected = process.argv.slice(2);
+  if (!selected.length || selected.includes("--smoke")) await run("scripts/check.mjs");
+  const suites = ["agent-desk-ui","agent-journal","research-mcp","knowledge-ideas","knowledge-ideas-ui","coverage", "coverage-ui", "knowledge-evidence", "knowledge-cards", "knowledge-cards-ui", "knowledge-catalog", "knowledge-mirror", "knowledge-index", "knowledge-query", "knowledge-ui",
     "publication-lookup", "publications-service", "publications-ui", "matrix", "cards", "batch-memory", "organization", "rag-service", "rag-answer", "rag-index",
-    "analysis-quality", "abstract-typography", "evidence", "analysis", "analysis-ui", "assistant", "assistant-ui", "reading-files", "research", "study"]) {
+    "analysis-quality", "abstract-typography", "evidence", "analysis", "analysis-ui", "assistant", "assistant-ui", "reading-files", "research", "study"];
+  for (const name of selected) if(name !== "--smoke" && !suites.includes(name)) throw Error("Unknown isolated suite " + name);
+  for (const suite of suites) {
+    if (selected.length && !selected.includes(suite)) continue;
     await run("scripts/" + suite + "-check.mjs");
   }
 } finally {

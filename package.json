@@ -7,7 +7,7 @@
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build && node scripts/offline.mjs",
     "start": "node scripts/serve.mjs",
-    "test": "node scripts/check.mjs",
+    "test": "node scripts/regression-check.mjs --smoke",
     "research": "node scripts/research.mjs",
     "test:isolated": "node scripts/regression-check.mjs"
   },

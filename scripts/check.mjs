@@ -7,7 +7,10 @@ import path from "node:path";
 import { chromium } from "playwright-core";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 
-const origin = process.env.APP_URL || "http://127.0.0.1:4173";
+const origin = process.env.APP_URL;
+assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin) && !origin.endsWith(":4173") &&
+  process.env.YDT_PDF_ROOT && process.env.YDT_PUBLICATION_NETWORK === "off",
+  "Run via npm run test:isolated or node scripts/regression-check.mjs --smoke / matrix");
 const browsers = process.env.BROWSER_PATH
   ? [process.env.BROWSER_PATH]
   : [
