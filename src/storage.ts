@@ -23,20 +23,43 @@ const changes = new BroadcastChannel("yandutai-workspace-changes");
 // Patches share the workspace database. General edits consume them in the
 // same transaction that publishes a new base, so there is no second writer.
 type Position=Workspace["reading"][string];
-type Patch={lib:string;id:string;position:Position}|{lib:string;id:string;note:{body:string;updated:number;base:string}};
+type Patch={lib:string;id:string;position:Position;start?:boolean}|{lib:string;id:string;note:{body:string;updated:number;base:string}};
 const patches=(lib:string)=>IDBKeyRange.bound(["delta-v1",lib],["delta-v1",lib,[]]);
 
-function notifyPatch(data:Patch) {
+type Delta = Patch & {before:string; after:string};
+const applied = new WeakMap<Patch,{previous:Workspace;value:Workspace}>();
+changes.addEventListener("message", ({data}:MessageEvent<Delta>)=>{
+  if (!data?.after) return;
+  const entry=views.get(data.lib);
+  if (entry?.revision!==data.before) return;
+  const previous=entry.ref.deref();
+  if (!previous) return;
+  const value=displayPatch(previous,data);
+  applied.set(data,{previous,value});
+  remember(data.lib,data.after,value);
+});
+
+async function stampPatch(tx:IDBTransaction,patch:Patch):Promise<Delta> {
+  const before=await read(tx.objectStore("settings").get(revisionKey(patch.lib))) ?? "initial";
+  return {...patch,before,after:await bump(tx,patch.lib)};
+}
+
+function notifyPatch(data:Delta) {
   changes.postMessage(data);
   changes.dispatchEvent(new MessageEvent("message",{data}));
 }
 export function displayPatch(ws:Workspace,patch:Patch):Workspace {
+  const cached=applied.get(patch);
+  if(cached?.previous===ws)return cached.value;
   if("position" in patch) {
     if(!ws.papers.some(p=>p.id===patch.id && p.files.includes(patch.position.hash)) ||
       ws.reading[patch.id]?.updated>patch.position.updated)return ws;
-    return {...ws,reading:{...ws.reading,[patch.id]:patch.position}};
+    const papers=patch.start ? ws.papers.map(p=>p.id===patch.id && p.status==="待读"
+      ? {...p,status:"在读" as const} : p) : ws.papers;
+    return {...ws,papers,reading:{...ws.reading,[patch.id]:patch.position}};
   }
   const {body,updated}=patch.note;
+  if (!ws.notes.some(n=>n.id===patch.id)) return ws;
   return {...ws,notes:ws.notes.map(n=>n.id===patch.id && n.updated<=updated ? {...n,body,updated}:n)};
 }
 export function onLibraryChange(id:string,refresh:()=>void,apply?:(patch:Patch)=>void){
@@ -54,13 +77,16 @@ async function overlay(tx:IDBTransaction,lib:string,ws:Workspace,consume=false){
   const range=patches(lib);
   const rows:Patch[]=await read(store.getAll(range));
   if(!rows.length)return ws;
-  const owners=new Map(ws.papers.map(p=>[p.id,p.files]));
+  const owners=new Map(ws.papers.map(p=>[p.id,p]));
   const notes=new Map(ws.notes.map(n=>[n.id,n]));
   for(const row of rows){
     const id=row.id;
     if("position" in row){
-      if(owners.get(id)?.includes(row.position.hash) && !(ws.reading[id]?.updated>row.position.updated))
+      const owner=owners.get(id);
+      if(owner?.files.includes(row.position.hash) && !(ws.reading[id]?.updated>row.position.updated)) {
         ws.reading[id]=row.position;
+        if(row.start && owner.status==="待读")owner.status="在读";
+      }
     }else{
       const n=notes.get(id);
       if(!n || (n.body!==row.note.base && n.body!==row.note.body))
@@ -71,15 +97,33 @@ async function overlay(tx:IDBTransaction,lib:string,ws:Workspace,consume=false){
   if(consume)await read(store.delete(range));
   return ws;
 }
-export async function savePositionDelta(lib:string,id:string,position:Position){
-  const key=["delta-v1",lib,"position",id], patch={lib,id,position};
+// Let a live desk coalesce mirror work for all its readers. If the opener
+// disappears, the writer falls back to the regular local mirror queue.
+export const mirrorRequest="ydt-request-mirror-v1";
+function mirrorAfterEdit(id:string) {
+  if (!window.opener || window.opener.closed) return scheduleMirror(id,readView);
+  const {port1,port2}=new MessageChannel();
+  const fallback=()=>{port1.close();scheduleMirror(id,readView);};
+  const timer=setTimeout(fallback,1000);
+  port1.onmessage=()=>{clearTimeout(timer);port1.close();};
+  try { window.opener.postMessage({type:mirrorRequest,library:id},location.origin,[port2]); }
+  catch { clearTimeout(timer); fallback(); }
+}
+
+export async function savePositionDelta(lib:string,id:string,position:Position,start=false){
+  const key=["delta-v1",lib,"position",id];
   const changed=await transaction(["settings"],"readwrite",async tx=>{
     const store=tx.objectStore("settings");
     const last=await read(store.get(key));
-    if(last?.position.updated>position.updated)return false;
-    await read(store.put(patch,key));await bump(tx,lib);return true;
+    if(last?.position.updated>position.updated)return;
+    const patch={lib,id,position,start:start || !!last?.start};
+    await read(store.put(patch,key));
+    return stampPatch(tx,patch);
   });
-  if(changed)notifyPatch(patch);
+  if(changed){
+    notifyPatch(changed);
+    if(start)mirrorAfterEdit(lib);
+  }
 }
 export async function saveNoteBody(lib:string,id:string,expected:string,body:string){
   const key=["delta-v1",lib,"note",id];
@@ -93,11 +137,10 @@ export async function saveNoteBody(lib:string,id:string,expected:string,body:str
     const note={body,base:prior?.base??current.body,updated:Math.max(Date.now(),current.updated+1)};
     const row={lib,id,note};
     await read(store.put(row,key));
-    await bump(tx,lib);
-    return row;
+    return stampPatch(tx,row);
   });
   notifyPatch(data);
-  scheduleMirror(lib,readView);
+  mirrorAfterEdit(lib);
 }
 
 export function currentId(): Promise<string> {
@@ -138,7 +181,17 @@ function remember(id: string, revision: string, value: Workspace) {
   return value;
 }
 
-export async function readView(id: string, report?:(s:string)=>void): Promise<Workspace> {
+// Reader requests that arrive together may share a committed view but must
+// each check for writes that occurred while the previous one was in flight.
+const opening = new Map<string,Promise<Workspace>>();
+export async function readView(id:string, report?:(s:string)=>void):Promise<Workspace> {
+  const last=opening.get(id);
+  const next=last ? last.catch(()=>{}).then(()=>readCommitted(id,report)) : readCommitted(id,report);
+  opening.set(id,next);
+  try {return await next;}
+  finally {if(opening.get(id)===next)opening.delete(id);}
+}
+async function readCommitted(id: string, report?:(s:string)=>void): Promise<Workspace> {
   const current = async (tx:IDBTransaction):Promise<string> =>
     (await read(tx.objectStore("settings").get(revisionKey(id)))) ?? "initial";
   const {revision,value,hit} = await transaction(stores, "readonly", async tx => {
@@ -164,7 +217,7 @@ export async function readView(id: string, report?:(s:string)=>void): Promise<Wo
       await read(tx.objectStore("settings").delete(patches(id)));
       return bump(tx,id);
     });
-    if (!stamp) return readView(id,report);
+    if (!stamp) return readCommitted(id,report);
     changes.postMessage(id);
     return remember(id,stamp,staged);
   } catch (e) {
@@ -199,7 +252,7 @@ export async function modifyLibrary(id: string, change: (draft: Workspace) => vo
   });
   remember(id, revision, workspace);
   changes.postMessage(id);
-  scheduleMirror(id, readView);
+  mirrorAfterEdit(id);
   return workspace;
 }
 

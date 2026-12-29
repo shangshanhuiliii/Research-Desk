@@ -1,8 +1,8 @@
-import { withPaperText } from "./pageText";
-import { useCallback, useEffect, useState } from "react";
+import { readerView } from "./readerScope";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Reader from "./Reader";
 import type { Change, Jump, Workspace } from "./model";
-import { modifyLibrary, displayPatch, onLibraryChange, readView } from "./storage";
+import { modifyLibrary, displayPatch, onLibraryChange } from "./storage";
 import { useAppTheme, useNotice, workspaceShortcut } from "./windowUi";
 
 function returnToDesk() {
@@ -33,7 +33,6 @@ export default function ReaderWindow({ route }: { route: URLSearchParams }) {
       return target;
     } catch { return undefined; }
   });
-  const expand = useCallback((value:Workspace) => withPaperText(value,value.papers.find(p=>p.id===paperId)?.files || [],true),[paperId]);
   const { notify, notice } = useNotice();
   useAppTheme();
   useEffect(() => {
@@ -47,22 +46,44 @@ export default function ReaderWindow({ route }: { route: URLSearchParams }) {
     window.addEventListener("keydown", forward);
     return () => window.removeEventListener("keydown", forward);
   }, []);
+  const sequence = useRef(0);
+  const pending = useRef(false);
+  const refresh = useCallback(async () => {
+    const turn = ++sequence.current;
+    pending.current = true;
+    try {
+      const value=await readerView(libraryId,paperId);
+      if (turn===sequence.current) {
+        setWs(value);
+        setError("");
+      }
+    } catch(e) {
+      if (turn===sequence.current) {
+        const message=e instanceof Error ? e.message : "读取论文失败。";
+        setError(message);
+        notify(message);
+      }
+    } finally {
+      if (turn===sequence.current) pending.current=false;
+    }
+  },[libraryId,paperId,notify]);
   useEffect(() => {
-    let active = true;
-    const refresh = () => {
-      void readView(libraryId).then(expand).then(
-        (value) => { if (active) setWs(value); },
-        (e: Error) => { if (active) setError(e.message); },
-      );
-    };
-    const unsubscribe = onLibraryChange(libraryId, refresh,patch=>{if(active)setWs(ws=>ws?displayPatch(ws,patch):ws);});
-    refresh();
-    return () => { active = false; unsubscribe(); };
-  }, [libraryId,expand]);
+    const unsubscribe = onLibraryChange(libraryId,refresh,patch=>{
+      setWs(ws=>ws?displayPatch(ws,patch):ws);
+      if (pending.current) void refresh();
+    });
+    void refresh();
+    return () => { ++sequence.current; unsubscribe(); };
+  }, [libraryId,refresh]);
   const change: Change = useCallback(async (fn) => {
-    try { setWs(await expand(await modifyLibrary(libraryId, fn))); }
-    catch (e) { notify("保存失败：" + (e instanceof Error ? e.message : String(e))); throw e; }
-  }, [libraryId, notify,expand]);
+    try {
+      await modifyLibrary(libraryId,fn);
+      await refresh();
+    } catch (e) {
+      notify("保存失败：" + (e instanceof Error ? e.message : String(e)));
+      throw e;
+    }
+  }, [libraryId, notify,refresh]);
   const paper = ws?.papers.find((p) => p.id === paperId);
   useEffect(() => { document.title = (paper?.title || "论文阅读") + " · 研读台"; }, [paper?.title]);
   if (!ws || !paper) return <main className="page">

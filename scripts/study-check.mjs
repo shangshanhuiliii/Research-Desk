@@ -70,6 +70,7 @@ try {
   await page.getByRole("heading", { name: "论文摘要" }).waitFor();
   await click("论文解析");
   await page.locator(".study-empty").waitFor();
+  assert.equal(await page.locator(".pdfViewer canvas").count(),0,"Markdown alone must not paint the PDF");
   await page.locator('.study-pane input[accept^=".md"]').setInputFiles({
     name: "reading.md", mimeType: "text/markdown", buffer: Buffer.from(analysis),
   });

@@ -63,6 +63,7 @@ import {
   switchWorkspace,
 } from "./storage";
 import { exportBackup, restoreBackup, restoreDirectory, pickBackupFolder } from "./backup";
+import { serveReader } from "./readerScope";
 import { usePageSearch } from "./usePageSearch";
 import { locate, readingLabel } from "./search";
 
@@ -147,6 +148,7 @@ export default function App() {
     dragDepth = useRef(0),
     modalRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  useEffect(()=>serveReader(libraryId),[libraryId]);
   const sync = useCallback(async () => {
     try {
       setWs(await readView(await currentId()));

@@ -230,7 +230,13 @@ function ReadingSession({
   const file = ws.files[hash];
   const scroll = useRef<HTMLDivElement>(null), pages = useRef<HTMLDivElement>(null);
   const [reload, retry] = useState(0);
-  const { book, sized, error } = useReaderViewer(libraryId, hash, reload, scroll, pages);
+  const [mode, setMode] = useState<StudyMode>(study && new URLSearchParams(location.hash.slice(1)).has("guide") ? "guide" : study && new URLSearchParams(location.hash.slice(1)).has("topics") ? "topics" : study && !target
+    ? fromSearch?.get("section") === "analysis" ? "analysis" : "overview" : "pdf");
+  const showPdf = mode === "pdf" || mode === "compare";
+  // A reading or notes tab needs no PDF worker until the original is visible.
+  const [opened, setOpened] = useState("");
+  useEffect(()=>{ if (showPdf) setOpened(hash); },[showPdf,hash]);
+  const { book, sized, error } = useReaderViewer(libraryId, hash, reload, scroll, pages, showPdf || opened === hash);
   const doc = book?.doc;
   const [outline, setOutline] = useState<OutlineItem[]>([]);
   const [loadedOutline, setLoadedOutline] = useState(false);
@@ -239,9 +245,6 @@ function ReadingSession({
   const [zoom, setZoom] = useState(saved?.zoom ?? 1);
   const [laneWidth, setLaneWidth] = useState(0);
   const [workspace, setWorkspace] = useState(study);
-  const [mode, setMode] = useState<StudyMode>(study && new URLSearchParams(location.hash.slice(1)).has("guide") ? "guide" : study && new URLSearchParams(location.hash.slice(1)).has("topics") ? "topics" : study && !target
-    ? fromSearch?.get("section") === "analysis" ? "analysis" : "overview" : "pdf");
-  const showPdf = mode === "pdf" || mode === "compare";
   const [left, setLeft] = useState(() => !study && window.innerWidth > 820);
   const [right, setRight] = useState(() => !study && window.innerWidth > 1100);
   const [dirty, setDirty] = useState(false);
@@ -351,14 +354,10 @@ function ReadingSession({
     const p = lastPosition.current;
     if (!p) return positionWrite.current;
     lastPosition.current = undefined;
-    const { change: update, notify: tell, zoom: scale } = current.current;
+    const { notify: tell, zoom: scale } = current.current;
     const position={...p,zoom:scale,updated:Date.now()};
-    positionWrite.current = (paper?.status!=="待读" ? savePositionDelta(libraryId,paperId,position) : update((d) => {
-      const entry = d.papers.find((item) => item.id === paperId);
-      if (!entry) return;
-      d.reading[paperId] = position;
-      if (entry.status === "待读") entry.status = "在读";
-    })).catch(() => tell("阅读位置保存失败，请检查本地存储。"));
+    positionWrite.current = savePositionDelta(libraryId,paperId,position,paper?.status==="待读")
+      .catch(() => tell("阅读位置保存失败，请检查本地存储。"));
     return positionWrite.current;
   }, [libraryId,paperId,paper?.status]);
   useEffect(() => {

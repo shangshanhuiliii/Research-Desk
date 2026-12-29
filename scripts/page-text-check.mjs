@@ -58,6 +58,26 @@ try {
     const hits=(await scan).get("p");
     worker.terminate();
     if(hits.length!==1 || hits[0].page!==35 || hits[0].hash!==key)throw Error("late page missing");
+    const {readerScope}=await import("/src/readerScope.ts");
+    const sibling={...ws.papers[1],readings:{extra:{analysis:"large",abstract:"",overview:"",revision:"x"}}};
+    const projected=readerScope({...view,papers:[view.papers[0],sibling],
+      notes:[{paperId:"p1",id:"personal",body:"private"},{paperId:"p0",id:"mine",body:"record"}]},"p0");
+    if(projected.notes.length!==1 || projected.papers[1].readings || projected.papers[1].id!==sibling.id ||
+       Object.keys(projected.files).length!==1 || !projected.files[key])throw Error("reader projection scope");
+    const originalGet=store.get;
+    let reads=0;
+    store.get=function(...args){
+      if(this.name==="workspaces")reads++;
+      return originalGet.apply(this,args);
+    };
+    await s.savePositionDelta(id,"p0",{hash:key,page:5,updated:100},true);
+    await s.savePositionDelta(id,"p0",{hash:key,page:9,updated:200});
+    const recent=await Promise.all(Array.from({length:5},()=>s.readView(id)));
+    store.get=originalGet;
+    if(reads || recent.some(w=>w.reading.p0.page!==9 || w.papers[0].status!=="在读"))
+      throw Error("a reader reopened the entire library after a position patch");
+    const durable=await s.readLibrary(id);
+    if(durable.papers[0].status!=="在读" || durable.reading.p0.page!==9)throw Error("status delta missing");
     const other=crypto.randomUUID();
     exported.files[key].texts[0]="different";
     await s.addRestoredLibrary(other,exported,"second");

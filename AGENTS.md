@@ -1,5 +1,7 @@
 # 开发入口
 
+内存优化 M1–M3 对应 v1.2.1 至 v1.2.3。当前版本见[版本说明](docs/releases/v1.2.3.md)及[验收记录](docs/testing/v1.2.3.md)。界面通过 readView 读取轻量数据，逐页正文按需加载。修改通过事务提交，保持跨窗口修订、笔记补丁及完整备份兼容。
+
 方案 B 已完成 B0–B6，版本 v1.2.0。见[重构指南](docs/development/方案B分阶段重构开发指南.md)和[交付报告](docs/development/方案B交付报告.md)。P2 已交付，v1.1.21 起新任务默认标准解析与智能选材。下方旧版路线按对应版本理解。
 
 开始前阅读 [分阶段开发指南](docs/development/分阶段开发指南.md)、[开发进度](docs/development/开发进度.md) 和 [自动执行规范](docs/development/自动执行规范.md)。

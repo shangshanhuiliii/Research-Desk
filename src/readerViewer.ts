@@ -41,6 +41,7 @@ export interface ReaderBook {
 export function useReaderViewer(
   libraryId: string, hash: string, attempt: number,
   scroll: RefObject<HTMLDivElement | null>, pages: RefObject<HTMLDivElement | null>,
+  enabled: boolean,
 ) {
   const [book, setBook] = useState<ReaderBook>();
   const [sizedBook, setSizedBook] = useState<ReaderBook>();
@@ -54,6 +55,7 @@ export function useReaderViewer(
     setSizedBook(undefined);
     setError("");
 
+    if (!enabled) return;
     async function open() {
       if (!hash) throw new Error("这篇文献还没有 PDF 附件。");
       const blob = await getLibraryFile(libraryId, hash);
@@ -74,6 +76,7 @@ export function useReaderViewer(
       };
       viewer = new PDFViewer(options);
       const session = { hash, doc, viewer, bus, find };
+      limitBitmaps(session, scroll.current!, signal);
       bus.on("pagesinit", () => {
         // A PDF without /Lang must not inherit the Chinese UI's fallback font
         // metrics. PDFViewer applies the document's declared language after this event.
@@ -105,6 +108,35 @@ export function useReaderViewer(
       }
       if (doc) void doc.destroy();
     };
-  }, [libraryId, hash, attempt, scroll, pages]);
+  }, [libraryId, hash, attempt, scroll, pages, enabled]);
   return { book: book?.hash === hash ? book : undefined, sized: !!book && book === sizedBook, error };
+}
+
+// Keep the original rendering scale. Release only completed off-screen bitmaps
+// after scrolling settles. PDF.js redraws reset pages on demand.
+function limitBitmaps({viewer,bus}: ReaderBook, container: HTMLElement, signal: AbortSignal) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const trim = () => {
+    if (signal.aborted) return;
+    const bounds=container.getBoundingClientRect();
+    if (!bounds.height || !bounds.width) return;
+    const margin = document.hidden ? 0 : bounds.height * 0.8;
+    const selection=window.getSelection();
+    for (const page of viewer.getCachedPageViews()) {
+      if (!page.canvas || page.renderingState !== 3 || page.div.contains(document.activeElement)) continue;
+      const rect=page.div.getBoundingClientRect();
+      if (rect.bottom>=bounds.top-margin && rect.top<=bounds.bottom+margin) continue;
+      if (selection && !selection.isCollapsed && selection.containsNode(page.div,true)) continue;
+      page.reset();
+      page.pdfPage?.cleanup();
+    }
+  };
+  const schedule = () => {
+    clearTimeout(timer);
+    timer = setTimeout(trim, 380);
+  };
+  bus.on("pagerendered",schedule,{signal});
+  container.addEventListener("scroll",schedule,{passive:true,signal});
+  document.addEventListener("visibilitychange",schedule,{signal});
+  signal.addEventListener("abort",()=>clearTimeout(timer),{once:true});
 }
