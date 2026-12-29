@@ -57,7 +57,7 @@ import {
   openWorkspace,
   currentId,
   displayPatch, onLibraryChange,
-  readLibrary,
+  readView,
   bindWorkspaceWriter,
   resumeIndexing, syncLibraryFiles,
   listWorkspaces,
@@ -79,6 +79,23 @@ const nav = [
 ] as const;
 type Modal = "commands" | "search" | "settings" | null;
 const label = (e: unknown) => (e instanceof Error ? e.message : String(e));
+// Keep stable writer closures out of App's render scope. The first render
+// can otherwise retain the initial document set through the callback context.
+function useLibraryWriter(libraryId: string, setWs: (ws: Workspace) => void, notify: (message: string) => void) {
+  const write = useMemo(() => bindWorkspaceWriter(), [libraryId]);
+  return useCallback<Change>(
+    async (fn) => {
+      try {
+        const saved = await write(fn);
+        if (saved) setWs(saved);
+      } catch (e) {
+        notify("保存失败：" + label(e));
+        throw e;
+      }
+    },
+    [write, notify],
+  );
+}
 export default function App() {
   const [libraryId, setLibraryId] = useState("");
   const [interrupted, setInterrupted] = useState(
@@ -139,22 +156,29 @@ export default function App() {
   useEffect(() => {
     currentId()
       .then(async (id) => {
-        const v = await readLibrary(id);
+        const v = await readView(id);
         setLibraryId(id);
         setWs(v);
         setReady(true);
-        return resumeIndexing(setWs);
+        if (Object.values(v.files).some(file => file.indexing !== "ready")) return resumeIndexing(setWs);
       })
       .catch((e) => setFatal(label(e)));
   }, []);
   useEffect(() => {
     if (!libraryId) return;
     let active = true;
+    let running = false, pending = false;
     const refresh = () => {
-      void readLibrary(libraryId).then((value) => { if (active) setWs(value); })
-        .catch((e) => notify(label(e)));
+      if (running) { pending = true; return; }
+      running = true;
+      void readView(libraryId).then(value => { if (active && !pending) setWs(value); })
+        .catch(e => { if (active) notify(label(e)); })
+        .finally(() => {
+          running = false;
+          if (active && pending) { pending = false; refresh(); }
+        });
     };
-    const unsubscribe = onLibraryChange(libraryId, refresh,patch=>{if(active)setWs(ws=>ws?displayPatch(ws,patch):ws);});
+    const unsubscribe = onLibraryChange(libraryId, refresh,patch=>{if(running)pending=true; if(active)setWs(ws=>ws?displayPatch(ws,patch):ws);});
     window.addEventListener("focus", refresh);
     return () => { active = false; unsubscribe(); window.removeEventListener("focus", refresh); };
   }, [libraryId, notify]);
@@ -175,20 +199,8 @@ export default function App() {
       prior?.focus();
     };
   }, [modal, notify]);
-  const write = useMemo(() => bindWorkspaceWriter(), [libraryId]);
-  const change: Change = useCallback(
-    async (fn) => {
-      try {
-        const saved = await write(fn);
-        if (saved) setWs(saved);
-      } catch (e) {
-        notify("保存失败：" + label(e));
-        throw e;
-      }
-    },
-    [write, notify],
-  );
-  const mirror = useKnowledgeMirror(libraryId,readLibrary);
+  const change = useLibraryWriter(libraryId, setWs, notify);
+  const mirror = useKnowledgeMirror(libraryId,readView);
   const publications = usePublicationController(libraryId,ws,change,notify);
   // Run once on entry, not on every per-paper workspace update.
   useEffect(() => {
@@ -670,7 +682,7 @@ export default function App() {
                   <AtlasImport disabled={busy||settingsBusy} notify={notify} osu={ws.atlas?.osu}
                     onBusy={setSettingsBusy}
                     onDone={(id,fresh)=>{void dataAction(async()=>{
-                      const opened=await readLibrary(id);
+                      const opened=await readView(id);
                       if(fresh)for(const hash of Object.keys(opened.files))publications.imported(id,hash);
                       setWs(opened);
                       setLibraryId(id);

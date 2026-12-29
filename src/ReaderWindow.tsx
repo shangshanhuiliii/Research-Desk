@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Reader from "./Reader";
 import type { Change, Jump, Workspace } from "./model";
-import { modifyLibrary, displayPatch, onLibraryChange, readLibrary } from "./storage";
+import { modifyLibrary, displayPatch, onLibraryChange, readView } from "./storage";
 import { useAppTheme, useNotice, workspaceShortcut } from "./windowUi";
 
 function returnToDesk() {
@@ -48,7 +48,7 @@ export default function ReaderWindow({ route }: { route: URLSearchParams }) {
   useEffect(() => {
     let active = true;
     const refresh = () => {
-      void readLibrary(libraryId).then(
+      void readView(libraryId).then(
         (value) => { if (active) setWs(value); },
         (e: Error) => { if (active) setError(e.message); },
       );

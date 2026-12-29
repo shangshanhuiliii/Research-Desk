@@ -77,7 +77,7 @@ export async function savePositionDelta(lib:string,id:string,position:Position){
     const store=tx.objectStore("settings");
     const last=await read(store.get(key));
     if(last?.position.updated>position.updated)return false;
-    await read(store.put(patch,key));return true;
+    await read(store.put(patch,key));await bump(tx,lib);return true;
   });
   if(changed)notifyPatch(patch);
 }
@@ -93,10 +93,11 @@ export async function saveNoteBody(lib:string,id:string,expected:string,body:str
     const note={body,base:prior?.base??current.body,updated:Math.max(Date.now(),current.updated+1)};
     const row={lib,id,note};
     await read(store.put(row,key));
+    await bump(tx,lib);
     return row;
   });
   notifyPatch(data);
-  scheduleMirror(lib,readLibrary);
+  scheduleMirror(lib,readView);
 }
 
 function storageError(reason: unknown): Error {
@@ -112,9 +113,17 @@ function storageError(reason: unknown): Error {
 function connect() {
   if (!database) {
     database = new Promise<IDBDatabase>((resolve, reject) => {
-      const open = indexedDB.open("yandutai-workspaces", 1);
-      open.onupgradeneeded = () =>
-        stores.forEach((name) => open.result.createObjectStore(name));
+      const open = indexedDB.open("yandutai-workspaces", 2);
+      // Fence clients which can still commit without changing the revision.
+      let blocked = false;
+      open.onblocked = () => {
+        blocked = true;
+        reject(Error("请保存并关闭旧版研读台窗口，再刷新此页。"));
+      };
+      open.onupgradeneeded = () => {
+        for (const name of stores) if (!open.result.objectStoreNames.contains(name))
+          open.result.createObjectStore(name);
+      };
       open.onsuccess = () => {
         open.result.onversionchange = () => {
           open.result.close();
@@ -190,6 +199,33 @@ export function currentId(): Promise<string> {
   return selected;
 }
 
+// Only committed view objects may be reused. Draft edits and portable
+// snapshots always use their own copy. One transaction checks both stores.
+const views = new Map<string, { revision: string; ref: WeakRef<Workspace> }>();
+const revisionKey = (id: string) => ["workspace-revision", id];
+async function bump(tx: IDBTransaction, id: string) {
+  const revision = crypto.randomUUID();
+  await read(tx.objectStore("settings").put(revision, revisionKey(id)));
+  return revision;
+}
+function remember(id: string, revision: string, value: Workspace) {
+  views.set(id, {revision, ref: new WeakRef(value)});
+  return value;
+}
+
+export async function readView(id: string) {
+  const {revision, value} = await transaction(stores, "readonly", async tx => {
+    const revision: string = (await read(tx.objectStore("settings").get(revisionKey(id)))) ?? "initial";
+    const cached = views.get(id);
+    const hit = cached?.revision === revision ? cached.ref.deref() : undefined;
+    if (hit) return {revision, value: hit};
+    const raw: Workspace | undefined = await read(tx.objectStore("workspaces").get(id));
+    if (!raw) throw Error("找不到此文献库。");
+    return {revision, value: await overlay(tx, id, raw)};
+  });
+  return remember(id, revision, value);
+}
+
 export async function readLibrary(id: string) {
   return transaction(stores, "readonly", async (tx) => {
     const workspace: Workspace | undefined = await read(
@@ -201,17 +237,18 @@ export async function readLibrary(id: string) {
 }
 
 export async function modifyLibrary(id: string, change: (draft: Workspace) => void) {
-  const workspace = await transaction(stores, "readwrite", async (tx) => {
+  const {workspace,revision} = await transaction(stores, "readwrite", async (tx) => {
     const store = tx.objectStore("workspaces");
     const draft: Workspace | undefined = await read(store.get(id));
     if (!draft) throw new Error("找不到此文献库。");
     await overlay(tx,id,draft,true);
     change(draft);
     await read(store.put(draft, id));
-    return draft;
+    return {workspace: draft, revision: await bump(tx, id)};
   });
+  remember(id, revision, workspace);
   changes.postMessage(id);
-  scheduleMirror(id, readLibrary);
+  scheduleMirror(id, readView);
   return workspace;
 }
 
@@ -507,7 +544,7 @@ async function indexAttachment(id: string, file: Attachment, notify: Notify) {
 
 export async function resumeIndexing(notify: Notify) {
   const id = await currentId();
-  const workspace = await readLibrary(id);
+  const workspace = await readView(id);
   for (const file of Object.values(workspace.files)) {
     if (file.indexing !== "ready") await indexAttachment(id, file, notify);
   }

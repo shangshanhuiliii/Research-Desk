@@ -62,6 +62,8 @@ try{
         ws.files[h]={hash:h,texts:["x".repeat(2048)+i],pages:1,indexing:"ready",name:"paper.pdf"};
       }
       await s.modifyLibrary(id,d=>Object.assign(d,ws));
+      const firstView=await s.readView(id);
+      for(let i=0;i<20;i++) if(await s.readView(id)!==firstView)throw Error("unchanged view cloned");
       const times=[],noteTimes=[];
       const first=performance.now();
       await s.saveNoteBody(id,"note","","0");
@@ -90,7 +92,8 @@ try{
       window.writes=[];
     });
     assert.deepEqual(await page.evaluate(async()=>{
-      const state=await s.openWorkspace();
+      const state=await s.readView(id);
+      if (state!==await s.readView(id)) throw Error("unstable committed view");
       return [state.notes[0].body,state.reading.p0.y,state.papers[0].favorite];
     }),["30",0.3,true]);
   }

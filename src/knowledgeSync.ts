@@ -70,10 +70,15 @@ async function mirror(id:string,read:Read) {
   // Read the committed library *after* fetching the disk revision. An old tab
   // cannot publish stale React state, including after switching libraries.
   const saved = await request(id);
-  const value = await snapshot(id,await read(id));
+  const committed = await read(id);
+  const value = await snapshot(id,committed);
   const json = JSON.stringify(value);
   const digest = await crypto.subtle.digest("SHA-256",new TextEncoder().encode(json));
   const revision = Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("");
+  if (committed !== await read(id)) {
+    scheduleMirror(id, read);
+    return saved;
+  }
   if (saved.revision === revision) return saved;
   const updated=await request(id,JSON.stringify({revision:saved.revision,digest:revision,snapshot:value}));
   if(updated.revision!==revision)throw Error("服务回执与当前库快照不同，请重新同步。");
