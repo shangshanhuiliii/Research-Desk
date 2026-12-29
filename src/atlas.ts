@@ -1,6 +1,6 @@
 import Papa from "papaparse";
 import { emptyWorkspace, type AtlasPath, type Paper } from "./model";
-import { digest, addRestoredLibrary, modifyLibrary, listWorkspaces, readLibrary, switchWorkspace, verifyAndStoreFile } from "./storage";
+import { digest, addRestoredLibrary, modifyLibrary, listWorkspaces, readView, switchWorkspace, verifyAndStoreFile } from "./storage";
 import { diskPaperId, writeLocalPdf } from "./localFiles";
 import { readReading, writeReading, type ReadingDocs } from "./readingFiles";
 import { uniqueLabels } from "./organization";
@@ -109,7 +109,7 @@ async function analysisFor(files: Map<string,File>, row: Row) {
 const key = (fingerprint:string) => "ydt-atlas-pending-" + fingerprint;
 async function imported(fingerprint: string) {
   for (const {id} of await listWorkspaces()) {
-    const {atlas} = await readLibrary(id);
+    const {atlas} = await readView(id);
     if (atlas?.complete && atlas.fingerprint === fingerprint) return id;
   }
 }

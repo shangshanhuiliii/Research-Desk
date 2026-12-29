@@ -1,3 +1,4 @@
+import { withPaperText } from "./pageText";
 import type { Paper, Workspace } from "./model";
 
 async function callLocalAi(path: string, signal?: AbortSignal, body?: unknown) {
@@ -90,7 +91,7 @@ export async function generateSummary(
 ): Promise<string> {
   const result = await callLocalAi("summary", signal, {
     model,
-    material: paperMaterial(paper, ws),
+    material: paperMaterial(paper, await withPaperText(ws, paper.files)),
   });
   if (typeof result?.summary !== "string" || !result.summary.trim()) {
     throw new Error("本机模型没有返回可用的总结。");

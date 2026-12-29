@@ -1,3 +1,4 @@
+import { withPaperText } from "./pageText";
 import type { Workspace, Paper } from "./model";
 import { rankPapers, searchDataset, unitVector, type SearchSource } from "./ragRanking";
 import { listEmbeddingModels, embedTexts } from "./ragApi";
@@ -186,7 +187,8 @@ export async function retrieve(ws:Workspace,ids:string[],question:string,options
     if (!paper) continue;
     if (pools.size && pools.size % 12 === 0) await new Promise(resolve=>setTimeout(resolve,0));
     signal?.throwIfAborted();
-    pools.set(id,collect(ws,paper,options,ideas));
+    const source = options.sources.pdf ? await withPaperText(ws, options.hash ? [options.hash] : paper.files) : ws;
+    pools.set(id,collect(source,paper,options,ideas));
   }
   const pool = [...pools.values()].flat();
   if (!pool.length) return [];

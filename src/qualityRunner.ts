@@ -1,3 +1,4 @@
+import { withText } from "./pageText";
 import {bucket,path,reviewKey,applyDecisions} from "./reviewDecisions";
 import {PDFWorker} from "pdfjs-dist";
 import {analysisApi,type Receipt} from "./analysisClient";
@@ -72,7 +73,7 @@ async function keepReviewed(cache:Cache,key:string,row:Finding) {
 // At most one PDF + its page index is in flight. An explicit scan verifies
 // the file, while the post-batch check can reuse the just-validated version.
 async function source(lib:string,ws:Workspace,id:string,hash:string,full:boolean,signal:AbortSignal,worker:()=>PDFWorker) {
-  const file=ws.files[hash];
+  const file=await withText(ws.files[hash],false);
   const indexed=file.indexing==="ready" && file.texts.length===file.pages;
   if (indexed && !full) return {pages:file.texts,front:file.texts.slice(0,3)};
   const blob=await localPdfBytes(lib,await diskPaperId(id),hash,file.name)

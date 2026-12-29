@@ -1,3 +1,4 @@
+import { withText } from "./pageText";
 import type {Paper,Workspace} from "./model";
 import type {Evidence} from "./assistantEngine";
 import type {Turn} from "./assistantData";
@@ -115,7 +116,7 @@ async function collect(ws:Workspace,library:string,p:Paper,n:number,terms:string
   plan:ReportPlan,ideas:Ideas){
   const {sources,fullReading}=plan;
   const hash=atlasHash(p,ws);
-  const file=ws.files[hash];
+  const file=sources.pdf ? await withText(ws.files[hash],false) : ws.files[hash];
   const folder=await diskPaperId(p.id);
   const filename=files.get(folder+"/"+hash);
   const pdf=filename?"../"+folder+"/"+encodeURIComponent(filename).replaceAll("(","%28").replaceAll(")","%29"):"";

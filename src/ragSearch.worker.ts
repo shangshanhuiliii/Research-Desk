@@ -1,3 +1,4 @@
+import { withText } from "./pageText";
 import type { Paper, Workspace } from "./model";
 import { embedTexts, type EmbeddingModel } from "./ragApi";
 import { rankPapers, searchDataset, unitVector, type RankedPaper, type SearchSource } from "./ragRanking";
@@ -112,10 +113,19 @@ async function query(next: Extract<WorkerTask, {kind:"query"}>) {
   }
 }
 
+let ready = Promise.resolve();
+async function start(data: Extract<WorkerTask,{kind:"start"}>) {
+  // Loading is confined to this disposable search worker.
+  const hashes=Object.keys(data.files);
+  for (let i=0;i<hashes.length;i+=8) await Promise.all(hashes.slice(i,i+8).map(async h=>{
+    data.files[h]=await withText(data.files[h],false);
+  }));
+  sources = searchDataset(data.papers, data.files);
+  model = data.model;
+  if (model) void buildIndex(data.library, model);
+}
 endpoint.onmessage = ({data}) => {
   if (data.kind === "start") {
-    sources = searchDataset(data.papers, data.files);
-    model = data.model;
-    if (model) void buildIndex(data.library, model);
-  } else void query(data);
+    ready = start(data).catch(()=>{ indexError="读取本机正文失败，请检查文献库索引。"; });
+  } else void ready.then(()=>query(data));
 };

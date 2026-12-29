@@ -54,7 +54,6 @@ import {
 } from "./model";
 import {
   importFiles,
-  openWorkspace,
   currentId,
   displayPatch, onLibraryChange,
   readView,
@@ -64,6 +63,7 @@ import {
   switchWorkspace,
 } from "./storage";
 import { exportBackup, restoreBackup, restoreDirectory, pickBackupFolder } from "./backup";
+import { usePageSearch } from "./usePageSearch";
 import { locate, readingLabel } from "./search";
 
 const nav = [
@@ -110,6 +110,7 @@ export default function App() {
   }, []);
   const [ws, setWs] = useState<Workspace>(emptyWorkspace),
     [ready, setReady] = useState(false),
+    [migration, setMigration] = useState(""),
     [fatal, setFatal] = useState("");
   const [reportId,openReport]=useState<string>();
   const [aiStart,startAI] = useState<{library:string; ids:string[]; question?:string; context?:string; key:number}>();
@@ -148,7 +149,7 @@ export default function App() {
   const contentRef = useRef<HTMLDivElement>(null);
   const sync = useCallback(async () => {
     try {
-      setWs(await openWorkspace());
+      setWs(await readView(await currentId()));
     } catch (e) {
       notify(label(e));
     }
@@ -156,7 +157,10 @@ export default function App() {
   useEffect(() => {
     currentId()
       .then(async (id) => {
-        const v = await readView(id);
+        const v = await readView(id, message => {
+          if (message.startsWith("索引分离未完成")) notify(message);
+          else setMigration(message);
+        });
         setLibraryId(id);
         setWs(v);
         setReady(true);
@@ -417,11 +421,12 @@ export default function App() {
     { name: "新建笔记", icon: NotebookPen, run: newNote },
     { name: "设置与备份", icon: Settings, run: () => show("settings") },
   ].filter((c) => c.name.includes(term));
+  const pagesFound = usePageSearch(ws,modal==="search" ? term : "");
   const searchResults =
     modal === "search"
       ? ws.papers
           .filter((p) => !p.inbox)
-          .map((p) => ({ p, ...locate(ws, p, term) }))
+          .map((p) => ({ p, ...locate(ws, p, term, pagesFound.hits?.get(p.id)) }))
           .filter((r) => r.matches)
           .sort((a, b) => b.rank - a.rank || b.p.added - a.p.added)
           .slice(0, 24)
@@ -625,6 +630,7 @@ export default function App() {
             <main className="page">
               <h1>{fatal ? "打开本地库失败" : "正在打开本地文献库…"}</h1>
               {fatal && <p>{fatal}</p>}
+              {!fatal && migration && <p role="status">{migration}</p>}
             </main>
           ) : (
             <PublicationContext.Provider value={publications}>
@@ -910,6 +916,7 @@ export default function App() {
                     ))
                   ) : (
                     <>
+                      {pagesFound.status && <p role="status">{pagesFound.status}</p>}
                       {searchResults.map(({ p, hits, readingHits }) => (
                         <button
                           key={p.id}
@@ -972,7 +979,7 @@ export default function App() {
                         Object.values(ws.files).some(
                           (f) => f.indexing === "pending",
                         ) && <p>部分正文仍在建立索引。</p>}
-                      {!(
+                      {!pagesFound.status && !(
                         searchResults.length +
                         searchProjects.length +
                         searchNotes.length

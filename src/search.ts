@@ -54,21 +54,11 @@ export function locate(
   ws: Workspace,
   paper: Paper,
   query: string,
+  extra?: Hit[],
 ): { matches: boolean; hits: Hit[]; readingHits: ReadingHit[]; rank: number } {
   const words = tokens(query);
   if (!words.length) return { matches: true, hits: [], readingHits: [], rank: 0 };
-  const meta = [
-    paper.title,
-    paper.authors,
-    paper.year,
-    paper.abstract,
-    paper.manualSummary,
-    paper.aiSummary?.text,
-    paper.category,
-    ...paper.tags,
-  ]
-    .join(" ")
-    .toLocaleLowerCase();
+  const meta = metadata(paper);
   const hits: Hit[] = [];
   let matches = words.every((word) => meta.includes(word));
   const title = paper.title.toLocaleLowerCase();
@@ -83,24 +73,10 @@ export function locate(
   for (const hash of paper.files) {
     const attachment = ws.files[hash];
     if (!attachment) continue;
-    for (let i = 0; i < attachment.texts.length; i++) {
-      const original = attachment.texts[i] || "";
-      const content = original.toLocaleLowerCase();
-      if (!words.every((word) => meta.includes(word) || content.includes(word)))
-        continue;
-      const inText = words.filter((word) => content.includes(word));
-      if (!inText.length) continue;
-      matches = true;
-      const word = inText[0],
-        at = content.indexOf(word);
-      hits.push({
-        hash,
-        page: i + 1,
-        snippet: original.slice(Math.max(0, at - 35), at + 95),
-        quote: original.slice(at, at + word.length),
-      });
-    }
+    appendPageHits(hits, attachment.texts, hash, words, meta);
   }
+  if (extra) for (const hit of extra) hits.push(hit);
+  if (hits.length) matches = true;
   const readingHits: ReadingHit[] = [];
   for (const chapter of readingChapters(paper)) {
     const content = chapter.snippet.toLocaleLowerCase();
@@ -111,4 +87,38 @@ export function locate(
     readingHits.push({ ...chapter, snippet: chapter.snippet.slice(Math.max(0, at - 35), at + 95) });
   }
   return { matches: matches || readingHits.length > 0, hits, readingHits, rank };
+}
+
+export function metadata(paper: Paper) {
+  return [
+    paper.title,
+    paper.authors,
+    paper.year,
+    paper.abstract,
+    paper.manualSummary,
+    paper.aiSummary?.text,
+    paper.category,
+    ...paper.tags,
+  ]
+    .join(" ")
+    .toLocaleLowerCase();
+}
+
+export function appendPageHits(hits: Hit[], texts: string[], hash: string, words: string[], meta: string) {
+    for (let i = 0; i < texts.length; i++) {
+      const original = texts[i] || "";
+      const content = original.toLocaleLowerCase();
+      if (!words.every((word) => meta.includes(word) || content.includes(word)))
+        continue;
+      const inText = words.filter((word) => content.includes(word));
+      if (!inText.length) continue;
+      const word = inText[0],
+        at = content.indexOf(word);
+      hits.push({
+        hash,
+        page: i + 1,
+        snippet: original.slice(Math.max(0, at - 35), at + 95),
+        quote: original.slice(at, at + word.length),
+      });
+    }
 }

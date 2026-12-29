@@ -67,7 +67,7 @@ export function localSource(ws: Workspace, paperId: string, hash: string) {
   const paper = ws.papers.find(p => p.id === paperId);
   return {
     title: paper?.files.length === 1 ? paper.title.slice(0,400) : "",
-    firstPage: (ws.files[hash]?.texts?.[0] || "").slice(0,1000),
+    firstPage: (ws.files[hash]?.pageIndex?.front || ws.files[hash]?.texts?.[0] || "").slice(0,1000),
   };
 }
 

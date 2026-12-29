@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { pageImages, pagedText, type Prepared } from "./analysisInput";
+import { pageImages, checkedText, type Prepared } from "./analysisInput";
 
 // Only mount the inspected paper. Rendering hundreds of hidden copies of the
 // text or caching a batch of page bitmaps can exhaust the tab's memory.
@@ -8,6 +8,14 @@ export default function AnalysisMaterial({library,hash,item}:{
 }) {
   const [images,setImages]=useState<Awaited<ReturnType<typeof pageImages>>>([]);
   const [error,setError]=useState("");
+  const [text,setText]=useState("");
+  useEffect(()=>{
+    let active=true;
+    setText("");
+    if(item.texts || item.indexFile) checkedText(item,library,hash).then(t=>{if(active)setText(t);},
+      ()=>{if(active)setText("正文读取失败，请重新预览。");});
+    return ()=>{active=false;};
+  },[item,library,hash]);
   const pages=item.plan.imagePages;
   useEffect(()=>{
     if(!pages)return;
@@ -23,6 +31,6 @@ export default function AnalysisMaterial({library,hash,item}:{
         <img src={image.url} alt={"随全文发送的第 "+image.page+" 页"}/>
         <figcaption>第 {image.page} 页</figcaption>
       </figure>)}</div>)}
-    {item.texts && <pre>{pagedText(item.texts)}</pre>}
+    {text && <pre>{text}</pre>}
   </div>;
 }

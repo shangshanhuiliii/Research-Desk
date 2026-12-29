@@ -16,7 +16,7 @@ export function originalAbstract(paper: Paper, ws: Workspace): string {
   if (!abstractIssue(original)) return original;
   for (const key of paper.files) {
     const pages = ws.files[key]?.texts;
-    const text = pages && extractAbstract(pages);
+    const text = ws.files[key]?.pageIndex?.abstract ?? (pages && extractAbstract(pages));
     if (text) return text;
   }
   // The metadata field is editable. Leave unrecognized user text intact.

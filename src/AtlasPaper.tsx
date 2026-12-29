@@ -212,7 +212,7 @@ function PaperDetail({
   // A handbook page is not a PDF page. Jump only to an explicit PDF page or
   // a detected abstract. Other hints stay visible for manual checking.
   const explicit = Number(/PDF\s*第?\s*(\d+)(?:\s*[–\-—至]\s*\d+)?\s*页/i.exec(location)?.[1]);
-  const abstractIndex = file?.texts.slice(0,3).findIndex(t => /(?:^|\n)\s*(?:abstract\b|摘\s*要)/i.test(t)) ?? -1;
+  const abstractIndex = file?.pageIndex?.abstractIndex ?? file?.texts.slice(0,3).findIndex(t => /(?:^|\n)\s*(?:abstract\b|摘\s*要)/i.test(t)) ?? -1;
   const sourcePage = file && explicit >= 1 && explicit <= file.pages ? explicit
     : /摘要/.test(location) && abstractIndex >= 0 ? abstractIndex + 1 : undefined;
   const evidence = <>

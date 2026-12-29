@@ -33,7 +33,7 @@ export function useIdeaSearch(ws: Workspace, papers: Paper[], query: string, ena
     // reading-state save clones the workspace but doesn't invalidate a search.
     return JSON.stringify(ws.papers.filter((p) => !p.inbox).map((p) => [
       p.id, p.title, p.authors, p.year, p.abstract, p.tags, p.category, p.manualSummary, p.aiSummary?.text,
-      p.files.map((hash) => [hash, ws.files[hash]?.texts.length, ws.files[hash]?.indexing, p.readings?.[hash]?.revision]),
+      p.files.map((hash) => [hash, ws.files[hash]?.pageIndex?.version ?? ws.files[hash]?.texts.length, ws.files[hash]?.indexing, p.readings?.[hash]?.revision]),
     ]));
   }, [ws.files, ws.papers, enabled]);
 

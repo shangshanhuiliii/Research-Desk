@@ -15,10 +15,10 @@ type Task = {
 // bibliography or a reading for a DOI. Strings from the first page stay local.
 function taskFor(p:Paper, file:Attachment, previous?:Publication): Task {
   const hash = file.hash;
-  const front = file.texts[0] || "";
+  const front = file.pageIndex?.front || file.texts[0] || "";
   const hand = hash === p.atlas?.SHA256 ? p.atlas : undefined;
   const arxiv = previous?.arxiv || file.arxiv || arxivId(previous?.original || hand?.原文入口)
-    || frontArxiv(front.split("\n")) || filenameArxiv(file.name);
+    || (file.pageIndex?.arxiv ?? frontArxiv(front.split("\n"))) || filenameArxiv(file.name);
   const header = front.split(/\b(?:abstract|introduction|references)\b|摘要|参考文献/i,1)[0].slice(0,1200);
   const doi = previous?.doi || file.doi ||
     /(?:^|\n)\s*(?:DOI\s*:\s*|https?:\/\/(?:dx\.)?doi\.org\/)(10\.\d{4,9}\/[^\s<>"?#]+)/i.exec(header)?.[1]?.replace(/[.,;]$/,"") || "";

@@ -1,3 +1,4 @@
+import { usePageSearch } from "./usePageSearch";
 import { Pager, usePageRange } from "./PageRange";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -194,20 +195,21 @@ export default function Library({
     [papers, onlyFavorites, onlyRecent, ws.reading, status, categoryFilter, tagFilter, tagTerms],
   );
   const idea = useIdeaSearch(ws, candidates, ideaQuery, visible && ideaMode);
+  const pagesFound = usePageSearch(ws,visible && !ideaMode ? query : "");
   const rows = useMemo(() => {
     if (ideaMode && ideaQuery) {
       return idea.rows.map(({ paper, hits, readingHits }) => ({ p: paper, hits, readingHits }));
     }
     const searchTerm = ideaMode ? "" : query;
     return candidates
-        .map((p) => ({ p, initial: titleInitial(p.title), ...locate(ws, p, searchTerm) }))
+        .map((p) => ({ p, initial: titleInitial(p.title), ...locate(ws, p, searchTerm, pagesFound.hits?.get(p.id)) }))
         .filter((r) => r.matches)
         .sort((a, b) => {
           if (onlyRecent) return (ws.reading[b.p.id]?.updated ?? 0) - (ws.reading[a.p.id]?.updated ?? 0);
           const priority = sort === "最近添加" ? b.p.added - a.p.added : sort === "自动" ? b.rank - a.rank : 0;
           return priority || titleCollator.compare(a.initial, b.initial) || titleCollator.compare(a.p.title, b.p.title);
         });
-  }, [ideaMode, ideaQuery, idea.rows, candidates, ws, query, sort, onlyRecent]);
+  }, [ideaMode, ideaQuery, idea.rows, candidates, ws, query, sort, onlyRecent, pagesFound.hits]);
   // Selection is a snapshot. Narrowing the results drops hidden papers and
   // widening the search later never adds papers to an existing selection.
   const checked = useMemo(() => new Set(selection), [selection]);
@@ -276,7 +278,7 @@ export default function Library({
     }
   };
   function renderHits(paper: Paper, hits: Hit[], readingHits: ReadingHit[]) {
-    if (ideaMode && !readingHits.length && !paper.files.some((h) => ws.files[h]?.texts.some((t) => t.trim()))) {
+    if (ideaMode && !readingHits.length && !paper.files.some((h) => ws.files[h]?.pageIndex?.hasText || ws.files[h]?.texts.some((t) => t.trim()))) {
       return <p className="rag-no-text">{paper.files.some((h) => ws.files[h]?.indexing === "pending") ? "正在提取正文" : "暂无可检索正文"}</p>;
     }
     return (
@@ -327,7 +329,7 @@ export default function Library({
             {onlyFavorites ? "我的收藏" : onlyRecent ? "最近阅读" : "文献库"}
           </h1>
           <p>
-            {rows.length} 篇文献
+            {rows.length} 篇文献{pagesFound.status && <span role="status"> · {pagesFound.status}</span>}
             {!ideaMode && includeInbox && inboxCount > 0 ? " · 含收集箱" : ""}
           </p>
         </div>

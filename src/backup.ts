@@ -54,7 +54,7 @@ function validateWorkspace(raw: unknown): Workspace {
         typeof file.name === "string" &&
         Number.isSafeInteger(file.pages) &&
         file.pages >= 1 &&
-        strings(file.texts) &&
+        file.pageIndex === undefined && strings(file.texts) &&
         file.texts.length <= file.pages &&
         ["pending", "ready", "error"].includes(file.indexing) &&
         optionalText(file.error),

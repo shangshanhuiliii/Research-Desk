@@ -1,3 +1,5 @@
+import { read, storageError, stores, transaction } from "./workspaceDb";
+import { detachPages, restorePages, stageLegacy } from "./pageText";
 import { filenameArxiv } from "./arxiv.mjs";
 import { scheduleMirror } from "./knowledgeSync";
 import type { Companion } from "./companionNotes";
@@ -15,8 +17,6 @@ import {
 type Notify = (workspace: Workspace) => void;
 type Library = { id: string; name: string };
 type Registry = { active: string; libraries: Library[] };
-const stores = ["workspaces", "settings"];
-let database: Promise<IDBDatabase> | undefined;
 let selected: Promise<string> | undefined;
 const changes = new BroadcastChannel("yandutai-workspace-changes");
 
@@ -100,81 +100,6 @@ export async function saveNoteBody(lib:string,id:string,expected:string,body:str
   scheduleMirror(lib,readView);
 }
 
-function storageError(reason: unknown): Error {
-  if (reason instanceof DOMException && reason.name === "QuotaExceededError") {
-    return new Error(
-      "浏览器存储空间不足。请释放设备空间后重试，已有文献仍保留。",
-    );
-  }
-  if (reason instanceof Error) return reason;
-  return new Error("本机存储操作失败，请重试。");
-}
-
-function connect() {
-  if (!database) {
-    database = new Promise<IDBDatabase>((resolve, reject) => {
-      const open = indexedDB.open("yandutai-workspaces", 2);
-      // Fence clients which can still commit without changing the revision.
-      let blocked = false;
-      open.onblocked = () => {
-        blocked = true;
-        reject(Error("请保存并关闭旧版研读台窗口，再刷新此页。"));
-      };
-      open.onupgradeneeded = () => {
-        for (const name of stores) if (!open.result.objectStoreNames.contains(name))
-          open.result.createObjectStore(name);
-      };
-      open.onsuccess = () => {
-        open.result.onversionchange = () => {
-          open.result.close();
-          database = undefined;
-        };
-        resolve(open.result);
-      };
-      open.onerror = () => reject(storageError(open.error));
-    }).catch((error) => {
-      database = undefined;
-      throw error;
-    });
-  }
-  return database;
-}
-
-function read<T>(request: IDBRequest<T>) {
-  return new Promise<T>((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(storageError(request.error));
-  });
-}
-
-async function transaction<T>(
-  names: string[],
-  mode: IDBTransactionMode,
-  action: (tx: IDBTransaction) => Promise<T>,
-) {
-  const db = await connect();
-  const tx = db.transaction(names, mode);
-  const done = new Promise<void>((resolve, reject) => {
-    tx.oncomplete = () => resolve();
-    tx.onabort = () =>
-      reject(storageError(tx.error ?? new Error("本机保存已中止。")));
-  });
-  // An IDB request can fail before its transaction's abort event is delivered.
-  void done.catch(() => {});
-  try {
-    const result = await action(tx);
-    await done;
-    return result;
-  } catch (error) {
-    try {
-      tx.abort();
-    } catch {
-      /* Already finished. */
-    }
-    throw storageError(error);
-  }
-}
-
 export function currentId(): Promise<string> {
   if (!selected)
     selected = transaction(stores, "readwrite", async (tx) => {
@@ -213,17 +138,41 @@ function remember(id: string, revision: string, value: Workspace) {
   return value;
 }
 
-export async function readView(id: string) {
-  const {revision, value} = await transaction(stores, "readonly", async tx => {
-    const revision: string = (await read(tx.objectStore("settings").get(revisionKey(id)))) ?? "initial";
+export async function readView(id: string, report?:(s:string)=>void): Promise<Workspace> {
+  const current = async (tx:IDBTransaction):Promise<string> =>
+    (await read(tx.objectStore("settings").get(revisionKey(id)))) ?? "initial";
+  const {revision,value,hit} = await transaction(stores, "readonly", async tx => {
+    const revision = await current(tx);
     const cached = views.get(id);
     const hit = cached?.revision === revision ? cached.ref.deref() : undefined;
-    if (hit) return {revision, value: hit};
+    if (hit) return {revision, value: hit, hit:true};
     const raw: Workspace | undefined = await read(tx.objectStore("workspaces").get(id));
     if (!raw) throw Error("找不到此文献库。");
-    return {revision, value: await overlay(tx, id, raw)};
+    // Overlay validated deltas now. Only consume them after rechecking this revision.
+    return {revision, value: await overlay(tx,id,raw), hit:false};
   });
-  return remember(id, revision, value);
+  if (hit) return value;
+  if (!Object.values(value.files).some(f=>!f.pageIndex && f.indexing==="ready" && f.texts.length))
+    return remember(id,revision,value);
+  try {
+    const staged = await stageLegacy(id,value,report);
+    if (!staged) return remember(id,revision,value);
+    const stamp = await transaction(stores,"readwrite",async tx=>{
+      // Another tab may have edited, patched, or already migrated the library.
+      if (revision!==await current(tx)) return;
+      await read(tx.objectStore("workspaces").put(staged,id));
+      await read(tx.objectStore("settings").delete(patches(id)));
+      return bump(tx,id);
+    });
+    if (!stamp) return readView(id,report);
+    changes.postMessage(id);
+    return remember(id,stamp,staged);
+  } catch (e) {
+    // Fail open on the original snapshot. No in-memory draft is persisted
+    // on a quota or verification failure. A fresh open will try to resume.
+    report?.("索引分离未完成，保留原库。"+storageError(e).message);
+    return value;
+  }
 }
 
 export async function readLibrary(id: string) {
@@ -232,6 +181,7 @@ export async function readLibrary(id: string) {
       tx.objectStore("workspaces").get(id),
     );
     if (!workspace) throw new Error("找不到此文献库。");
+    await restorePages(tx, id, workspace);
     return overlay(tx,id,workspace);
   });
 }
@@ -243,6 +193,7 @@ export async function modifyLibrary(id: string, change: (draft: Workspace) => vo
     if (!draft) throw new Error("找不到此文献库。");
     await overlay(tx,id,draft,true);
     change(draft);
+    await detachPages(tx, id, draft);
     await read(store.put(draft, id));
     return {workspace: draft, revision: await bump(tx, id)};
   });
@@ -296,15 +247,12 @@ export async function listWorkspaces() {
 
 export async function switchWorkspace(id: string) {
   await currentId();
-  const workspace = await transaction(stores, "readwrite", async (tx) => {
+  const workspace = await readView(id);
+  await transaction(["settings"], "readwrite", async tx => {
     const settings = tx.objectStore("settings");
     const registry: Registry = await read(settings.get("registry"));
-    const workspace: Workspace | undefined = await read(
-      tx.objectStore("workspaces").get(id),
-    );
-    if (!workspace) throw new Error("该文献库不存在。");
+    if (!registry.libraries.some(l => l.id === id)) throw Error("该文献库不存在。");
     await read(settings.put({ ...registry, active: id }, "registry"));
-    return overlay(tx,id,workspace);
   });
   selected = Promise.resolve(id);
   return workspace;
@@ -321,6 +269,7 @@ export async function addRestoredLibrary(
     const registry: Registry = await read(settings.get("registry"));
     registry.active = id;
     registry.libraries.push({ id, name });
+    await detachPages(tx, id, workspace);
     await read(tx.objectStore("workspaces").add(workspace, id));
     await read(settings.put(registry, "registry"));
   });
@@ -366,7 +315,7 @@ export async function getLibraryFile(id: string, hash: string): Promise<Blob> {
     if (!(error instanceof DOMException && error.name === "NotFoundError"))
       throw storageError(error);
   }
-  const address = await attachmentAddress(id, await readLibrary(id), hash);
+  const address = await attachmentAddress(id, await readView(id), hash);
   const file = address && await readLocalPdf(...address).catch(() => null);
   if (file && (await digest(file)) === hash) return file;
   throw new Error("此设备缺少可用的原 PDF。请选择相同文件重新关联。");
@@ -407,7 +356,7 @@ export async function verifyAndStoreFile(id: string, hash: string, file: Blob) {
 
 export async function repairFile(id: string, hash: string, file: Blob) {
   await verifyAndStoreFile(id, hash, file);
-  const address = await attachmentAddress(id, await readLibrary(id), hash);
+  const address = await attachmentAddress(id, await readView(id), hash);
   if (!address) return true;
   return writeLocalPdf(...address, file).then(() => true, () => false);
 }
@@ -422,7 +371,7 @@ export async function syncLibraryFiles(libraryId?: string, verify=false): Promis
     await previous?.catch(() => {});
     const present = await listLocalPdfs(id);
     if (!present) return null;
-    const workspace = await readLibrary(id);
+    const workspace = await readView(id);
     const byHash = new Map<string, typeof present>();
     for (const entry of present) {
       const locations = byHash.get(entry.hash) || [];
@@ -512,7 +461,7 @@ async function indexAttachment(id: string, file: Attachment, notify: Notify) {
         }
         const workspace = await modifyLibrary(id, (draft) => {
           const attachment = draft.files[file.hash];
-          if (!attachment) return;
+          if (!attachment || attachment.indexing === "ready") return;
           texts.forEach((text, index) => {
             attachment.texts[first - 1 + index] = text;
           });
@@ -568,7 +517,7 @@ export async function importFiles(
       const hash = await digest(file);
       const companion = companions?.get(file);
       if (companions && companion?.hash !== hash) throw Error("PDF 已变化，请重新选择文件夹核对。");
-      const previous = await readLibrary(id);
+      const previous = await readView(id);
       const exists = !!previous.files[hash];
       const supplied = companion?.arxiv || filenameArxiv(file.name);
       const patchId = exists && supplied && !previous.files[hash].arxiv && !previous.files[hash].publication?.arxiv;

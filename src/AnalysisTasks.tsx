@@ -777,7 +777,7 @@ export default function AnalysisTasks({ libraryId, ws, ids, onClose, change, not
                     {item.plan.imagePages && " · 第 "+item.plan.imagePages.join("、")+" 页"}
                   </small>
                   {item.plan.arxiv && <small>https://arxiv.org/pdf/{item.plan.arxiv}</small>}
-                  {item.texts && <button aria-expanded={expanded===hash}
+                  {(item.texts || item.indexFile) && <button aria-expanded={expanded===hash}
                     onClick={()=>setExpanded(expanded===hash?"":hash)}>{expanded===hash?"收起材料":"核对发送材料"}</button>}
                   {expanded===hash && <AnalysisMaterial library={libraryId} hash={hash} item={item}/>}
                 </div>}

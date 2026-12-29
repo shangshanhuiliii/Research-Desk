@@ -1,3 +1,4 @@
+import { withText } from "./pageText";
 import type { Attachment } from "./model";
 import { arxivId } from "./arxiv.mjs";
 import { digest, getLibraryFile } from "./storage";
@@ -20,6 +21,7 @@ export type Prepared = {
   chars?: number;
   // Keep the existing immutable index, not a second copy of every paper.
   texts?: string[];
+  indexFile?: Attachment;
 };
 
 export function pagedText(texts:string[]) {
@@ -74,6 +76,8 @@ function keyPages(texts:string[], weakPages:number[]) {
 // A manual selection is strict. Only auto may change material before confirmation.
 export async function prepareInput(file:Attachment, choice:InputChoice):Promise<Prepared | {skip:string}> {
   if(choice==="pdf")return {plan:{inputKind:"pdf"},why:"按指定方式发送原文件"};
+  const indexed = file.pageIndex ? file : undefined;
+  file=await withText(file,false);
   if(choice==="arxiv"){
     const arxiv=pinnedArxiv(file);
     return arxiv ? {plan:{inputKind:"arxiv",arxiv},why:"按首页版本标记读取公开原文"}
@@ -96,7 +100,7 @@ export async function prepareInput(file:Attachment, choice:InputChoice):Promise<
   if(text.length>1_000_000)return fallback("逐页文字超过 100 万字符，未截断");
   const plan:InputPlan={inputKind:illustrated?"illustrated":"text",inputHash:await digest(new Blob([text]))};
   if(illustrated)plan.imagePages=choice==="illustrated"?keyPages(texts,poor):poor;
-  return {plan,texts,chars:text.length,why:poor.length?"补充文字稀少或异常的页面":illustrated?"按图表标题、方法、结果和消融选页":"各页均有可用文字"};
+  return {plan,...(indexed?{indexFile:indexed}:{texts}),chars:text.length,why:poor.length?"补充文字稀少或异常的页面":illustrated?"按图表标题、方法、结果和消融选页":"各页均有可用文字"};
 }
 
 export async function pageImages(library:string,hash:string,numbers:number[]) {
@@ -122,10 +126,17 @@ export async function pageImages(library:string,hash:string,numbers:number[]) {
 }
 
 export async function inputPayload(library:string,hash:string,prepared:Prepared) {
-  const {plan,texts}=prepared;
+  const {plan}=prepared;
   if(plan.inputKind==="pdf")return getLibraryFile(library,hash);
   if(plan.inputKind==="arxiv")return {arxiv:plan.arxiv};
-  const text=pagedText(texts!);
-  if(await digest(new Blob([text]))!==plan.inputHash)throw Error("预览后文字已变化，请重新预览。");
+  const text=await checkedText(prepared, library, hash);
   return {text,...(plan.imagePages && {images:await pageImages(library,hash,plan.imagePages)})};
+}
+
+export async function checkedText(prepared:Prepared,library:string,hash:string) {
+  const {plan,indexFile}=prepared;
+  if(indexFile && (indexFile.pageIndex?.library!==library || indexFile.hash!==hash)) throw Error('预览版本已变化。');
+  const text=pagedText(indexFile ? (await withText(indexFile,false)).texts : prepared.texts!);
+  if(await digest(new Blob([text]))!==plan.inputHash)throw Error("预览后文字已变化，请重新预览。");
+  return text;
 }

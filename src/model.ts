@@ -31,6 +31,11 @@ export interface Attachment {
   name: string;
   pages: number;
   texts: string[];
+  /** Ready immutable pages in this origin. Portable exports inline them. */
+  pageIndex?: {
+    library: string; version: string; hasText: boolean;
+    front: string; arxiv: string; abstract: string; abstractIndex: number;
+  };
   indexing: "pending" | "ready" | "error";
   error?: string;
 }
