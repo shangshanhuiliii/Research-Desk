@@ -171,11 +171,13 @@ try {
   assert.equal(calls,0);
   await button("预览发送内容").click();
   await button("确认发送 3 份").click();
+  // This scenario pauses an in-flight request, not an unstarted queue.
+  for(let i=0; !release && i<200; i++) await page.waitForTimeout(50);
+  assert.ok(release, "mock request did not start");
   await button("暂停队列").click();
   assert.ok(await all.isDisabled());
   assert.ok(await paper(0).isDisabled());
   assert.ok(await button("仅选 Example 1").isDisabled());
-  for(let i=0; !release && i<50; i++) await page.waitForTimeout(50);
   assert.equal(calls,1);
   release();
   await page.getByText(/队列已暂停。已保存 1 篇/).waitFor();

@@ -55,7 +55,7 @@ function validate(action,opt) {
 
 function decode(row) {
   const result = {...row};
-  for (const k of ["tags","suggestedTags","publication"]) if (row[k]) result[k] = JSON.parse(row[k]);
+  for (const k of ["tags","suggestedTags","publication","titleAliases"]) if (row[k]) result[k] = JSON.parse(row[k]);
   for (const k of ["categorySuggested","primaryVersion"]) if (k in row) result[k] = !!row[k];
   return result;
 }
@@ -104,7 +104,13 @@ export function query(db,action,opt) {
   }
   if (action === "issues" || action === "duplicates")
     return {...scope,...rowsPage(groups(action),offset,limit)};
-  const hasProfiles=all("PRAGMA table_info(copies)").some(col=>col.name==="analysisProfile");
+  const columns=new Set(all("PRAGMA table_info(copies)").map(col=>col.name));
+  const hasProfiles=columns.has("analysisProfile");
+  // Old index generations remain readable until the next rebuild.
+  const hasTitles=columns.has("titleZh") && columns.has("titleAliases");
+  const titleText=hasTitles
+    ? "c.title||' '||c.titleZh||' '||coalesce((SELECT group_concat(value,' ') FROM json_each(c.titleAliases)),'')"
+    : "c.title";
   if (action === "stats") {
     const analysisProfiles=hasProfiles ? Object.fromEntries(all(
       "SELECT analysisProfile,count(distinct id) n FROM copies WHERE analysisProfile!=''"+
@@ -155,7 +161,7 @@ export function query(db,action,opt) {
   if (action === "cards") {
     if (!stats.cards && stats.cards!==0) fail("请先更新全库索引以生成知识卡。",409);
     if (opt.source) where("EXISTS (SELECT 1 FROM json_each(t.json,'$.sources') WHERE value=?)",opt.source);
-    if (opt.q) where("instr(lower(c.title||' '||c.authors||' '||c.category||' '||c.tags||' '||c.suggestedTags),lower(?)) OR EXISTS (SELECT 1 FROM json_each(t.json,'$.fields') f WHERE instr(lower(json_extract(f.value,'$.text')),lower(?)))",opt.q,opt.q);
+    if (opt.q) where("instr(lower("+titleText+"||' '||c.authors||' '||c.category||' '||c.tags||' '||c.suggestedTags),lower(?)) OR EXISTS (SELECT 1 FROM json_each(t.json,'$.fields') f WHERE instr(lower(json_extract(f.value,'$.text')),lower(?)))",opt.q,opt.q);
     const sql=" FROM cards t JOIN copies c USING(libraryId,paperId,hash) WHERE "+terms.map(t=>"("+t+")").join(" AND ");
     const total=one("SELECT count(*) AS n"+sql,...values).n;
     const items=all("SELECT t.json"+sql+" ORDER BY "+by+" LIMIT ? OFFSET ?",...values,limit,offset).map(r=>JSON.parse(r.json));
@@ -199,11 +205,11 @@ export function query(db,action,opt) {
   const phrase = opt.q.trim();
   const queries=[],args=[];
   const find=(text,columns,relation)=>{
-    queries.push("SELECT "+ref+","+columns+","+text+" AS body,instr(lower("+text+"),lower(?)) AS pos"+relation+filter());
+    queries.push("SELECT "+ref+(hasTitles?",c.titleZh,c.titleAliases":"")+","+columns+","+text+" AS body,instr(lower("+text+"),lower(?)) AS pos"+relation+filter());
     args.push(phrase,...values);
   };
   if (!opt.source || opt.source === "metadata") {
-    const text = "c.title||' '||c.authors||' '||c.category||' '||c.tags||' '||c.suggestedTags||' '||c.arxiv||' '||c.doi||' '||coalesce(json_extract(c.publication,'$.venue'),'')";
+    const text = titleText+"||' '||c.authors||' '||c.category||' '||c.tags||' '||c.suggestedTags||' '||c.arxiv||' '||c.doi||' '||coalesce(json_extract(c.publication,'$.venue'),'')";
     find(text,"'metadata' AS source,'catalog' AS locator"," FROM copies c WHERE ");
   }
   if (opt.source !== "metadata") {
@@ -212,9 +218,9 @@ export function query(db,action,opt) {
   }
   const fromHits=" FROM ("+queries.join(" UNION ALL ")+") WHERE pos>0";
   const counts=one("SELECT count(*) total,count(DISTINCT id) papers"+fromHits,...args);
-  const items=all("SELECT id,libraryId,paperId,hash,title,"+(hasProfiles?"analysisProfile,":"")+
+  const items=all("SELECT id,libraryId,paperId,hash,title,"+(hasTitles?"titleZh,titleAliases,":"")+(hasProfiles?"analysisProfile,":"")+
     "source,locator,substr(body,max(1,pos-80),320) AS excerpt"+fromHits+
-    " ORDER BY id,source,libraryId,hash,CASE WHEN source='pdf' THEN CAST(locator AS INTEGER) END,locator,paperId LIMIT ? OFFSET ?",...args,limit,offset);
+    " ORDER BY id,source,libraryId,hash,CASE WHEN source='pdf' THEN CAST(locator AS INTEGER) END,locator,paperId LIMIT ? OFFSET ?",...args,limit,offset).map(decode);
   return {...scope,...counts,items,next:offset+limit<counts.total?offset+limit:null};
 }
 

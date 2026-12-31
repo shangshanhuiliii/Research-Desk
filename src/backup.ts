@@ -97,7 +97,8 @@ function validateWorkspace(raw: unknown): Workspace {
       [p.title, p.authors, p.year, p.abstract].every(
         (v) => typeof v === "string",
       ) &&
-        optionalText(p.category) &&
+        optionalText(p.category) && optionalText(p.titleZh) &&
+        (p.titleAliases === undefined || strings(p.titleAliases)) &&
         strings(p.tags) &&
         ["待读", "在读", "已读"].includes(p.status) &&
         typeof p.favorite === "boolean" &&

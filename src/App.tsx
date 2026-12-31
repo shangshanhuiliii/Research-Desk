@@ -932,6 +932,7 @@ export default function App() {
                           <BookOpen />
                           <div>
                             {p.title}
+                            {p.titleZh && <small className="title-zh" lang="zh-CN">{p.titleZh}</small>}
                             <small>
                               {hits[0]
                                 ? "第 " +

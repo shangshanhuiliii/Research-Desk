@@ -80,6 +80,7 @@ try {
   await page.evaluate(()=>window.seed);
   assert.equal(await page.evaluate(()=>window.logical),290);
   assert.equal(await page.locator(".paper-card").count(),0);
+  await page.locator(".ai-paper").nth(47).waitFor({state:"attached"});
   assert.equal(await page.locator(".ai-paper").count(),48);
   await page.getByLabel("选中全部筛选文献").check();
   await page.locator(".ai-tool-main").click();

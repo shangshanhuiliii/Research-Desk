@@ -570,7 +570,8 @@ function AtlasWorkspace({ws:source,libraryId,change,notify,pdf,addPdf,busy,onImp
               <input type="checkbox" aria-label={"勾选 "+shortName(p)} checked={pickedSet.has(p.id)}
                 onChange={e=>mark([p.id],e.target.checked)}/>
               <button className="ga-entry" onClick={()=>{select(p.id);showReading(true)}} aria-label={"阅读 "+shortName(p)}>
-                <strong>{shortName(p)}</strong>
+                <strong title={p.title}>{p.title}</strong>
+                {p.titleZh && <span className="ga-title-zh" lang="zh-CN">{p.titleZh}</span>}
                 <span>{info.question || getSummaryPreview(p,ws).text.slice(0,155) || p.authors || "暂无摘要，可打开原文或添加研读稿。"}</span>
                 <div><b style={{color}}>{cat}</b>
                   {info.labels.pending && <em><Sparkles size={12}/>AI 待审</em>}

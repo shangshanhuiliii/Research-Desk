@@ -36,6 +36,7 @@ import { directionCatalog } from "./directions";
 import { currentId, syncLibraryFiles } from "./storage";
 import { readingChapters, readingLabel } from "./search";
 import { openReaderTab } from "./readerNavigation";
+import { mergePaperTitles, updatePaperTitles } from "./paperTitles";
 import "./collections.css";
 
 interface Props {
@@ -601,7 +602,7 @@ function ProjectDetail(props: Props & { project: Project }) {
           <div className="coll-list-scroll">
             {choices
               .filter((p) =>
-                (p.title + " " + p.authors)
+                ([p.title, p.titleZh, p.authors].join(" "))
                   .toLocaleLowerCase()
                   .includes(filter.trim().toLocaleLowerCase()),
               )
@@ -1135,13 +1136,19 @@ export function Notes(props: Props) {
   );
 }
 
-type Metadata = Pick<Paper, "title" | "authors" | "year" | "abstract"> & {
+type Metadata = Required<Pick<Paper, "titleZh" | "title" | "authors" | "year" | "abstract">> & {
   category: string;
   tagText: string;
+};
+type MetadataDraft = { base: Partial<Metadata>; fields: Partial<Metadata> };
+const fieldNames: Record<keyof Metadata, string> = {
+  title: "原文题名", titleZh: "中文题名", authors: "作者", year: "年份",
+  abstract: "摘要", category: "主分类", tagText: "标签",
 };
 function metadata(p: Paper): Metadata {
   return {
     title: p.title,
+    titleZh: p.titleZh ?? "",
     authors: p.authors,
     year: p.year,
     abstract: p.abstract,
@@ -1149,9 +1156,20 @@ function metadata(p: Paper): Metadata {
     tagText: p.tags.join("，"),
   };
 }
-function applyMetadata(ws: Workspace, p: Paper, edit?: Partial<Metadata>) {
-  if (!edit) return;
-  if (edit.title !== undefined) p.title = edit.title.trim();
+function conflictingFields(p: Paper, patch?: MetadataDraft): (keyof Metadata)[] {
+  if (!patch) return [];
+  const saved = metadata(p);
+  return (Object.keys(patch.fields) as (keyof Metadata)[]).filter(
+    field => saved[field] !== patch.base[field] && saved[field] !== patch.fields[field],
+  );
+}
+function applyMetadata(ws: Workspace, p: Paper, patch?: MetadataDraft) {
+  if (!patch) return;
+  // Check inside the write transaction as well as before showing merge choices.
+  const [conflict] = conflictingFields(p, patch);
+  if (conflict) throw new Error(fieldNames[conflict] + "已更新，请先核对收集箱草稿。");
+  const edit = patch.fields;
+  updatePaperTitles(p, edit);
   if (edit.authors !== undefined) p.authors = edit.authors.trim();
   if (edit.year !== undefined) p.year = edit.year.trim();
   if (edit.abstract !== undefined) p.abstract = edit.abstract.trim();
@@ -1169,7 +1187,8 @@ function normalTitle(title: string) {
     .replace(/[\s\p{P}]+/gu, "");
 }
 
-function mergeAttachment(draft: Workspace, source: Paper, target: Paper) {
+function mergeAttachment(draft: Workspace, source: Paper, target: Paper, savedTitle: string) {
+  mergePaperTitles(target, { title: savedTitle, titleZh: source.titleZh, titleAliases: source.titleAliases });
   target.files = [...new Set([...target.files, ...source.files])];
   if(source.briefs)target.briefs={...source.briefs,...target.briefs};
   if(source.labelReviews)target.labelReviews={...source.labelReviews,...target.labelReviews};
@@ -1267,7 +1286,7 @@ export function Inbox({
 }: Props & { visible?: boolean }) {
   const [active, setActive] = useState<string | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
-  const [edits, setEdits] = useState<Record<string, Partial<Metadata>>>({});
+  const [edits, setEdits] = useState<Record<string, MetadataDraft>>({});
   const [review, setReview] = useState<string[] | null>(null);
   const [versions, setVersions] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -1275,7 +1294,9 @@ export function Inbox({
   const paged = usePageRange(pending);
   if (!visible) return null;
   const current = paged.items.find((p) => p.id === active) || paged.items[0];
-  const value = current && { ...metadata(current), ...edits[current.id] };
+  const saved = current && metadata(current);
+  const value = current && { ...saved, ...edits[current.id]?.fields };
+  const conflicts = current ? conflictingFields(current, edits[current.id]) : [];
   const categories = uniqueLabels(ws.papers.map((p) => p.category ?? "")).sort(
     (a, b) => a.localeCompare(b, "zh-CN"),
   );
@@ -1283,7 +1304,7 @@ export function Inbox({
   const chosen = pending
     .filter((p) => checked.has(p.id))
     .map((p) => p.id);
-  const titleOf = (p: Paper) => edits[p.id]?.title ?? p.title;
+  const titleOf = (p: Paper) => edits[p.id]?.fields.title ?? p.title;
   const library = ws.papers.filter((p) => !p.inbox);
   function sameTitle(source: Paper, pool: Paper[]) {
     const title = normalTitle(titleOf(source));
@@ -1302,19 +1323,32 @@ export function Inbox({
       .filter((p): p is Paper => Boolean(p));
     return sameTitle(source, [...library, ...earlier]);
   }
-  function editField(field: keyof Metadata, text: string) {
-    if (current && value)
-      setEdits((prev) => ({
-        ...prev,
-        [current.id]: { ...prev[current.id], [field]: text },
-      }));
+  function editField(field: keyof Metadata, text: string, keepDraft = false) {
+    if (busy || !current) return;
+    setEdits(prev => {
+      const fields = { ...prev[current.id]?.fields };
+      const base = { ...prev[current.id]?.base };
+      const next = { ...prev };
+      if (text === saved[field]) {
+        delete fields[field];
+        delete base[field];
+      } else {
+        if (keepDraft || base[field] === undefined) base[field] = saved[field];
+        fields[field] = text;
+      }
+      if (Object.keys(fields).length) next[current.id] = { fields, base };
+      else delete next[current.id];
+      return next;
+    });
   }
   function saveFields() {
-    if (!current || !value?.title.trim()) return;
+    if (busy || !current || !value?.title.trim()) return;
     const patch = edits[current.id];
+    setBusy(true);
     void change((draft) => {
       const p = draft.papers.find((p) => p.id === current.id);
-      if (p) applyMetadata(draft, p, patch);
+      if (!p?.inbox) throw new Error("这篇文献已移出收集箱，请重新核对。");
+      applyMetadata(draft, p, patch);
     })
       .then(() => {
         setEdits((prev) => {
@@ -1324,7 +1358,8 @@ export function Inbox({
         });
         notify("文献信息已保存");
       })
-      .catch(saveError(notify));
+      .catch(saveError(notify))
+      .finally(() => setBusy(false));
   }
   async function admit(ids: string[], targets: Record<string, string>) {
     if (busy) return;
@@ -1336,6 +1371,7 @@ export function Inbox({
         for (const id of ids) {
           const p = draft.papers.find((item) => item.id === id);
           if (!p?.inbox) continue;
+          const savedTitle = p.title;
           applyMetadata(draft, p, edits[id]);
           if (!p.title.trim()) throw new Error("请先填写论文标题");
           const match = targets[id];
@@ -1349,7 +1385,7 @@ export function Inbox({
               normalTitle(p.title) !== normalTitle(target.title)
             )
               throw new Error("同题记录已变化，请重新核对");
-            mergeAttachment(draft, p, target);
+            mergeAttachment(draft, p, target, savedTitle);
             redirects[id] = target.id;
           } else p.inbox = false;
         }
@@ -1371,7 +1407,16 @@ export function Inbox({
     }
   }
   function confirm(ids: string[]) {
-    if (!ids.length) return;
+    if (busy || !ids.length) return;
+    const changed = pending.find(
+      p => ids.includes(p.id) && conflictingFields(p, edits[p.id]).length,
+    );
+    if (changed) {
+      paged.change(Math.floor(pending.indexOf(changed) / PAGE_SIZE));
+      setActive(changed.id);
+      notify("文献信息已更新，请先核对收集箱草稿。");
+      return;
+    }
     const missing = pending.find(
       (p) => ids.includes(p.id) && !titleOf(p).trim(),
     );
@@ -1394,7 +1439,7 @@ export function Inbox({
       ws.papers.map((p) => [
         p.id,
         {
-          name: cleanLabel(edits[p.id]?.category ?? p.category ?? ""),
+          name: cleanLabel(edits[p.id]?.fields.category ?? p.category ?? ""),
         },
       ]),
     );
@@ -1496,6 +1541,7 @@ export function Inbox({
                       <span className="coll-name">
                         {titleOf(p) || "未命名文献"}
                       </span>
+                      {(edits[p.id]?.fields.titleZh ?? p.titleZh) && <span className="title-zh">{edits[p.id]?.fields.titleZh ?? p.titleZh}</span>}
                       <span className="coll-dim">
                         {[files[0]?.name, state].filter(Boolean).join(" · ")}
                       </span>
@@ -1517,17 +1563,32 @@ export function Inbox({
                 <BookOpen size={15} />
               </button>
             </div>
+            {conflicts.map(field => (
+              <div key={field} className="coll-alert" role="alert">
+                <p>{fieldNames[field]}已在别处修改。当前保存的内容为「{saved[field] || "空"}」，下方仍是你的草稿。</p>
+                <div className="coll-actions">
+                  <button className="coll-btn" disabled={busy} onClick={() => editField(field, saved[field])}>采用已保存内容</button>
+                  <button className="coll-btn" disabled={busy} onClick={() => editField(field, value[field], true)}>保留此项草稿</button>
+                </div>
+              </div>
+            ))}
             <label className="coll-field">
               标题
               <textarea
                 rows={2}
+                readOnly={busy}
                 value={value.title}
                 onChange={(e) => editField("title", e.target.value)}
               />
             </label>
             <label className="coll-field">
+              中文题名
+              <textarea rows={2} readOnly={busy} value={value.titleZh} onChange={e=>editField("titleZh", e.target.value)} />
+            </label>
+            <label className="coll-field">
               作者
               <input
+                readOnly={busy}
                 value={value.authors}
                 onChange={(e) => editField("authors", e.target.value)}
               />
@@ -1535,6 +1596,7 @@ export function Inbox({
             <label className="coll-field">
               年份
               <input
+                readOnly={busy}
                 value={value.year}
                 onChange={(e) => editField("year", e.target.value)}
               />
@@ -1542,6 +1604,7 @@ export function Inbox({
             <label className="coll-field">
               主分类
               <input
+                readOnly={busy}
                 list="inbox-category-options"
                 value={value.category}
                 placeholder="选择或输入分类"
@@ -1556,6 +1619,7 @@ export function Inbox({
             <label className="coll-field">
               标签
               <input
+                readOnly={busy}
                 value={value.tagText}
                 onChange={(e) => editField("tagText", e.target.value)}
                 placeholder="用逗号分隔"
@@ -1565,6 +1629,7 @@ export function Inbox({
               摘要
               <textarea
                 rows={3}
+                readOnly={busy}
                 value={value.abstract}
                 onChange={(e) => editField("abstract", e.target.value)}
               />
@@ -1577,14 +1642,14 @@ export function Inbox({
             <div className="coll-actions">
               <button
                 className="coll-btn"
-                disabled={!edits[current.id] || !value.title.trim()}
+                disabled={busy || conflicts.length > 0 || !edits[current.id] || !value.title.trim()}
                 onClick={saveFields}
               >
                 保存修改
               </button>
               <button
                 className="coll-btn primary"
-                disabled={busy || !value.title.trim()}
+                disabled={busy || conflicts.length > 0 || !value.title.trim()}
                 onClick={() => confirm([current.id])}
               >
                 <Check size={14} />
@@ -1608,7 +1673,7 @@ export function Inbox({
           }}
         >
           <p className="coll-dim">
-            合并会保留全部附件和标签。沿用目标论文的主分类，目标未分类时采用导入论文的主分类。
+            合并会保留全部附件、标签和原文旧名。主分类和中文题名沿用目标论文的内容，缺失时用导入论文补齐。
           </p>
           {review.map((id) => {
             const p = pending.find((item) => item.id === id);

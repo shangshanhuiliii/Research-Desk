@@ -29,6 +29,8 @@ try {
   }
   const a = copies[0];
   copies[1].title = "";
+  a.titleZh = "交互式任务恢复";
+  a.titleAliases = ["旧名", "001_Task"];
   a.guides = [{ text: "third party", url: "https://example.org/post" }];
   a.briefs = { digest:{text:"AI digest",model:"synthetic"}, value: { text: "AI brief", model: "synthetic" } };
   a.notes = ["private"];
@@ -50,6 +52,18 @@ try {
   assert.equal(first.versions, 1);
   assert.deepEqual(first.sourceCounts, { abstract: 1, analysis: 1, digest:1, guide: 1, pdf: 2, value: 1 });
   assert.equal(first.issues, 0);
+  const scoped = {library:a.libraryId};
+  assert.equal((await queryIndex("list",scoped,root)).items[0].titleZh,a.titleZh);
+  assert.deepEqual((await queryIndex("paper",{...scoped,id},root)).items[0].titleAliases,a.titleAliases);
+  for(const q of [a.titleZh,"001_task"]) {
+    const {items}=await queryIndex("search",{...scoped,q},root);
+    assert.equal(items.length,1);
+    assert.equal(items[0].source,"metadata");
+    assert.equal(items[0].titleZh,a.titleZh);
+    assert.deepEqual(items[0].titleAliases,a.titleAliases);
+    assert.equal((await queryIndex("cards",{...scoped,q},root)).items[0].titleZh,a.titleZh);
+    assert.equal((await queryIndex("search",{library:copies[1].libraryId,q},root)).total,0);
+  }
   const digest=await queryIndex("read",{library:a.libraryId,id,hash,source:"digest"},root);
   assert.equal(digest.items[0].text,"AI digest");
   assert.equal(digest.items[0].sourceProfile,"L1 导读增强");
@@ -116,6 +130,10 @@ try {
   assert.match(compare.markdown,/Second/);
   await assert.rejects(queryIndex("compare",{library:copies[1].libraryId,hashes},root));
   await assert.rejects(queryIndex("compare",{library:a.libraryId,hashes:hash+","+hash},root));
+  const old = new DatabaseSync((await currentIndex(root)).dbPath);
+  try { old.exec("ALTER TABLE copies DROP COLUMN titleZh; ALTER TABLE copies DROP COLUMN titleAliases;"); }
+  finally { old.close(); }
+  assert.equal((await queryIndex("search",{...scoped,q:"Demo",source:"metadata"},root)).items[0].title,"Demo");
   console.log("Knowledge index OK: isolated copies, page evidence, Markdown refresh, cache reuse and atomic publication.");
 } finally {
   await rm(root, { recursive: true, force: true });

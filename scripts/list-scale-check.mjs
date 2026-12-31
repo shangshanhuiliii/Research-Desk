@@ -55,7 +55,7 @@ try{
     assert.equal(await pager.getByLabel("页码").inputValue(),"20");
     assert(await page.getByLabel("全选当前结果",{exact:true}).isChecked());
     const start=performance.now();
-    await page.getByPlaceholder("搜索标题、作者、总结或正文").fill("Study 0567");
+    await page.getByRole("textbox",{name:"搜索文献",exact:true}).fill("Study 0567");
     await page.waitForFunction(()=>document.querySelectorAll(".paper-card").length===1);
     console.log("Keyword filtered ms",Math.round(performance.now()-start));
     await nav("Atlas");

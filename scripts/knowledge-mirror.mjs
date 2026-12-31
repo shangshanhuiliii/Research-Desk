@@ -16,6 +16,7 @@ function validate(snapshot, id) {
   for (const p of snapshot.papers) {
     if (!p || typeof p.id !== "string" || !p.id || typeof p.diskId !== "string" || !isPaper(p.diskId) ||
         folders.has(p.diskId) || owners.has(p.id) || !strings(p.files) || !strings(p.tags) ||
+        (p.titleZh != null && typeof p.titleZh !== "string") || !strings(p.titleAliases ?? []) ||
         !strings(p.suggestedTags ?? []) || !p.files.every(h => sha.test(h) && record(snapshot.files[h])) ||
         ![p.title,p.authors,p.year,p.abstract,p.category].every(s => typeof s === "string")) fail();
     owners.set(p.id,p.files);

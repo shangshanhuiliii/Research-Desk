@@ -28,7 +28,7 @@ async function snapshot(libraryId:string, ws:Workspace) {
       const b = p.briefs![h];
       return [h,{digest:brief(b.digest), classify:brief(b.classify), value:brief(b.value)}];
     }));
-    return {id,diskId:await diskPaperId(id),title,authors,year,abstract,tags,files,primaryHash,briefs,
+    return {id,diskId:await diskPaperId(id),title,titleZh:p.titleZh,titleAliases:p.titleAliases,authors,year,abstract,tags,files,primaryHash,briefs,
       category:directionName(labels.primary,catalog),categorySuggested:labels.preview,
       suggestedTags:labels.tags.filter(t=>!tags.includes(t))};
   }));

@@ -39,6 +39,8 @@ try {
   assert.deepEqual(await (await put(snapshot)).json(),saved);
   const changed = structuredClone(snapshot);
   changed.papers[0].title = "Updated";
+  changed.papers[0].titleZh = "论文全名";
+  changed.papers[0].titleAliases = ["Title"];
   assert.equal((await put(changed)).status,409);
   assert.equal((await put(changed,saved.revision)).status,200);
   const dir = join(root,libraryId,".knowledge");
@@ -47,6 +49,8 @@ try {
   const cat = await scanCatalog(root);
   const one = cat.copies.find(c => c.libraryId === libraryId);
   assert.equal(one.title,"Updated");
+  assert.equal(one.titleZh,"论文全名");
+  assert.deepEqual(one.titleAliases,["Title"]);
   assert.equal(one.guides[0].text,"公开内容");
   assert.equal(one.briefs.classify.text,"公开分类");
   assert.equal(cat.copies.find(c => c.libraryId === other).guides.length,0);

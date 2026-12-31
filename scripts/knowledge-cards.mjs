@@ -99,6 +99,7 @@ export function makeCard(copy,materials) {
     put(key,best);
   }
   return {id,libraryId,paperId,hash,title,authors,year,category,browserId,analysisProfile:copy.analysisProfile,
+    titleZh:copy.titleZh,titleAliases:copy.titleAliases,
     tags:copy.tags || [],suggestedTags:copy.suggestedTags || [],categorySuggested:!!copy.categorySuggested,
     sources:[...new Set(docs.map(d=>d.source))],fields};
 }

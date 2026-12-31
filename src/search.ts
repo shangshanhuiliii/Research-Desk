@@ -50,6 +50,16 @@ export function* readingChapters(paper: Paper): Generator<ReadingHit> {
 
 export const tokens = (value: string) =>
   value.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+export function titles(p: Paper) {
+  const names = [p.title, p.titleZh, p.atlas?.简称, ...(p.titleAliases ?? [])];
+  return names.flatMap(name => {
+    if (!name) return [];
+    const plain = name.toLocaleLowerCase();
+    // Keep normal English word boundaries. Many readers omit spaces around 汉字.
+    const compact = plain.normalize("NFKC").replace(/(?<=\p{Script=Han})\s+|\s+(?=\p{Script=Han})/gu, "");
+    return compact === plain ? [plain] : [plain,compact];
+  }).join("\n");
+}
 export function locate(
   ws: Workspace,
   paper: Paper,
@@ -61,9 +71,9 @@ export function locate(
   const meta = metadata(paper);
   const hits: Hit[] = [];
   let matches = words.every((word) => meta.includes(word));
-  const title = paper.title.toLocaleLowerCase();
+  const title = titles(paper);
   const rank =
-    title === query.trim().toLocaleLowerCase()
+    [paper.title, paper.titleZh].some(t => t?.toLocaleLowerCase() === query.trim().toLocaleLowerCase())
       ? 4
       : words.every((word) => title.includes(word))
         ? 3
@@ -91,7 +101,7 @@ export function locate(
 
 export function metadata(paper: Paper) {
   return [
-    paper.title,
+    titles(paper),
     paper.authors,
     paper.year,
     paper.abstract,

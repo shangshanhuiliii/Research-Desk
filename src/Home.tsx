@@ -76,6 +76,7 @@ export default function Home({
             继续阅读
           </div>
           <h2>{lead ? lead.title : "从第一篇论文开始"}</h2>
+          {lead?.titleZh && <div className="title-zh">{lead.titleZh}</div>}
           <p>
             {lead
               ? [
@@ -151,6 +152,7 @@ export default function Home({
                   <FileText />
                   <div>
                     <strong>{p.title}</strong>
+                    {p.titleZh && <span className="title-zh">{p.titleZh}</span>}
                     <small>
                       {p.authors || "作者待补充"} · {date(p.added)}
                     </small>
@@ -188,7 +190,7 @@ export default function Home({
               onClick={() => openPaper(p.id)}
             >
               <Bookmark />
-              {p.title}
+              <span>{p.title}{p.titleZh && <span className="title-zh">{p.titleZh}</span>}</span>
             </button>
           ))}
         </section>

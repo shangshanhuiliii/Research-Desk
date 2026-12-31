@@ -2,7 +2,7 @@ import { usePageSearch } from "./usePageSearch";
 import { Pager, usePageRange } from "./PageRange";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Search,
+  Search, X, PanelRightOpen, History, Sparkles, BookMarked, Files, ScrollText, FileClock,
   SlidersHorizontal,
   BookOpen,
   Bookmark,
@@ -21,7 +21,10 @@ import {
   PencilLine,
 } from "lucide-react";
 import type { Workspace, Change, Jump, Paper, Status } from "./model";
-import { locate, readingLabel, type Hit, type ReadingHit } from "./search";
+import { guideMeta } from "./noteSources";
+import TitleEditor from "./TitleEditor";
+import "./library-shelf.css";
+import { titles, tokens, locate, readingLabel, type Hit, type ReadingHit } from "./search";
 import LabelReview, {canonical,pendingLabels} from "./LabelReview";
 import {directionCatalog} from "./directions";
 import AnalysisTasks from "./AnalysisTasks";
@@ -118,6 +121,25 @@ export default function Library({
   onlyRecent: boolean;
   notify: (s: string) => void;
 }) {
+  const [titlePaper, editTitle] = useState<Paper>();
+  const [titleOnly, setTitleOnly] = useState(false);
+  const [source, setSource] = useState("全部文献");
+  const searchInput = useRef<HTMLInputElement>(null);
+  const results = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!visible) return;
+    function focusSearch(e:KeyboardEvent) {
+      if(e.key!=="/" || e.isComposing || e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented ||
+        document.querySelector('dialog[open], [role="dialog"]:not([hidden])') ||
+        (e.target as HTMLElement).closest("input, textarea, select, [contenteditable]"))return;
+      e.preventDefault();
+      searchInput.current?.focus();
+      searchInput.current?.select();
+    }
+    window.addEventListener("keydown", focusSearch);
+    return ()=>window.removeEventListener("keydown", focusSearch);
+  },[visible]);
+  const guides=useMemo(()=>new Set(visible ? ws.notes.filter(n=>n.paperId&&guideMeta(n)).map(n=>n.paperId) : []),[visible,ws.notes]);
   const [additionalTags,refine] = useState("");
   const [reviewIds,review]=useState<string[]>();
   const [taskIds,setTaskIds]=useState<string[]>();
@@ -166,7 +188,7 @@ export default function Library({
     papers: { paper: Paper; sources: Jump[] }[];
   }>();
   const answerRegion = useRef<HTMLDivElement>(null);
-  const scope = JSON.stringify([ideaMode, ideaQuery, categoryFilter, tagFilter, additionalTags, status, onlyFavorites, onlyRecent]);
+  const scope = JSON.stringify([source, titleOnly, ideaMode, ideaQuery, categoryFilter, tagFilter, additionalTags, status, onlyFavorites, onlyRecent]);
   const inboxCount = ws.papers.filter((p) => p.inbox).length;
   const papers = useMemo(
     () => visible ? ws.papers.filter((p) => (!ideaMode && includeInbox) || !p.inbox) : [],
@@ -181,7 +203,7 @@ export default function Library({
     [papers],
   );
   const tagTerms = useMemo(() => splitTags(additionalTags, directionCatalog(ws)), [additionalTags, ws.directions]);
-  const candidates = useMemo(
+  const filtered = useMemo(
     () => papers.filter((p) =>
       (!onlyFavorites || p.favorite) &&
       tagTerms.every(t=>p.tags.some(label=>labelKey(canonical(t))===labelKey(canonical(label)))) &&
@@ -194,22 +216,33 @@ export default function Library({
     ),
     [papers, onlyFavorites, onlyRecent, ws.reading, status, categoryFilter, tagFilter, tagTerms],
   );
+  const analyzed=useMemo(()=>new Set(filtered.filter(p=>Object.values(p.readings??{}).some(r=>r.analysis.trim())).map(p=>p.id)),[filtered]);
+  const candidates=useMemo(()=>filtered.filter(p=>source==="全部文献" ||
+    (source==="有导读" ? guides.has(p.id) : source==="已解析" ? analyzed.has(p.id) : !analyzed.has(p.id))),
+    [source,filtered,guides,analyzed]);
   const idea = useIdeaSearch(ws, candidates, ideaQuery, visible && ideaMode);
-  const pagesFound = usePageSearch(ws,visible && !ideaMode ? query : "");
+  const pagesFound = usePageSearch(ws,visible && !ideaMode && !titleOnly ? query : "");
   const rows = useMemo(() => {
     if (ideaMode && ideaQuery) {
       return idea.rows.map(({ paper, hits, readingHits }) => ({ p: paper, hits, readingHits }));
     }
     const searchTerm = ideaMode ? "" : query;
+    const terms = tokens(searchTerm);
     return candidates
-        .map((p) => ({ p, initial: titleInitial(p.title), ...locate(ws, p, searchTerm, pagesFound.hits?.get(p.id)) }))
+        .map(p => {
+          const title = titleOnly && !ideaMode && terms.length ? titles(p) : "";
+          const match = titleOnly && !ideaMode
+            ? { matches:terms.every(t=>title.includes(t)), rank:[p.title,p.titleZh].some(t=>t?.toLowerCase()===searchTerm.trim().toLowerCase())?4:3, hits:[] as Hit[], readingHits:[] as ReadingHit[] }
+            : locate(ws,p,searchTerm,pagesFound.hits?.get(p.id));
+          return {p, initial:titleInitial(p.title), ...match};
+        })
         .filter((r) => r.matches)
         .sort((a, b) => {
           if (onlyRecent) return (ws.reading[b.p.id]?.updated ?? 0) - (ws.reading[a.p.id]?.updated ?? 0);
           const priority = sort === "最近添加" ? b.p.added - a.p.added : sort === "自动" ? b.rank - a.rank : 0;
           return priority || titleCollator.compare(a.initial, b.initial) || titleCollator.compare(a.p.title, b.p.title);
         });
-  }, [ideaMode, ideaQuery, idea.rows, candidates, ws, query, sort, onlyRecent, pagesFound.hits]);
+  }, [ideaMode, ideaQuery, idea.rows, candidates, ws, query, titleOnly, sort, onlyRecent, pagesFound.hits]);
   // Selection is a snapshot. Narrowing the results drops hidden papers and
   // widening the search later never adds papers to an existing selection.
   const checked = useMemo(() => new Set(selection), [selection]);
@@ -254,6 +287,14 @@ export default function Library({
     requestAnimationFrame(() => answerRegion.current?.scrollIntoView({ block: "start" }));
   }
   const paged = usePageRange<(typeof rows)[number]>(rows, JSON.stringify([scope, query, sort, includeInbox]));
+  const focusIndex=useRef<number | undefined>(undefined);
+  useEffect(()=>{
+    if (!visible) return;
+    if (results.current) results.current.scrollTop=0;
+    const i=focusIndex.current;
+    focusIndex.current=undefined;
+    if(i!=null) results.current?.querySelectorAll<HTMLElement>(".paper-row")?.item(i===-1 ? paged.items.length-1 : i)?.focus();
+  },[visible,scope,query,sort,paged.page,includeInbox]);
   if (!visible) return null;
   const item = paged.items.find((r) => r.p.id === selected)?.p ?? paged.items[0]?.p;
   const browseCategory = (name: string) =>
@@ -321,6 +362,7 @@ export default function Library({
   }
   return (
     <main className="page library-page">
+      {titlePaper && <TitleEditor paper={titlePaper} change={change} close={()=>editTitle(undefined)} notify={notify}/>}
       {reviewIds && <LabelReview ids={reviewIds} ws={ws} change={change} notify={notify} close={()=>review(undefined)}/>}
       {taskIds && <AnalysisTasks libraryId={libraryId} ws={ws} ids={taskIds} change={change} notify={notify} onClose={()=>setTaskIds(undefined)}/>}
       <header className="page-title">
@@ -335,20 +377,29 @@ export default function Library({
         </div>
         <div className="paper-operations">
         {rows.some(({p})=>pendingLabels(p)) && <button onClick={()=>review(rows.filter(({p})=>!multi.length||checked.has(p.id)).map(({p})=>p.id))}>审核分类建议</button>}
-        <button onClick={()=>setTaskIds([])}>解析记录</button>
+        <button onClick={()=>setTaskIds([])}><History/>解析记录</button>
         <button className="primary" onClick={onImport}>
           <Plus />
           导入 PDF
         </button></div>
       </header>
-      <div className="lib-view-switch rag-mode" role="group" aria-label="检索方式">
-        <button aria-pressed={!ideaMode} onClick={() => setIdeaMode(false)}>关键词</button>
-        <button aria-pressed={ideaMode} onClick={() => setIdeaMode(true)}>按想法找论文</button>
+      <div className="rd-sources" role="group" aria-label="按研读材料筛选">
+        {([
+          ["全部文献",Files,filtered.length],["有导读",BookMarked,filtered.filter(p=>guides.has(p.id)).length],
+          ["已解析",ScrollText,analyzed.size],["待解析",FileClock,filtered.length-analyzed.size]
+        ] as const).map(([name,Icon,count])=>
+          <button key={name} aria-pressed={name===source} title={name+" · 当前分类和状态内，共 "+count+" 篇"}
+            onClick={()=>setSource(name)}><Icon/>{name}<span>{count}</span></button>)}
       </div>
       <div className="lib-tools">
-        <label className="search-box">
+      <div className="lib-view-switch rag-mode" role="group" aria-label="检索方式">
+        <button aria-pressed={!ideaMode} onClick={() => setIdeaMode(false)}>关键词</button>
+        <button aria-pressed={ideaMode} onClick={() => setIdeaMode(true)}><Sparkles/>按想法找论文</button>
+      </div>
+        <div className="search-box">
           <Search />
           <input
+            ref={searchInput}
             aria-label={ideaMode ? "研究想法" : "搜索文献"}
             value={ideaMode ? ideaDraft : query}
             onChange={(e) => {
@@ -359,14 +410,24 @@ export default function Library({
               setExpanded("");
             }}
             onKeyDown={(e) => {
+              if (e.key==="Escape" && !e.nativeEvent.isComposing) {
+                if (ideaMode) {setIdeaDraft(""); setIdeaQuery("");} else setQuery("");
+              }
               if (ideaMode && e.key === "Enter" && !e.nativeEvent.isComposing) submitIdea();
             }}
-            placeholder={ideaMode ? "例如：多步任务结束后，怎样验证智能体真的成功了？" : "搜索标题、作者、总结或正文"}
+            placeholder={ideaMode ? "例如：多步任务结束后，怎样验证智能体真的成功了？" : titleOnly ? "中英文题名或旧称" : "搜索中英文题名、作者、总结或正文"}
           />
-        </label>
+          {(ideaMode ? ideaDraft : query)
+            ? <button aria-label="清空搜索" onClick={()=>{
+                if(ideaMode){setIdeaDraft("");setIdeaQuery("");}else setQuery("");
+                searchInput.current?.focus();
+              }}><X/></button>
+            : <kbd>/</kbd>}
+          {!ideaMode && <button className="rd-scope" aria-pressed={titleOnly} title="切换到仅按中英文题名和旧称搜索" onClick={()=>setTitleOnly(!titleOnly)}>仅题名</button>}
+        </div>
         {ideaMode && <button className="primary" disabled={!ideaDraft.trim()} onClick={submitIdea}>查找论文</button>}
         <button
-          className={filters ? "pressed" : ""}
+          aria-expanded={filters} className={filters ? "pressed" : ""}
           onClick={() => setFilters(!filters)}
         >
           <SlidersHorizontal />
@@ -404,7 +465,7 @@ export default function Library({
         </div>
       </div>
       <div
-        className="library-browse"
+        className="library-browse" data-expanded={filters || !!categoryFilter || !!tagFilter}
         role="group"
         aria-label="按分类和标签浏览"
       >
@@ -420,10 +481,12 @@ export default function Library({
           value={tagFilter}
           onChange={setTagFilter}
         />
-        {(categoryFilter || tagFilter || additionalTags || status !== "全部状态") && (
+        {view==="list" && !panel && <button onClick={()=>setPanel(true)}><PanelRightOpen/>显示详情</button>}
+        {(categoryFilter || tagFilter || additionalTags || status !== "全部状态" || includeInbox || source!=="全部文献") && (
           <button
             className="clear-browse"
             onClick={() => {
+              setSource("全部文献"); setIncludeInbox(false);
               setCategoryFilter("");
               setTagFilter("");
               refine("");
@@ -447,7 +510,7 @@ export default function Library({
             />
             <span>全选当前结果<span className="selection-total">（{rows.length}）</span></span>
           </label>
-          <button disabled={!multi.length} onClick={() => setSelection([])}>取消选择</button>
+          {!!multi.length && <button onClick={() => setSelection([])}>取消选择</button>}
           <button
             className="selection-analyze"
             disabled={!multi.length}
@@ -457,6 +520,8 @@ export default function Library({
             AI 解析所选（{multi.length} 篇）
           </button>
         </div>
+        <Pager label="文献库分页" count={rows.length} page={paged.page}
+          change={page => { clearTimeout(pendingDetail.current); setExpanded(""); paged.change(page); }} />
       </div>
       {filters && (
         <div className="inline-tools">
@@ -546,10 +611,9 @@ export default function Library({
           <button onClick={() => setFolderError(undefined)}>关闭</button>
         </div>
       </div>}
-      <Pager label="文献库分页" count={rows.length} page={paged.page}
-        change={page => { clearTimeout(pendingDetail.current); setExpanded(""); paged.change(page); }} />
       <div className={"lib-layout" + (view === "cards" ? " cards-mode" : "")}>
         <section
+          ref={results}
           className={view === "cards" ? "card-grid" : "paper-list"}
           aria-label={view === "cards" ? "论文卡片" : "论文列表"}
         >
@@ -583,6 +647,8 @@ export default function Library({
                 onAnalyze={()=>setTaskIds([p.id])}
                 onStudy={() => study(p.id)}
                 onRead={() => openPaper(p.id)}
+                onTitle={()=>editTitle(p)}
+                hasGuide={guides.has(p.id)}
                 onEdit={() => setEditingId(p.id)}
                 onOrganize={() => setOrganizeIds([p.id])}
                 onCategory={browseCategory}
@@ -592,11 +658,12 @@ export default function Library({
               </PaperCard>
             ))
           ) : (
-            paged.items.map(({ p, hits, readingHits }) => (
+            paged.items.map(({ p, hits, readingHits }, index) => (
               <article
                 tabIndex={0}
                 key={p.id}
                 className={"paper-row " + (item?.id === p.id ? "selected" : "")}
+                onFocus={e=>{if(e.target===e.currentTarget)setSelected(p.id)}}
                 onClick={() => {
                   setSelected(p.id);
                   if (!panel) {
@@ -614,8 +681,22 @@ export default function Library({
                   openPaper(p.id);
                 }}
                 onKeyDown={(e) => {
-                  if (e.target === e.currentTarget && e.key === "Enter")
-                    openPaper(p.id);
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === "Enter") openPaper(p.id);
+                  if (e.key === " ") {e.preventDefault();togglePaper(p.id,!checked.has(p.id))}
+                  if (e.key==="ArrowDown"||e.key==="ArrowUp"){
+                    e.preventDefault();
+                    const step=e.key==="ArrowDown"?1:-1;
+                    const target=rows[paged.start+index+step]?.p;
+                    if (!target)return;
+                    setSelected(target.id);
+                    const nodes=results.current?.querySelectorAll<HTMLElement>(".paper-row");
+                    if (nodes?.[index+step]) nodes[index+step].focus();
+                    else {
+                      focusIndex.current=step===1?0:-1;
+                      paged.change(paged.page+step);
+                    }
+                  }
                 }}
               >
                 <input
@@ -627,6 +708,7 @@ export default function Library({
                 />
                 <div className="row-text">
                   <strong>{p.title}</strong>
+                  {p.titleZh && <span className="title-zh" lang="zh-CN">{p.titleZh}</span>}
                   <small>
                     {[p.authors || "作者待补充", p.year]
                       .filter(Boolean)
@@ -634,6 +716,8 @@ export default function Library({
                   </small>
                   <div className="tags">
                     <span className="status-pill">{p.status}</span>
+                    {guides.has(p.id) && <span className="has-guide">导读</span>}
+                    {analyzed.has(p.id) && <span className="has-analysis">已解析</span>}
                     <PaperLabels
                       paper={p}
                       onCategory={browseCategory}
@@ -655,6 +739,8 @@ export default function Library({
               </button>
             </div>
             <h2>{item.title}</h2>
+            {item.titleZh && <div className="title-zh" lang="zh-CN">{item.titleZh}</div>}
+            <button className="rd-edit" onClick={()=>editTitle(item)}><PencilLine/>编辑中英文题名</button>
             <p>{[item.authors, item.year].filter(Boolean).join(" · ")}</p>
             <div className="inline-tools">
               <button onClick={()=>setTaskIds([item.id])}>深度解析</button>

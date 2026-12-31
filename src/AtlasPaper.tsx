@@ -8,7 +8,7 @@ import {
 import type { Change, Jump, Paper, Workspace } from "./model";
 import { openReaderTab } from "./readerNavigation";
 import { originalAbstract } from "./summaryPreview";
-import { type metadata, shortName } from "./atlasView";
+import { type metadata } from "./atlasView";
 import { facetKeys, facetTitles, facetValues, isProposal, TopicTags } from "./AtlasFacets";
 import { figureUrl, readReading } from "./readingFiles";
 import { indexReading } from "./readingIndex";
@@ -107,9 +107,7 @@ function PaperDetail({
   const main = hash === (row?.SHA256 || paper.files[0]);
   const handbook = main ? row : undefined;
   const docs = paper.readings?.[hash];
-  const title = shortName(paper);
-  const longTitle = paper.title.toLowerCase().startsWith(title.toLowerCase() + ":")
-    ? paper.title.slice(title.length + 1).trim() : paper.title;
+  const title = paper.title;
   const authors = paper.authors.split(/,\s*|、/).filter(Boolean);
   const meta = [handbook?.日期 && "稿件日期 "+handbook.日期, labels.env.join(" / ")].filter(Boolean);
   const abstract = abstractParts(docs?.abstract, originalAbstract({
@@ -245,7 +243,7 @@ function PaperDetail({
         </div>
         <h2 data-long={title.length > 36}>{title}</h2>
       </div>
-      {longTitle !== title && <p className="ga-paper-subtitle">{longTitle}</p>}
+      {paper.titleZh && <p lang="zh-CN" className="ga-paper-subtitle">{paper.titleZh}</p>}
       <TopicTags topics={labels.sub} labels={classification} active={activeTopic} choose={chooseTopic}/>
       {paper.authors && <button className="ga-paper-authors" title={paper.authors}
         onClick={() => setShowAuthors(!showAuthors)} aria-expanded={showAuthors}>

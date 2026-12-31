@@ -2,7 +2,7 @@ import type { Paper, Workspace } from "./model";
 import { directionCatalog, directionName } from "./directions";
 import { seedDirections } from "./directionRules.mjs";
 import { originalAbstract } from "./summaryPreview";
-import { readingChapters } from "./search";
+import { readingChapters, titles } from "./search";
 import { atlasLabels, labelFields } from "./atlasLabels";
 
 export const shortName = (p:Paper) => p.atlas?.简称 || p.title;
@@ -45,7 +45,7 @@ export function libraryClassifications(ws:Workspace, overrides?:Record<string,st
 }
 
 export function searchText(p:Paper, ws:Workspace) {
-  return [p.title,p.authors,p.year,p.category,...p.tags,p.abstract,p.aiSummary?.text,p.manualSummary,
+  return [titles(p),p.authors,p.year,p.category,...p.tags,p.abstract,p.aiSummary?.text,p.manualSummary,
     ...p.files.map(h=>ws.files[h]?.arxiv && "arXiv:"+ws.files[h].arxiv),
     ...Object.values(p.atlas||{}),
     ...Object.values(p.readings||{}).flatMap(r=>[r.overview,r.abstract,r.analysis]),

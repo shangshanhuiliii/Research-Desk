@@ -155,6 +155,7 @@ function enrich(copy,mirror) {
   copy.primaryVersion = (paper.primaryHash || paper.files[0]) === hash;
   Object.assign(copy,{
     browserId:paper.id,
+    titleZh:paper.titleZh ?? "",titleAliases:paper.titleAliases ?? [],
     title:paper.title || copy.title,authors:paper.authors || copy.authors,year:paper.year || copy.year,
     abstract:copy.primaryVersion ? paper.abstract : "",category:paper.category,tags:paper.tags,categorySuggested:!!paper.categorySuggested,
     suggestedTags:paper.suggestedTags ?? [],doi:file.doi || copy.doi,arxiv:file.arxiv || copy.arxiv,

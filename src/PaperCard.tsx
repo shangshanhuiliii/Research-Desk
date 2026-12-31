@@ -17,6 +17,8 @@ interface Props {
   onFolder: () => void;
   openingFolder: boolean;
   onEdit: () => void;
+  onTitle: () => void;
+  hasGuide: boolean;
   onOrganize: () => void;
   onCategory: (name: string) => void;
   onTag: (name: string) => void;
@@ -54,7 +56,7 @@ export default function PaperCard({
   onAnalyze,
   onFolder,
   openingFolder,
-  onEdit,
+  onEdit, onTitle, hasGuide,
   onOrganize,
   onCategory,
   onTag,
@@ -84,6 +86,7 @@ export default function PaperCard({
           {paper.title}
         </button>
       </h2>
+      {paper.titleZh && <p className="title-zh" lang="zh-CN">{paper.titleZh}</p>}
       <div className="card-topline">
         <span className="card-status" data-status={paper.status}>
           {paper.status}
@@ -93,7 +96,9 @@ export default function PaperCard({
         <button className="card-analysis" onClick={onAnalyze} title="选择模型并预览本篇论文">
           {Object.values(paper.readings??{}).some(d=>d.analysis.trim())?"已有解析":"深度解析"}
         </button>
+        {hasGuide && <button className="card-guide" onClick={onStudy} title="在研读工作区查看导读">导读</button>}
         <div className="card-tools">
+          <button className="card-icon" onClick={onTitle} title="编辑中英文题名" aria-label="编辑中英文题名"><PencilLine /></button>
           <button className="card-icon" onClick={onFolder} disabled={openingFolder} title="打开所在文件夹" aria-label="打开所在文件夹">
             <FolderOpen />
           </button>

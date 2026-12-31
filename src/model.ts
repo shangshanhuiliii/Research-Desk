@@ -7,6 +7,8 @@ export interface Paper {
   atlas?:Record<string,string>;
   id: string;
   title: string;
+  titleZh?: string;
+  titleAliases?: string[];
   authors: string;
   year: string;
   abstract: string;
