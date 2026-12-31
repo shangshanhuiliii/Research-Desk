@@ -814,6 +814,20 @@ main.page {
   max-height: 78dvh;
   overflow: auto;
 }
+.dialog.agent-dialog {
+  width: min(100%, 810px);
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.dialog.agent-dialog > .dialog-header {
+  position: sticky;
+  top: -20px;
+  background: var(--surface);
+  z-index: 2;
+  padding: 16px 0;
+  margin: -16px 0 4px;
+  border-bottom: 1px solid var(--line);
+}
 .dialog-header,
 .command-input,
 .results button,

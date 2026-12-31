@@ -34,7 +34,9 @@ async function probe(scope) {
   const {Client}=await import("@modelcontextprotocol/sdk/client/index.js");
   const {StdioClientTransport}=await import("@modelcontextprotocol/sdk/client/stdio.js");
   const client=new Client({name:"research-desk-check",version:"1.0.0"});
-  const transport=new StdioClientTransport({...launch(scope),stderr:"ignore"});
+  const spec=launch(scope);
+  spec.env.RESEARCH_DESK_MCP_CONNECTION="selftest";
+  const transport=new StdioClientTransport({...spec,stderr:"ignore"});
   const options={signal:AbortSignal.timeout(15000)};
   try {
     await client.connect(transport,options);
@@ -63,6 +65,14 @@ async function probe(scope) {
 
 export async function agentConnection(action,body) {
   const {library,task}=body;
+  if (["tunnel","doctor","start","stop"].includes(action)) {
+    const { tunnelAction }=await import("./agent-tunnel.mjs");
+    return tunnelAction(action,body);
+  }
+  if (action==="audit" && Object.keys(body).length===1) {
+    const { readMcpAudit }=await import("./mcp-audit.mjs");
+    return {library,...await readMcpAudit(library)};
+  }
   if (Object.keys(body).some(k=>!["library","task"].includes(k)) || typeof library!=="string" || !uuid.test(library)
       || (task!==undefined && (typeof task!=="string" || !uuid.test(task)))) fail("请指定有效的库和任务。");
   const scope={library,task};

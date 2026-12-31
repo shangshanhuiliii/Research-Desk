@@ -43,7 +43,7 @@ export async function handleKnowledge(req,res,next) {
       const [,scope,action] = research;
       if (!isWorkspaceRequest(req,"knowledge-"+scope)) return send(res,403,{error:"请使用本机研究入口。"});
       if (req.method !== "POST") return send(res,405,{error:"请通过本机操作面板发起请求。"});
-      const body = await readJson(req,1024*1024,"请提供有效的研究参数。");
+      const body = await readJson(req,scope==="agent" ? 8192 : 1024*1024,"请提供有效的研究参数。");
       if (!body || typeof body !== "object" || Array.isArray(body)) throw new ApiError(400,"研究参数格式错误。");
       if (scope==="agent") {
         const { agentConnection } = await import("./agent-connection.mjs");

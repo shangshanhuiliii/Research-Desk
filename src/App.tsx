@@ -1,3 +1,4 @@
+import { AgentCenter } from "./AgentDesk";
 import { KnowledgeIndex } from "./KnowledgeIndex";
 import { syncMetadata, useKnowledgeMirror } from "./knowledgeSync";
 import { syncMissingReadings } from "./readingIndex";
@@ -5,7 +6,7 @@ import { PublicationContext, usePublicationController } from "./publications";
 import { ViewMemory } from "./PageRange";
 import { useCallback, useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import {
-  House, Network, Sparkles, Lightbulb,
+  Plug, House, Network, Sparkles, Lightbulb,
   Inbox as InboxIcon,
   LibraryBig,
   Folder,
@@ -78,7 +79,7 @@ const nav = [
   { id: "projects", name: "项目", icon: Folder },
   { id: "notes", name: "笔记", icon: NotebookPen },
 ] as const;
-type Modal = "commands" | "search" | "settings" | null;
+type Modal = "commands" | "search" | "settings" | "agents" | null;
 const label = (e: unknown) => (e instanceof Error ? e.message : String(e));
 // Keep stable writer closures out of App's render scope. The first render
 // can otherwise retain the initial document set through the callback context.
@@ -189,7 +190,7 @@ export default function App() {
     return () => { active = false; unsubscribe(); window.removeEventListener("focus", refresh); };
   }, [libraryId, notify]);
   useEffect(() => {
-    if (modal === "settings")
+    if (modal === "settings" || modal === "agents")
       void listWorkspaces()
         .then(setStores)
         .catch((e) => notify(label(e)));
@@ -421,6 +422,7 @@ export default function App() {
     })),
     { name: "选择文献文件夹", icon: FolderOpen, run: onFolder },
     { name: "新建笔记", icon: NotebookPen, run: newNote },
+    { name: "Agent 连接中心", icon: Plug, run: () => show("agents") },
     { name: "设置与备份", icon: Settings, run: () => show("settings") },
   ].filter((c) => c.name.includes(term));
   const pagesFound = usePageSearch(ws,modal==="search" ? term : "");
@@ -580,6 +582,10 @@ export default function App() {
               </button>
             </nav>
             <div className="sidebar-bottom">
+              <button onClick={() => show("agents")} disabled={!libraryId}>
+                <Plug />
+                Agent 连接中心
+              </button>
               <button onClick={() => show("settings")}>
                 <Settings />
                 设置与备份
@@ -754,18 +760,27 @@ export default function App() {
         >
           <div
             ref={modalRef}
-            className="dialog"
+            className={modal === "agents" ? "dialog agent-dialog" : "dialog"}
             role="dialog"
             aria-modal="true"
             aria-label={
-              modal === "settings"
+              modal === "agents" ? "Agent 连接中心" : modal === "settings"
                 ? "设置与备份"
                 : modal === "search"
                   ? "搜索工作空间"
                   : "命令面板"
             }
           >
-            {modal === "settings" ? (
+            {modal === "agents" ? (
+              <>
+                <header className="dialog-header">
+                  <h2>Agent 连接中心</h2>
+                  <button aria-label="关闭" onClick={() => setModal(null)}><X /></button>
+                </header>
+                <AgentCenter key={libraryId} libraryId={libraryId}
+                  libraryName={stores.find(s => s.id === libraryId)?.name}/>
+              </>
+            ) : modal === "settings" ? (
               <>
                 <header className="dialog-header">
                   <h2>设置与备份</h2>

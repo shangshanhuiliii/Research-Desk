@@ -1,10 +1,9 @@
 .ad-entry {margin-top:10px}
 .ad-root {
-  display:grid;grid-template-columns:minmax(0,1fr);gap:9px;
-  margin-top:10px;padding:14px;border-radius:10px;
-  background:var(--soft);font-size:14px;line-height:1.65;overflow-wrap:anywhere;
+  display:grid;grid-template-columns:minmax(0,1fr);gap:12px;
+  margin-top:10px;font-size:14px;line-height:1.65;overflow-wrap:anywhere;
 }
-.ad-root section {display:grid;grid-template-columns:minmax(0,1fr);gap:10px;border-top:1px solid var(--line);padding-top:12px}
+.ad-root section {display:grid;grid-template-columns:minmax(0,1fr);gap:9px;padding:14px;background:var(--soft);border-radius:10px}
 .ad-root button {padding:6px 10px;justify-self:start;font-size:13px}
 .ad-root p {margin:0;font-size:14px}
 .ad-root small {display:block;font-size:13px;color:var(--muted)}
@@ -29,6 +28,35 @@
 .ad-metrics dt {font-size:13px;color:var(--muted)}
 .ad-metrics dd {margin:0;font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
 @media(max-width:480px){
-  .ad-root {padding:10px}
   .ad-root button {font-size:13px;padding:6px 9px}
+}
+.dialog .ad-root p {margin:0}
+.ad-root button {white-space:normal;max-width:100%}
+.ad-root input:not([type=checkbox]) {display:block;width:100%;min-width:0;margin-top:5px;font-weight:400}
+.ad-root .ad-caption,.ad-root .ad-progress span {display:flex;align-items:center;gap:6px}
+.ad-caption {color:var(--muted)}
+.ad-caption svg,.ad-progress svg {width:16px;height:16px;flex:none}
+.ad-caption strong {min-width:0;color:var(--ink);white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.ad-caption small {flex:none}
+.ad-nav {display:flex;flex-wrap:wrap;gap:4px;background:var(--soft);border-radius:10px;padding:4px}
+.ad-nav button {flex:1 1 auto;gap:6px;background:none;border-color:transparent;padding:8px;color:var(--muted)}
+.ad-nav button[aria-pressed=true] {background:var(--surface);font-weight:600;border-color:var(--line);box-shadow:0 1px 2px #0000000d}
+.ad-nav button:hover {color:var(--accent)}
+.ad-root a {color:var(--accent);text-underline-offset:3px}
+.ad-root .ad-badge {display:inline-block;font-size:12px;font-weight:500;border-radius:6px;background:var(--accent-soft);color:var(--accent);padding:2px 8px}
+.ad-badge.ad-failed {color:light-dark(#9c3331,#ffafa8);background:light-dark(#fceae7,#592d2d)}
+.ad-progress {display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:5px}
+.ad-progress span {font-size:13px;color:var(--muted)}
+.ad-progress svg {width:13px;height:13px}
+.ad-progress .ad-ok {font-weight:600;color:light-dark(#077258,#75e6c9)}
+.ad-log {background:var(--surface);border-radius:8px;padding:10px 12px;display:grid;gap:4px}
+.ad-log .ad-row > small {margin-left:auto}
+.ad-log ul {padding:0 0 0 19px;margin:0}
+.ad-log li+li {margin-top:6px}
+.ad-log li small {display:inline;font:12px Consolas,monospace}
+.ad-empty {background:var(--surface);color:var(--muted);text-align:center;border-radius:7px;padding:22px 10px}
+@media(max-width:480px){
+ .ad-root section {padding:10px}
+ .ad-nav button {padding:7px 4px;font-size:12px;gap:4px}
+ .ad-nav svg {display:none}
 }
